@@ -116,6 +116,12 @@ func (a *Authentication) AuthedBy(methods ...AuthType) gin.HandlerFunc {
 				return
 			}
 
+			if errors.Is(err, models.ForbiddenError) {
+				_ = c.Error(crdberrors.Errorf("validator.Validate error: %w", err))
+				c.AbortWithStatus(http.StatusForbidden)
+				return
+			}
+
 			LogAndReportSentryError(ctx, err)
 			LoggerFromContext(ctx).ErrorContext(ctx, "errors while validating token", "error", err)
 

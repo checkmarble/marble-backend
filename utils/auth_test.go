@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/checkmarble/marble-backend/models"
+	"github.com/cockroachdb/errors"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
@@ -98,6 +99,18 @@ func TestAuthedBy(t *testing.T) {
 					Return(models.Credentials{}, models.NotFoundError)
 			},
 			expectedStatus: http.StatusUnauthorized,
+		},
+		{
+			name:    "forbidden when no role binding is active",
+			methods: []AuthType{PublicApiKey},
+			setupHeaders: func(r *http.Request) {
+				r.Header.Set("X-API-Key", "test-api-key")
+			},
+			setupValidator: func(v *MockValidator) {
+				v.On("ValidateTokenOrKey", mock.Anything, "", "test-api-key", mock.Anything).
+					Return(models.Credentials{}, errors.Errorf("%w: no active role binding for this request", models.ForbiddenError))
+			},
+			expectedStatus: http.StatusForbidden,
 		},
 		{
 			name:    "empty authorization header",

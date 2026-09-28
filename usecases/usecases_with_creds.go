@@ -38,13 +38,16 @@ func (usecases *UsecasesWithCreds) NewWithRootImpersonatedExecutor(tx repositori
 	executorFactory := executor_factory.NewIdentityExecutorFactory(tx,
 		usecases.Repositories.ExecutorGetter, org)
 
+	bundle := usecases.Credentials.RoleBindingBundle
+	bundle.Location = org.Timezone()
+
 	return &UsecasesWithCreds{
 		Usecases: usecases.Usecases.WithRootExecutor(executorFactory),
 		Credentials: models.Credentials{
 			OrganizationId:    org.Id,
 			RoleBindings:      usecases.Credentials.RoleBindings,
 			Permissions:       usecases.Credentials.Permissions,
-			RoleBindingBundle: usecases.Credentials.RoleBindingBundle,
+			RoleBindingBundle: bundle,
 			ActorIdentity: models.Identity{
 				UserId: user.UserId,
 			},
