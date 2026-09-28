@@ -92,7 +92,8 @@ func (e *EnforceSecurityUserImpl) UpdateUser(targetUser models.User, updateUser 
 		return errors.Wrap(models.UnAuthorizedError, "only admins can change a user's role")
 	}
 
-	// An admin cannot strip their own ADMIN role.
+	// An admin cannot strip their own ADMIN role. They may still change the
+	// caveats on it, since they could grant themselves any other role anyway.
 	if updateUser.RoleBindings != nil &&
 		e.Credentials.HasRole(models.ADMIN) &&
 		e.Credentials.ActorIdentity.UserId == targetUser.UserId &&

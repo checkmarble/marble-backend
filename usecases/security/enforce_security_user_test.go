@@ -221,9 +221,32 @@ func TestUpdateUserMarbleAdminRole(t *testing.T) {
 	}
 }
 
+func TestUpdateUserAdminRelaxesOwnConditions(t *testing.T) {
+	required := true
+
+	restricted := models.NewNativeRoleBinding(models.ADMIN)
+	restricted.Conditions = models.RoleBindingConditions{UsedSecondFactor: &required}
+
+	e := EnforceSecurityUserImpl{
+		EnforceSecurity: mockUserEnforceSecurity{},
+		Credentials: models.Credentials{
+			OrganizationId: utils.TextToUUID("org"),
+			ActorIdentity:  models.Identity{UserId: "principal"},
+			RoleBindings:   []models.RoleBinding{restricted},
+
+			RoleBindingBundle: models.RoleBindingBundle{UsedSecondFactor: true},
+		},
+	}
+
+	target := models.User{OrganizationId: utils.TextToUUID("org"), UserId: "principal", RoleBindings: []models.RoleBinding{restricted}}
+	bindings := models.NativeRoleBindings([]models.Role{models.ADMIN})
+
+	assert.NoError(t, e.UpdateUser(target, models.UpdateUser{UserId: string(target.UserId), RoleBindings: &bindings}))
+}
+
 func TestUpdateUserMarbleAdminConditions(t *testing.T) {
-	start := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
 	past := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	required := true
 
 	marbleAdmin := func(conditions models.RoleBindingConditions) models.RoleBinding {
 		binding := models.NewNativeRoleBinding(models.MARBLE_ADMIN)
@@ -232,7 +255,7 @@ func TestUpdateUserMarbleAdminConditions(t *testing.T) {
 	}
 	current := []models.RoleBinding{
 		models.NewNativeRoleBinding(models.ADMIN),
-		marbleAdmin(models.RoleBindingConditions{NotBefore: &start}),
+		marbleAdmin(models.RoleBindingConditions{UsedSecondFactor: &required}),
 	}
 
 	tts := []struct {
@@ -244,7 +267,7 @@ func TestUpdateUserMarbleAdminConditions(t *testing.T) {
 		{"admin can keep the marble admin binding unchanged", models.ADMIN, current, true},
 		{"admin cannot expire the marble admin binding", models.ADMIN, []models.RoleBinding{
 			models.NewNativeRoleBinding(models.ADMIN),
-			marbleAdmin(models.RoleBindingConditions{NotBefore: &start, NotAfter: &past}),
+			marbleAdmin(models.RoleBindingConditions{UsedSecondFactor: &required, NotAfter: &past}),
 		}, false},
 		{"admin cannot remove the marble admin caveats", models.ADMIN, []models.RoleBinding{
 			models.NewNativeRoleBinding(models.ADMIN),
