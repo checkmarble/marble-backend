@@ -73,7 +73,7 @@ func TestTenantOIDCAddDomainVerification(t *testing.T) {
 		{name: "marble admin creates pending domain", role: models.MARBLE_ADMIN},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			creds := models.Credentials{TenantId: tenant, Roles: []models.Role{tt.role}}
+			creds := models.Credentials{TenantId: tenant, RoleBindings: models.NativeRoleBindings([]models.Role{tt.role})}
 			guard := &security.EnforceSecurityTenantImpl{EnforceSecurity: security.NewEnforceSecurity(creds), Credentials: creds}
 			tx := &mocks.TransactionFactory{TxMock: &mocks.Transaction{}}
 			tx.On("Transaction", mock.Anything, mock.Anything).Return(nil).Maybe()
@@ -97,7 +97,7 @@ func TestTenantOIDCAddDomainVerification(t *testing.T) {
 
 func TestTenantOIDCDomainsRejectOtherTenant(t *testing.T) {
 	tenant := uuid.New()
-	creds := models.Credentials{TenantId: uuid.New(), Roles: []models.Role{models.TENANT_ADMIN}}
+	creds := models.Credentials{TenantId: uuid.New(), RoleBindings: models.NativeRoleBindings([]models.Role{models.TENANT_ADMIN})}
 	guard := &security.EnforceSecurityTenantImpl{EnforceSecurity: security.NewEnforceSecurity(creds), Credentials: creds}
 	uc := NewTenantOIDCUsecase(guard, &mocks.TransactionFactory{}, &mocks.ExecutorFactory{},
 		&tenantOIDCTestRepository{}, &mocks.TenantRepository{}, true, false)

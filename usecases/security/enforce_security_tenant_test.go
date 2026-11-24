@@ -87,7 +87,7 @@ func TestVerifyTenantDomainRequiresMarbleAdmin(t *testing.T) {
 		{role: models.MARBLE_ADMIN, allow: true},
 	} {
 		t.Run(tt.role.String(), func(t *testing.T) {
-			creds := models.Credentials{TenantId: tenant, Roles: []models.Role{tt.role}}
+			creds := models.Credentials{TenantId: tenant, RoleBindings: models.NativeRoleBindings([]models.Role{tt.role})}
 			enforcer := EnforceSecurityTenantImpl{EnforceSecurity: NewEnforceSecurity(creds), Credentials: creds}
 			err := enforcer.VerifyTenantDomain(tenant)
 			if tt.allow {
