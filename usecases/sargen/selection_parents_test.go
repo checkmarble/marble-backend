@@ -1,0 +1,530 @@
+package sargen
+
+import (
+	"fmt"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/checkmarble/marble-backend/models"
+	"github.com/checkmarble/marble-backend/usecases/sargen/core"
+)
+
+// chainTable builds a table with an object_id, one foreign key and one link to
+// the parent table.
+func chainTable(name string, sem models.SemanticType, fkField, parent string, fields map[string]models.Field) models.Table {
+	t := models.Table{
+		Name: name, SemanticType: sem,
+		Fields:        map[string]models.Field{"object_id": {Name: "object_id", DataType: models.String}},
+		LinksToSingle: map[string]models.LinkToSingle{},
+	}
+	for k, v := range fields {
+		t.Fields[k] = v
+	}
+	if parent != "" {
+		t.Fields[fkField] = models.Field{Name: fkField, DataType: models.String}
+		t.LinksToSingle[parent] = models.LinkToSingle{
+			Name: parent, ChildTableName: name, ChildFieldName: fkField,
+			ParentTableName: parent, ParentFieldName: "object_id",
+		}
+	}
+	return t
+}
+
+// parentsModel: transactions -> accounts -> persons -> companies -> groups, one
+// to-single link per table (named after the parent table).
+func parentsModel(f *fakes) {
+	f.DataModel.Model = models.DataModel{Tables: map[string]models.Table{
+		"transactions": chainTable("transactions", models.SemanticTypeTransaction, "account_id", "accounts", nil),
+		"accounts":     chainTable("accounts", models.SemanticTypeAccount, "person_id", "persons", nil),
+		"persons":      chainTable("persons", models.SemanticTypePerson, "company_id", "companies", nil),
+		"companies":    chainTable("companies", models.SemanticTypeCompany, "group_id", "groups", nil),
+		"groups":       chainTable("groups", models.SemanticTypeCompany, "", "", nil),
+	}}
+	f.Ingested.model = f.DataModel
+}
+
+func putChain(f *fakes) {
+	now := time.Now()
+	f.Ingested.Put("accounts", "a1", map[string]any{"object_id": "a1", "person_id": "p1"}, now)
+	f.Ingested.Put("persons", "p1", map[string]any{"object_id": "p1", "company_id": "c1"}, now)
+	f.Ingested.Put("companies", "c1", map[string]any{"object_id": "c1", "group_id": "g1"}, now)
+	f.Ingested.Put("groups", "g1", map[string]any{"object_id": "g1"}, now)
+}
+
+func addTrigger(f *fakes, id, account string) {
+	f.Decisions.Add(f.OrgId, "transactions", map[string]any{"object_id": id, "account_id": account}, time.Now())
+}
+
+func selectedTables(f *fakes) map[string]bool {
+	out := map[string]bool{}
+	for _, r := range f.Selection.Rows {
+		out[r.TableName+"/"+r.ObjectId] = r.AutoAdded
+	}
+	return out
+}
+
+func exclusionTables(f *fakes) map[string]bool {
+	out := map[string]bool{}
+	for _, r := range f.Selection.Exclusions {
+		out[r.TableName+"/"+r.ObjectId] = true
+	}
+	return out
+}
+
+func exclusionList(f *fakes) []string {
+	var out []string
+	for k := range exclusionTables(f) {
+		out = append(out, k)
+	}
+	slices.Sort(out)
+	return out
+}
+
+func rowsByKey(f *fakes) map[string]models.SarSelectedObject {
+	out := map[string]models.SarSelectedObject{}
+	for _, r := range f.Selection.Rows {
+		out[r.TableName+"/"+r.ObjectId] = r
+	}
+	return out
+}
+
+func countAuto(f *fakes) int {
+	n := 0
+	for _, r := range f.Selection.Rows {
+		if r.AutoAdded {
+			n++
+		}
+	}
+	return n
+}
+
+func TestAutoParents_OnlyDirectParentsAreAdded(t *testing.T) {
+	uc, f, declId := selSetup(t)
+	parentsModel(f)
+	putChain(f)
+	addTrigger(f, "t1", "a1")
+
+	_, err := uc.UpdateSelection(f.Ctx, declId, 1, []SelectionAdd{{Ref: selRef("transactions", "t1")}}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]bool{"transactions/t1": false, "accounts/a1": true}, selectedTables(f),
+		"the account is a direct parent; its holder is the analyst's choice")
+	a := rowsByKey(f)["accounts/a1"]
+	assert.Equal(t, models.SarOriginKindIngested, a.Origin)
+	require.NotNil(t, a.ReachedFrom)
+	assert.Equal(t, models.SarReachedFrom{TableName: "transactions", ObjectId: "t1", Link: "accounts"}, *a.ReachedFrom)
+}
+
+func TestAutoParents_TableWithoutSemanticsIsAdded(t *testing.T) {
+	uc, f, declId := selSetup(t)
+	parentsModel(f)
+	acc := f.DataModel.Model.Tables["accounts"]
+	acc.SemanticType = models.SemanticTypeUnset // no table or field semantics at all
+	f.DataModel.Model.Tables["accounts"] = acc
+	putChain(f)
+	addTrigger(f, "t1", "a1")
+
+	_, err := uc.UpdateSelection(f.Ctx, declId, 1, []SelectionAdd{{Ref: selRef("transactions", "t1")}}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]bool{"transactions/t1": false, "accounts/a1": true}, selectedTables(f))
+}
+
+func TestAutoParents_ToManyLinksNeverFollowed(t *testing.T) {
+	uc, f, declId := selSetup(t)
+	selDataModel(f)
+	f.Ingested.Put("accounts", "a1", map[string]any{"object_id": "a1"}, time.Now())
+	f.Ingested.Put("transactions", "t2", map[string]any{"object_id": "t2", "account_id": "a1"}, time.Now())
+	f.Decisions.Add(f.OrgId, "accounts", map[string]any{"object_id": "a1"}, time.Now())
+
+	_, err := uc.UpdateSelection(f.Ctx, declId, 1, []SelectionAdd{{Ref: selRef("accounts", "a1")}}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]bool{"accounts/a1": false}, selectedTables(f))
+}
+
+func TestAutoParents_AutoAddedParentsDoNotBringTheirOwnParents(t *testing.T) {
+	uc, f, declId := selSetup(t)
+	parentsModel(f)
+	// companies point back to persons: persons <-> companies.
+	co := f.DataModel.Model.Tables["companies"]
+	co.Fields["ceo_id"] = models.Field{Name: "ceo_id", DataType: models.String}
+	co.LinksToSingle["persons"] = models.LinkToSingle{Name: "persons", ChildTableName: "companies",
+		ChildFieldName: "ceo_id", ParentTableName: "persons", ParentFieldName: "object_id"}
+	f.DataModel.Model.Tables["companies"] = co
+	putChain(f)
+	f.Ingested.Put("companies", "c1", map[string]any{"object_id": "c1", "group_id": "g1", "ceo_id": "p1"}, time.Now())
+	f.Decisions.Add(f.OrgId, "persons", map[string]any{"object_id": "p1", "company_id": "c1"}, time.Now())
+
+	st, err := uc.UpdateSelection(f.Ctx, declId, 1, []SelectionAdd{{Ref: selRef("persons", "p1")}}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]bool{"persons/p1": false, "companies/c1": true}, selectedTables(f),
+		"the company's own parents (group) are not followed")
+	_, err = uc.UpdateSelection(f.Ctx, declId, st.Declaration.Version, nil, []core.ObjectRef{selRef("persons", "p1")})
+	require.NoError(t, err)
+	assert.Empty(t, f.Selection.Rows, "a cycle never keeps itself alive")
+}
+
+func TestAutoParents_CapOfFifty(t *testing.T) {
+	uc, f, declId := selSetup(t)
+	parentsModel(f)
+	now := time.Now()
+	var adds []SelectionAdd
+	for i := 0; i < 60; i++ {
+		acc, id := fmt.Sprintf("a%02d", i), fmt.Sprintf("t%02d", i)
+		f.Ingested.Put("accounts", acc, map[string]any{"object_id": acc}, now)
+		addTrigger(f, id, acc)
+		adds = append(adds, SelectionAdd{Ref: selRef("transactions", id)})
+	}
+	_, err := uc.UpdateSelection(f.Ctx, declId, 1, adds, nil)
+	require.NoError(t, err)
+	assert.Equal(t, maxAutoAddedPerDeclaration, countAuto(f))
+	assert.Len(t, f.Selection.Rows, 60+50)
+	// deterministic: the 50 first accounts by id
+	assert.Contains(t, selectedTables(f), "accounts/a49")
+	assert.NotContains(t, selectedTables(f), "accounts/a50")
+}
+
+// At the cap, the slot freed by a removal goes to the parent of the analyst row
+// added in the same change, not to an older row whose parent did not fit.
+func TestAutoParents_NewAnalystRowGetsTheFreedSlotFirst(t *testing.T) {
+	uc, f, declId := selSetup(t)
+	parentsModel(f)
+	now := time.Now()
+	var adds []SelectionAdd
+	for i := 0; i < 60; i++ {
+		acc, id := fmt.Sprintf("a%02d", i), fmt.Sprintf("t%02d", i)
+		f.Ingested.Put("accounts", acc, map[string]any{"object_id": acc}, now)
+		addTrigger(f, id, acc)
+		adds = append(adds, SelectionAdd{Ref: selRef("transactions", id)})
+	}
+	st, err := uc.UpdateSelection(f.Ctx, declId, 1, adds, nil)
+	require.NoError(t, err)
+	require.NotContains(t, selectedTables(f), "accounts/a50")
+
+	f.Ingested.Put("accounts", "a99", map[string]any{"object_id": "a99"}, now)
+	addTrigger(f, "t99", "a99")
+	_, err = uc.UpdateSelection(f.Ctx, declId, st.Declaration.Version,
+		[]SelectionAdd{{Ref: selRef("transactions", "t99")}}, []core.ObjectRef{selRef("transactions", "t00")})
+	require.NoError(t, err)
+	got := selectedTables(f)
+	assert.Contains(t, got, "accounts/a99")
+	assert.NotContains(t, got, "accounts/a50")
+	assert.NotContains(t, got, "accounts/a00")
+	assert.Equal(t, maxAutoAddedPerDeclaration, countAuto(f))
+}
+
+func TestAutoParents_CapIsNeverExceeded(t *testing.T) {
+	uc, f, declId := selSetup(t)
+	parentsModel(f)
+	now := time.Now()
+	var adds []SelectionAdd
+	for i := 0; i < 50; i++ {
+		acc, id := fmt.Sprintf("a%02d", i), fmt.Sprintf("t%02d", i)
+		f.Ingested.Put("accounts", acc, map[string]any{"object_id": acc}, now)
+		addTrigger(f, id, acc)
+		adds = append(adds, SelectionAdd{Ref: selRef("transactions", id)})
+	}
+	st, err := uc.UpdateSelection(f.Ctx, declId, 1, adds, nil)
+	require.NoError(t, err)
+	require.Equal(t, maxAutoAddedPerDeclaration, countAuto(f))
+
+	f.Ingested.Put("accounts", "a99", map[string]any{"object_id": "a99"}, now)
+	addTrigger(f, "t99", "a99")
+	_, err = uc.UpdateSelection(f.Ctx, declId, st.Declaration.Version, []SelectionAdd{{Ref: selRef("transactions", "t99")}}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, maxAutoAddedPerDeclaration, countAuto(f), "the cap is never exceeded")
+	assert.NotContains(t, selectedTables(f), "accounts/a99")
+	assert.Contains(t, selectedTables(f), "accounts/a24", "existing auto rows are kept")
+}
+
+func TestAutoParents_ExclusionSurvivesLaterAddition(t *testing.T) {
+	uc, f, declId := selSetup(t)
+	parentsModel(f)
+	putChain(f)
+	addTrigger(f, "t1", "a1")
+	addTrigger(f, "t2", "a1")
+
+	st, err := uc.UpdateSelection(f.Ctx, declId, 1, []SelectionAdd{{Ref: selRef("transactions", "t1")}}, nil)
+	require.NoError(t, err)
+	// The analyst unchecks the auto-added account.
+	st, err = uc.UpdateSelection(f.Ctx, declId, st.Declaration.Version, nil, []core.ObjectRef{selRef("accounts", "a1")})
+	require.NoError(t, err)
+	require.Len(t, f.Selection.Exclusions, 1)
+	assert.Equal(t, map[string]bool{"transactions/t1": false}, selectedTables(f))
+
+	before := f.Ingested.Reads
+	_, err = uc.UpdateSelection(f.Ctx, declId, st.Declaration.Version, []SelectionAdd{{Ref: selRef("transactions", "t2")}}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]bool{"transactions/t1": false, "transactions/t2": false}, selectedTables(f),
+		"the excluded account must not come back")
+	assert.Equal(t, before, f.Ingested.Reads, "an excluded parent is not even read")
+}
+
+func TestAutoParents_ExplicitAdditionClearsMarkerAndExclusion(t *testing.T) {
+	uc, f, declId := selSetup(t)
+	parentsModel(f)
+	putChain(f)
+	addTrigger(f, "t1", "a1")
+
+	st, err := uc.UpdateSelection(f.Ctx, declId, 1, []SelectionAdd{{Ref: selRef("transactions", "t1")}}, nil)
+	require.NoError(t, err)
+	// Adding the auto-added account explicitly: an analyst choice now, whose
+	// own direct parent (the holder) joins.
+	st, err = uc.UpdateSelection(f.Ctx, declId, st.Declaration.Version, []SelectionAdd{{Ref: selRef("accounts", "a1")}}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 3, st.Declaration.Version)
+	assert.Equal(t, map[string]bool{"transactions/t1": false, "accounts/a1": false, "persons/p1": true}, selectedTables(f))
+
+	// It survives the removal of the transaction it was reached from.
+	st, err = uc.UpdateSelection(f.Ctx, declId, st.Declaration.Version, nil, []core.ObjectRef{selRef("transactions", "t1")})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]bool{"accounts/a1": false, "persons/p1": true}, selectedTables(f))
+
+	// The analyst removes the auto-added holder, then selects it again by
+	// navigating from the account: the exclusion is cleared.
+	st, err = uc.UpdateSelection(f.Ctx, declId, st.Declaration.Version, nil, []core.ObjectRef{selRef("persons", "p1")})
+	require.NoError(t, err)
+	require.Contains(t, exclusionTables(f), "persons/p1")
+	_, err = uc.UpdateSelection(f.Ctx, declId, st.Declaration.Version,
+		[]SelectionAdd{{Ref: selRef("persons", "p1"), ReachedFrom: &models.SarReachedFrom{TableName: "accounts", ObjectId: "a1", Link: "persons"}}}, nil)
+	require.NoError(t, err)
+	assert.NotContains(t, exclusionTables(f), "persons/p1")
+	assert.Equal(t, map[string]bool{"accounts/a1": false, "persons/p1": false, "companies/c1": true}, selectedTables(f))
+}
+
+func TestAutoParents_ParentLeftWhileAnotherChildLeadsToIt(t *testing.T) {
+	uc, f, declId := selSetup(t)
+	parentsModel(f)
+	putChain(f)
+	addTrigger(f, "t1", "a1")
+	addTrigger(f, "t2", "a1")
+
+	st, err := uc.UpdateSelection(f.Ctx, declId, 1, []SelectionAdd{
+		{Ref: selRef("transactions", "t1")}, {Ref: selRef("transactions", "t2")}}, nil)
+	require.NoError(t, err)
+	st, err = uc.UpdateSelection(f.Ctx, declId, st.Declaration.Version, nil, []core.ObjectRef{selRef("transactions", "t1")})
+	require.NoError(t, err)
+	assert.Contains(t, selectedTables(f), "accounts/a1", "t2 still leads to it")
+	_, err = uc.UpdateSelection(f.Ctx, declId, st.Declaration.Version, nil, []core.ObjectRef{selRef("transactions", "t2")})
+	require.NoError(t, err)
+	assert.Empty(t, f.Selection.Rows)
+	assert.Equal(t, []string{"transactions/t1", "transactions/t2"}, exclusionList(f),
+		"only the explicit removals are excluded, not the orphan parent")
+}
+
+func TestAutoParents_CrossOrgAndMissingParentsNeverRead(t *testing.T) {
+	uc, f, declId := selSetup(t)
+	parentsModel(f)
+	other := f.OtherOrgId
+	f.Ingested.PutInOrg(other, "accounts", "a1", map[string]any{"object_id": "a1"}, time.Now())
+	addTrigger(f, "t1", "a1") // the account only exists in another organization
+
+	_, err := uc.UpdateSelection(f.Ctx, declId, 1, []SelectionAdd{{Ref: selRef("transactions", "t1")}}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]bool{"transactions/t1": false}, selectedTables(f))
+	for _, o := range f.Ingested.OrgIds {
+		assert.Equal(t, f.OrgId, o, "only the declaration's organization is ever read")
+	}
+}
+
+func TestAutoParents_SnapshotsFrozenAndUTC(t *testing.T) {
+	uc, f, declId := selSetup(t)
+	parentsModel(f)
+	loc := time.FixedZone("x", 3600)
+	f.Ingested.Put("accounts", "a1", map[string]any{"object_id": "a1", "opened": time.Date(2026, 1, 1, 10, 0, 0, 0, loc)}, time.Now())
+	addTrigger(f, "t1", "a1")
+
+	_, err := uc.UpdateSelection(f.Ctx, declId, 1, []SelectionAdd{{Ref: selRef("transactions", "t1")}}, nil)
+	require.NoError(t, err)
+	f.Ingested.Remove("accounts", "a1")
+	require.Contains(t, selectedTables(f), "accounts/a1")
+	assert.Equal(t, "2026-01-01T09:00:00Z", rowsByKey(f)["accounts/a1"].Snapshot["opened"])
+}
+
+// An auto-added parent is found again in the selection: a later change of the
+// ingested data does not move it, and it is not read again.
+func TestAutoParents_SelectedParentIgnoresLaterIngestion(t *testing.T) {
+	uc, f, declId := selSetup(t)
+	parentsModel(f)
+	putChain(f)
+	addTrigger(f, "t1", "a1")
+	st, err := uc.UpdateSelection(f.Ctx, declId, 1, []SelectionAdd{{Ref: selRef("transactions", "t1")}}, nil)
+	require.NoError(t, err)
+
+	f.Ingested.Put("accounts", "a1", map[string]any{"object_id": "a1", "person_id": "p2"}, time.Now())
+	f.Ingested.Put("accounts", "a2", map[string]any{"object_id": "a2"}, time.Now())
+	addTrigger(f, "t2", "a2")
+	before := f.Ingested.Reads
+	_, err = uc.UpdateSelection(f.Ctx, declId, st.Declaration.Version, []SelectionAdd{{Ref: selRef("transactions", "t2")}}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, before+1, f.Ingested.Reads, "only the new account is read")
+	assert.Equal(t, "p1", rowsByKey(f)["accounts/a1"].Snapshot["person_id"], "the frozen copy is kept")
+	assert.Contains(t, selectedTables(f), "accounts/a2")
+}
+
+func TestAutoParents_CandidateExposesMarkerAndPath(t *testing.T) {
+	uc, f, declId := selSetup(t)
+	parentsModel(f)
+	putChain(f)
+	addTrigger(f, "t1", "a1")
+	_, err := uc.UpdateSelection(f.Ctx, declId, 1, []SelectionAdd{{Ref: selRef("transactions", "t1")}}, nil)
+	require.NoError(t, err)
+
+	objs, _, err := uc.Navigate(f.Ctx, declId, selRef("transactions", "t1"), "accounts", nil, 10)
+	require.NoError(t, err)
+	require.Len(t, objs, 1)
+	assert.True(t, objs[0].Selected)
+	assert.True(t, objs[0].AutoAdded)
+	require.NotNil(t, objs[0].ReachedFrom)
+	assert.Equal(t, "t1", objs[0].ReachedFrom.ObjectId)
+
+	// The analyst goes further from the auto-added account: navigating from it
+	// is allowed, it is selected.
+	objs, _, err = uc.Navigate(f.Ctx, declId, selRef("accounts", "a1"), "persons", nil, 10)
+	require.NoError(t, err)
+	require.Len(t, objs, 1)
+	assert.Equal(t, selRef("persons", "p1"), objs[0].Ref)
+	assert.False(t, objs[0].Selected)
+
+	cands, err := uc.ListCandidates(f.Ctx, declId)
+	require.NoError(t, err)
+	require.Len(t, cands, 1)
+	assert.False(t, cands[0].AutoAdded, "the analyst's own choice")
+	assert.Nil(t, cands[0].ReachedFrom)
+}
+
+// A parent that is also a candidate of the declaration is still auto-added
+// (context only): being in the case does not make it declared.
+func TestAutoParents_DirectCandidateParentIsContextOnly(t *testing.T) {
+	uc, f, declId := selSetup(t)
+	parentsModel(f)
+	putChain(f)
+	addTrigger(f, "t1", "a1")
+	// The account is also the trigger object of another decision of the case.
+	f.Decisions.Add(f.OrgId, "accounts", map[string]any{"object_id": "a1", "person_id": "p1", "from": "decision"}, time.Now())
+
+	_, err := uc.UpdateSelection(f.Ctx, declId, 1, []SelectionAdd{{Ref: selRef("transactions", "t1")}}, nil)
+	require.NoError(t, err)
+	a := rowsByKey(f)["accounts/a1"]
+	assert.True(t, a.AutoAdded, "context only: the analyst did not select it")
+	assert.Equal(t, models.SarOriginKindDecision, a.Origin, "snapshot like an analyst choice")
+	assert.Equal(t, "decision", a.Snapshot["from"])
+	assert.False(t, rowsByKey(f)["transactions/t1"].AutoAdded)
+}
+
+// An auto-added parent that joins the case later stays auto-added: only an
+// explicit selection makes it an analyst choice.
+func TestAutoParents_CaseEntityDoesNotChangeAnAutoAddedParent(t *testing.T) {
+	uc, f, declId := selSetup(t)
+	parentsModel(f)
+	putChain(f)
+	addTrigger(f, "t1", "a1")
+	st, err := uc.UpdateSelection(f.Ctx, declId, 1, []SelectionAdd{{Ref: selRef("transactions", "t1")}}, nil)
+	require.NoError(t, err)
+	require.True(t, rowsByKey(f)["accounts/a1"].AutoAdded)
+
+	f.CaseEntities.Refs = append(f.CaseEntities.Refs, models.CaseEntityRef{TableName: "accounts", ObjectId: "a1"})
+	st2, err := uc.UpdateSelection(f.Ctx, declId, st.Declaration.Version, []SelectionAdd{{Ref: selRef("transactions", "t1")}}, nil)
+	require.NoError(t, err)
+	assert.True(t, rowsByKey(f)["accounts/a1"].AutoAdded)
+	assert.Equal(t, st.Declaration.Version, st2.Declaration.Version, "nothing changed: no version bump")
+}
+
+func TestAutoParents_ReadsAreBounded(t *testing.T) {
+	uc, f, declId := selSetup(t)
+	parentsModel(f)
+	now := time.Now()
+	var adds []SelectionAdd
+	n := maxParentReads + 20
+	for i := 0; i < n; i++ {
+		a, id := fmt.Sprintf("a%04d", i), fmt.Sprintf("t%04d", i)
+		f.Ingested.Put("accounts", a, map[string]any{"object_id": a}, now)
+		addTrigger(f, id, a)
+		adds = append(adds, SelectionAdd{Ref: selRef("transactions", id)})
+	}
+	before := f.Ingested.Reads
+	_, err := uc.UpdateSelection(f.Ctx, declId, 1, adds, nil)
+	require.NoError(t, err)
+	assert.LessOrEqual(t, f.Ingested.Reads-before, maxParentReads)
+}
+
+// At the cap, additions stop but every analyst row is still walked: a removal
+// still drops the parents nothing leads to any more.
+func TestAutoParents_RemovalStillDropsParentsAtTheCap(t *testing.T) {
+	uc, f, declId := selSetup(t)
+	parentsModel(f)
+	now := time.Now()
+	var adds []SelectionAdd
+	for i := 0; i < 200; i++ {
+		a, id := fmt.Sprintf("a%03d", i), fmt.Sprintf("t%03d", i)
+		f.Ingested.Put("accounts", a, map[string]any{"object_id": a}, now)
+		addTrigger(f, id, a)
+		adds = append(adds, SelectionAdd{Ref: selRef("transactions", id)})
+	}
+	st, err := uc.UpdateSelection(f.Ctx, declId, 1, adds, nil)
+	require.NoError(t, err)
+	require.Contains(t, selectedTables(f), "accounts/a000")
+	require.Equal(t, maxAutoAddedPerDeclaration, countAuto(f))
+
+	_, err = uc.UpdateSelection(f.Ctx, declId, st.Declaration.Version, nil, []core.ObjectRef{selRef("transactions", "t000")})
+	require.NoError(t, err)
+	assert.NotContains(t, selectedTables(f), "accounts/a000", "nothing leads to it any more")
+	assert.Equal(t, []string{"transactions/t000"}, exclusionList(f), "an orphan parent is not excluded")
+}
+
+// Parents already selected are taken from the selection: a removal-only change
+// reads nothing.
+func TestAutoParents_SelectedParentsAreNotReadAgain(t *testing.T) {
+	uc, f, declId := selSetup(t)
+	parentsModel(f)
+	now := time.Now()
+	var adds []SelectionAdd
+	for i := 0; i < 15; i++ {
+		a, id := fmt.Sprintf("a%02d", i), fmt.Sprintf("t%02d", i)
+		f.Ingested.Put("accounts", a, map[string]any{"object_id": a}, now)
+		addTrigger(f, id, a)
+		adds = append(adds, SelectionAdd{Ref: selRef("transactions", id)})
+	}
+	st, err := uc.UpdateSelection(f.Ctx, declId, 1, adds, nil)
+	require.NoError(t, err)
+	require.Len(t, f.Selection.Rows, 15*2)
+
+	before := f.Ingested.Reads
+	_, err = uc.UpdateSelection(f.Ctx, declId, st.Declaration.Version, nil, []core.ObjectRef{selRef("transactions", "t00")})
+	require.NoError(t, err)
+	assert.Equal(t, before, f.Ingested.Reads, "a removal reads nothing: every parent is in the selection")
+	assert.NotContains(t, selectedTables(f), "accounts/a00")
+}
+
+// An analyst removes a parent they had chosen explicitly: it must not come back
+// in the same call as an auto-added parent of the transaction that leads to it.
+func TestAutoParents_RemovedAnalystParentDoesNotComeBack(t *testing.T) {
+	uc, f, declId := selSetup(t)
+	parentsModel(f)
+	putChain(f)
+	addTrigger(f, "t1", "a1")
+	st, err := uc.UpdateSelection(f.Ctx, declId, 1, []SelectionAdd{{Ref: selRef("transactions", "t1")}}, nil)
+	require.NoError(t, err)
+	st, err = uc.UpdateSelection(f.Ctx, declId, st.Declaration.Version, []SelectionAdd{{Ref: selRef("accounts", "a1")}}, nil)
+	require.NoError(t, err)
+	require.False(t, selectedTables(f)["accounts/a1"], "a1 is an analyst choice now")
+
+	st, err = uc.UpdateSelection(f.Ctx, declId, st.Declaration.Version, nil, []core.ObjectRef{selRef("accounts", "a1")})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]bool{"transactions/t1": false}, selectedTables(f),
+		"an explicit removal is not undone, and the holder leaves with the account")
+	assert.Contains(t, exclusionTables(f), "accounts/a1")
+
+	// An explicit addition clears the exclusion.
+	_, err = uc.UpdateSelection(f.Ctx, declId, st.Declaration.Version, []SelectionAdd{{
+		Ref:         selRef("accounts", "a1"),
+		ReachedFrom: &models.SarReachedFrom{TableName: "transactions", ObjectId: "t1", Link: "accounts"},
+	}}, nil)
+	require.NoError(t, err)
+	assert.NotContains(t, exclusionTables(f), "accounts/a1")
+	autoAdded, selected := selectedTables(f)["accounts/a1"]
+	assert.True(t, selected)
+	assert.False(t, autoAdded, "an analyst choice again")
+}
