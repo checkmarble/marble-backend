@@ -46,7 +46,7 @@ func TestEvalTestRunScenarioUsesCachedScreeningForOutcome(t *testing.T) {
 			}
 			executor := &mocks.Executor{}
 			iterations := &mocks.ScenarioIterationReadRepository{}
-			iterations.On("GetScenarioIteration", mock.Anything, executor, testID, true).Return(iteration, nil)
+			iterations.On("GetScenarioIteration", mock.Anything, executor, testID).Return(iteration, nil)
 			configs := &mocks.ScreeningConfigRepository{}
 			configs.On("ListScreeningConfigs", mock.Anything, executor, testID, true).
 				Return([]models.ScreeningConfig{testConfig, secondTestConfig}, nil)
@@ -113,7 +113,7 @@ func TestEvalTestRunScenarioReplaysChangedScreeningBeforeCachedScreening(t *test
 	}
 	executor := &mocks.Executor{}
 	iterations := &mocks.ScenarioIterationReadRepository{}
-	iterations.On("GetScenarioIteration", mock.Anything, executor, testID, true).Return(iteration, nil)
+	iterations.On("GetScenarioIteration", mock.Anything, executor, testID).Return(iteration, nil)
 	configs := &mocks.ScreeningConfigRepository{}
 	configs.On("ListScreeningConfigs", mock.Anything, executor, testID, true).
 		Return([]models.ScreeningConfig{testA, testB}, nil)
