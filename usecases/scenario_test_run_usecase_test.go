@@ -108,7 +108,7 @@ func (suite *ScenarioTestrunTestSuite) TestActivateScenarioTestRun() {
 	suite.screeningConfig.On("ListScreeningConfigs", suite.ctx, suite.transaction,
 		input.PhantomIterationId, mock.Anything).Return(nil, nil)
 	suite.scenarioIteratorRepository.ScenarioIterationReadRepository.On("GetScenarioIteration", suite.ctx, suite.transaction,
-		input.PhantomIterationId, false).Return(models.ScenarioIteration{
+		input.PhantomIterationId).Return(models.ScenarioIteration{
 		OrganizationId: suite.organizationId,
 	}, nil)
 

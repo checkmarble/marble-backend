@@ -3,6 +3,7 @@ package repositories
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -20,11 +21,12 @@ func (repo *MarbleDbRepository) GetScenarioIteration(
 	ctx context.Context,
 	exec Executor,
 	scenarioIterationId string,
-	useCache bool,
 ) (models.ScenarioIteration, error) {
-	if useCache && repo.withCache {
+	_, isTransaction := exec.(Transaction)
+
+	if repo.withCache {
 		if iteration, ok := scenarioIterationCache.Get(scenarioIterationId); ok {
-			return iteration, nil
+			return withClonedRules(iteration), nil
 		}
 	}
 
@@ -42,9 +44,21 @@ func (repo *MarbleDbRepository) GetScenarioIteration(
 		return models.ScenarioIteration{}, err
 	}
 
-	scenarioIterationCache.Add(scenarioIterationId, iteration)
+	// If this iteration is not a draft and if we are not in a transaction, we cache the iteration in local LRU:
+	if iteration.Version != nil && !isTransaction {
+		scenarioIterationCache.Add(scenarioIterationId, withClonedRules(iteration))
+	}
 
 	return iteration, nil
+}
+
+// withClonedRules gives the iteration its own Rules backing array. Cached iterations are shared between
+// goroutines, and some callers set fields on Rules elements (e.g. SnoozeGroupId when snoozing a decision)
+// before their transaction commits: without a copy, those writes would race with other readers and survive a rollback.
+// A shallow clone is enough since callers replace fields rather than mutating through the pointers they hold.
+func withClonedRules(iteration models.ScenarioIteration) models.ScenarioIteration {
+	iteration.Rules = slices.Clone(iteration.Rules)
+	return iteration
 }
 
 func (repo *MarbleDbRepository) ListScenarioIterations(

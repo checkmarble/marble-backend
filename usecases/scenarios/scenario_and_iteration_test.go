@@ -32,9 +32,9 @@ func (s *ScenarioFetcherRepositoryMock) GetScenarioById(ctx context.Context,
 }
 
 func (s *ScenarioFetcherRepositoryMock) GetScenarioIteration(ctx context.Context,
-	exec repositories.Executor, scenarioIterationId string, useCache bool,
+	exec repositories.Executor, scenarioIterationId string,
 ) (models.ScenarioIteration, error) {
-	args := s.Called(ctx, exec, scenarioIterationId, useCache)
+	args := s.Called(ctx, exec, scenarioIterationId)
 	return args.Get(0).(models.ScenarioIteration), args.Error(1)
 }
 
@@ -79,7 +79,7 @@ func TestScenarioFetcher_FetchScenarioAndIteration(t *testing.T) {
 	mt := new(mocks.Executor)
 
 	repo := new(ScenarioFetcherRepositoryMock)
-	repo.On("GetScenarioIteration", mock.Anything, mt, scenarioIteration.Id, mock.Anything).Return(scenarioIteration, nil)
+	repo.On("GetScenarioIteration", mock.Anything, mt, scenarioIteration.Id).Return(scenarioIteration, nil)
 	repo.On("GetOrganizationById", mock.Anything, mt, mock.Anything).Return(models.Organization{}, nil)
 	repo.On("GetScenarioById", mock.Anything, mt, scenario.Id, mock.Anything).Return(scenario, nil)
 	repo.On("ListScreeningConfigs", mock.Anything, mt, scenarioIteration.Id, mock.Anything, mock.Anything).Return(nil, nil)
@@ -113,7 +113,7 @@ func TestScenarioFetcher_FetchScenarioAndIteration_withScreening(t *testing.T) {
 	mt := new(mocks.Executor)
 
 	repo := new(ScenarioFetcherRepositoryMock)
-	repo.On("GetScenarioIteration", mock.Anything, mt, scenarioIteration.Id, mock.Anything).Return(scenarioIteration, nil)
+	repo.On("GetScenarioIteration", mock.Anything, mt, scenarioIteration.Id).Return(scenarioIteration, nil)
 	repo.On("GetOrganizationById", mock.Anything, mt, mock.Anything).Return(models.Organization{}, nil)
 	repo.On("GetScenarioById", mock.Anything, mt, scenario.Id, mock.Anything).Return(scenario, nil)
 	repo.On("ListScreeningConfigs", mock.Anything, mt, scenarioIteration.Id, mock.Anything, mock.Anything).Return([]models.ScreeningConfig{}, nil)
@@ -137,7 +137,7 @@ func TestScenarioFetcher_FetchScenarioAndIteration_GetScenarioIteration_error(t 
 	mt := new(mocks.Executor)
 
 	repo := new(ScenarioFetcherRepositoryMock)
-	repo.On("GetScenarioIteration", mock.Anything, mt, "scenario_iteration_id", mock.Anything).Return(
+	repo.On("GetScenarioIteration", mock.Anything, mt, "scenario_iteration_id").Return(
 		models.ScenarioIteration{}, assert.AnError)
 
 	fetcher := ScenarioFetcher{
@@ -164,7 +164,7 @@ func TestScenarioFetcher_FetchScenarioAndIteration_GetScenarioById_error(t *test
 	mt := new(mocks.Executor)
 
 	repo := new(ScenarioFetcherRepositoryMock)
-	repo.On("GetScenarioIteration", mock.Anything, mt, scenarioIteration.Id, mock.Anything).Return(scenarioIteration, nil)
+	repo.On("GetScenarioIteration", mock.Anything, mt, scenarioIteration.Id).Return(scenarioIteration, nil)
 	repo.On("GetOrganizationById", mock.Anything, mt, mock.Anything).Return(models.Organization{}, nil)
 	repo.On("GetScenarioById", mock.Anything, mt, scenario.Id, mock.Anything).Return(scenario, assert.AnError)
 	repo.On("ListScreeningConfigs", mock.Anything, mt, scenarioIteration.Id, mock.Anything, mock.Anything).Return(nil, nil)
