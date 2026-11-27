@@ -183,6 +183,9 @@ func (usecase *UserUseCase) resolveUserRoleBindings(
 		if binding.Role == "" {
 			return nil, errors.Wrap(models.BadParameterError, "role binding must reference a role")
 		}
+
+		binding.Conditions = binding.Conditions.Normalize()
+
 		if err := checkRoleBindingFeatureFlags(orgId, *binding); err != nil {
 			return nil, err
 		}

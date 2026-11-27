@@ -440,4 +440,20 @@ func TestRequireRolesFeature(t *testing.T) {
 	assert.True(t, RequireRolesFeature([]RoleBinding{{Role: "org/reviewer"}}))
 	assert.True(t, RequireRolesFeature([]RoleBinding{{Role: VIEWER, Conditions: RoleBindingConditions{NotBefore: &now}}}))
 	assert.True(t, RequireRolesFeature([]RoleBinding{{Role: VIEWER, Conditions: RoleBindingConditions{Networks: []Subnet{{}}}}}))
+	assert.False(t, RequireRolesFeature([]RoleBinding{{Role: VIEWER, Conditions: RoleBindingConditions{UsedSecondFactor: new(false)}}}))
+	assert.False(t, RequireRolesFeature([]RoleBinding{{Role: VIEWER, Conditions: RoleBindingConditions{DayOfWeek: &[]time.Weekday{}}}}))
+	assert.False(t, RequireRolesFeature([]RoleBinding{{Role: VIEWER, Conditions: RoleBindingConditions{Networks: []Subnet{}}}}))
+}
+
+func TestRoleBindingConditionsNormalize(t *testing.T) {
+	days := []time.Weekday{time.Monday}
+
+	assert.Equal(t, RoleBindingConditions{}, RoleBindingConditions{
+		UsedSecondFactor: new(false),
+		DayOfWeek:        &[]time.Weekday{},
+		Networks:         []Subnet{},
+	}.Normalize())
+
+	assert.Equal(t, RoleBindingConditions{UsedSecondFactor: new(true), DayOfWeek: &days},
+		RoleBindingConditions{UsedSecondFactor: new(true), DayOfWeek: &days}.Normalize())
 }
