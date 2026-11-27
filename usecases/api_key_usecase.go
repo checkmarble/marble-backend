@@ -79,6 +79,9 @@ func (usecase *ApiKeyUseCase) CreateApiKey(ctx context.Context, input models.Cre
 		if binding.Role == "" {
 			return models.CreatedApiKey{}, errors.Wrap(models.BadParameterError, "role binding must reference a role")
 		}
+
+		binding.Conditions = binding.Conditions.Normalize()
+
 		if err := checkRoleBindingFeatureFlags(input.OrganizationId, *binding); err != nil {
 			return models.CreatedApiKey{}, err
 		}
