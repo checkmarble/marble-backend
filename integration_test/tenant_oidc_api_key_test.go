@@ -82,6 +82,25 @@ func TestTenantOIDCConfigurationWithAPIKey(t *testing.T) {
 	keyClient.PUT(path).WithJSON(config).Expect().Status(http.StatusNoContent)
 	admin.GET(path).Expect().Status(http.StatusOK).JSON().Object().Value("sso_enabled").Boolean().IsFalse()
 
+	pubPath := "/v1beta/oidc-configuration"
+	keyClient.GET(pubPath).Expect().Status(http.StatusOK).JSON().Object().Value("data").Object().
+		HasValue("sso_enabled", false).HasValue("client_secret_set", true).NotContainsKey("client_secret")
+	keyClient.PUT(pubPath).WithJSON(map[string]any{"issuer": "https://id.example.test", "client_id": "client2"}).
+		Expect().Status(http.StatusBadRequest). // changing client_id requires a new secret
+		JSON().Object().Value("error").Object().Value("messages").Array().NotEmpty()
+	keyClient.PUT(pubPath).WithJSON(map[string]any{"issuer": "https://id.example.test", "client_id": "client"}).
+		Expect().Status(http.StatusNoContent)
+	keyClient.GET(pubPath).Expect().Status(http.StatusOK).JSON().Object().Value("data").Object().HasValue("sso_enabled", true)
+	keyClient.PUT(pubPath).WithJSON(map[string]any{"issuer": "https://id.example.test", "client_id": "client", "sso_enabled": false}).
+		Expect().Status(http.StatusNoContent)
+	keyClient.PUT(pubPath).WithJSON(map[string]any{}).Expect().Status(http.StatusBadRequest)
+
+	apiClientKey := admin.POST("/apikeys").WithJSON(map[string]any{"roles": []map[string]any{{"role": "API_CLIENT"}}, "description": "plain"}).
+		Expect().Status(http.StatusCreated).JSON().Object().Value("api_key").Object().Value("key").String().Raw()
+	e.GET(pubPath).WithHeader("X-API-Key", apiClientKey).Expect().Status(http.StatusForbidden)
+	e.PUT(pubPath).WithHeader("X-API-Key", apiClientKey).WithJSON(config).Expect().Status(http.StatusForbidden)
+	e.DELETE(pubPath).WithHeader("X-API-Key", apiClientKey).Expect().Status(http.StatusForbidden)
+
 	domainsPath := fmt.Sprintf("/tenants/%s/domains", tenantID)
 	domain := keyClient.POST(domainsPath).WithJSON(map[string]any{"domain": "pending.example.test"}).
 		Expect().Status(http.StatusCreated).JSON().Object()
@@ -115,6 +134,8 @@ func TestTenantOIDCConfigurationWithAPIKey(t *testing.T) {
 	require.Equal(t, keyID, auditKey)
 	require.False(t, insertSecret)
 	require.False(t, updateSecret)
+	keyClient.DELETE(pubPath).Expect().Status(http.StatusNoContent)
+	keyClient.GET(pubPath).Expect().Status(http.StatusNotFound)
 	admin.DELETE("/apikeys/{api_key_id}", keyID).Expect().Status(http.StatusNoContent)
 	keyClient.GET(path).Expect().Status(http.StatusUnauthorized)
 	var revoked bool

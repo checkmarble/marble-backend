@@ -69,7 +69,7 @@ func (usecase TenantOIDCUsecase) SaveConfiguration(ctx context.Context, tenantId
 		return err
 	}
 	if !usecase.ssoEnabled {
-		return errors.Wrap(models.ForbiddenError, "SSO is not enabled by the deployment license")
+		return errors.WithDetail(errors.Wrap(models.ForbiddenError, "SSO is not enabled by the deployment license"), "SSO is not enabled by the deployment license")
 	}
 	if err := validateTenantOIDCConfiguration(input, usecase.allowHTTP); err != nil {
 		return err
@@ -86,12 +86,12 @@ func (usecase TenantOIDCUsecase) SaveConfiguration(ctx context.Context, tenantId
 			current, err := usecase.repository.GetTenantOIDCConfigurationForAuthentication(ctx, tx, tenantId)
 			if err != nil {
 				if errors.Is(err, models.NotFoundError) {
-					return errors.Wrap(models.BadParameterError, "OIDC client secret is required for a new configuration")
+					return errors.WithDetail(errors.Wrap(models.BadParameterError, "OIDC client secret is required for a new configuration"), "OIDC client secret is required for a new configuration")
 				}
 				return errors.Wrap(err, "loading existing tenant OIDC client secret")
 			}
 			if current.Issuer != strings.TrimSpace(input.Issuer) || current.ClientId != strings.TrimSpace(input.ClientId) {
-				return errors.Wrap(models.BadParameterError, "OIDC client secret is required when issuer or client ID changes")
+				return errors.WithDetail(errors.Wrap(models.BadParameterError, "OIDC client secret is required when issuer or client ID changes"), "OIDC client secret is required when issuer or client ID changes")
 			}
 			secret = current.ClientSecret
 		}
@@ -190,10 +190,10 @@ func validateTenantOIDCConfiguration(input TenantOIDCConfigurationInput, allowHT
 		return err
 	}
 	if strings.TrimSpace(input.ClientId) == "" {
-		return errors.Wrap(models.BadParameterError, "OIDC client ID is required")
+		return errors.WithDetail(errors.Wrap(models.BadParameterError, "OIDC client ID is required"), "OIDC client ID is required")
 	}
 	if input.ClientSecret != nil && strings.TrimSpace(*input.ClientSecret) == "" {
-		return errors.Wrap(models.BadParameterError, "OIDC client secret cannot be empty")
+		return errors.WithDetail(errors.Wrap(models.BadParameterError, "OIDC client secret cannot be empty"), "OIDC client secret cannot be empty")
 	}
 	return nil
 }

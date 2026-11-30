@@ -80,8 +80,9 @@ func addRoutes(r *gin.Engine, conf Configuration, uc usecases.Usecases, auth uti
 	// Public API initialization
 	{
 		cfg := pubapi.Config{
-			DefaultTimeout:  conf.DefaultTimeout,
-			DecisionTimeout: conf.DecisionTimeout,
+			DefaultTimeout:    conf.DefaultTimeout,
+			DecisionTimeout:   conf.DecisionTimeout,
+			TenantOIDCEnabled: conf.TenantOIDCRegistry != nil,
 		}
 
 		pubapi.InitPublicApi()

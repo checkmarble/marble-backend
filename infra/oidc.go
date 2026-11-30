@@ -74,7 +74,7 @@ func NewTenantOIDCRegistry(load TenantOIDCConfigurationLoader, redirectURI strin
 func ValidateTenantOIDCURL(raw string, allowHTTP bool) error {
 	u, err := url.ParseRequestURI(raw)
 	if err != nil || u.Host == "" || u.User != nil || (u.Scheme != "https" && !(allowHTTP && u.Scheme == "http")) {
-		return errors.Wrap(models.BadParameterError, "OIDC URL must use HTTPS")
+		return errors.WithDetail(errors.Wrap(models.BadParameterError, "OIDC URL must use HTTPS"), "OIDC URL must use HTTPS")
 	}
 	return nil
 }
