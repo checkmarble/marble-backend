@@ -25,6 +25,8 @@ func TestStringConcat(t *testing.T) {
 		{"boolean input returns error", []any{42, "abc", true}, "", true, nil, true},
 		{"with nil", []any{"hello", nil, "world"}, "hello world", true, nil, false},
 		{"only nil", []any{nil, nil, nil}, "", true, nil, false},
+		{"trailing nil", []any{"John", nil}, "John", true, utils.Ptr(" - "), false},
+		{"leading nil", []any{nil, "John", "Doe"}, "John Doe", true, nil, false},
 	}
 
 	eval := StringConcat{}
