@@ -117,6 +117,15 @@ func (usecase *OrganizationUseCase) UpdateOrganization(
 		}
 	}
 
+	if v := organization.SessionMaxAgeSeconds; v.Valid && (v.Value() < 3600 || v.Value() > 2_592_000) {
+		return models.Organization{}, errors.Wrapf(models.BadParameterError,
+			"session max age should be between 3600 and 2592000 seconds")
+	}
+	if v := organization.SessionIdleTimeoutSeconds; v.Valid && (v.Value() < 300 || v.Value() > 2_592_000) {
+		return models.Organization{}, errors.Wrapf(models.BadParameterError,
+			"session idle timeout should be between 300 and 2592000 seconds")
+	}
+
 	return executor_factory.TransactionReturnValue(ctx, usecase.transactionFactory, func(
 		tx repositories.Transaction,
 	) (models.Organization, error) {

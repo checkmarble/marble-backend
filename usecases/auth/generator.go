@@ -39,6 +39,10 @@ type Token struct {
 	Credentials models.Credentials
 	Value       string
 	Expiration  time.Time
+
+	// Web app session limits of the selected organization, nil when unset.
+	SessionMaxAgeSeconds      *int
+	SessionIdleTimeoutSeconds *int
 }
 
 type MarbleTokenGenerator struct {
@@ -150,5 +154,11 @@ func (g MarbleTokenGenerator) GenerateToken(ctx context.Context, creds Credentia
 		"user_id", tokenCredentials.ActorIdentity.UserId,
 	)
 
-	return Token{tokenCredentials, token, expirationTime}, nil
+	return Token{
+		Credentials:               tokenCredentials,
+		Value:                     token,
+		Expiration:                expirationTime,
+		SessionMaxAgeSeconds:      selectedOrganization.SessionMaxAgeSeconds,
+		SessionIdleTimeoutSeconds: selectedOrganization.SessionIdleTimeoutSeconds,
+	}, nil
 }
