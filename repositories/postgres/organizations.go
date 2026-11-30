@@ -13,7 +13,7 @@ import (
 
 func (db *Database) GetOrganizationByID(ctx context.Context, organizationID uuid.UUID) (models.Organization, error) {
 	query := `
-		SELECT id, name, tenant_id, default_scenario_timezone
+		SELECT id, name, tenant_id, default_scenario_timezone, session_max_age_seconds, session_idle_timeout_seconds
 		FROM organizations
 		WHERE id = $1
 	`
@@ -24,6 +24,8 @@ func (db *Database) GetOrganizationByID(ctx context.Context, organizationID uuid
 		&organization.Name,
 		&organization.TenantId,
 		&organization.DefaultScenarioTimezone,
+		&organization.SessionMaxAgeSeconds,
+		&organization.SessionIdleTimeoutSeconds,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return models.Organization{}, models.NotFoundError

@@ -21,6 +21,9 @@ type APIOrganization struct {
 	AllowedNetworks         []SubnetDto                                          `json:"allowed_networks"`
 	SentryReplayEnabled     bool                                                 `json:"sentry_replay_enabled"`
 	Environment             string                                               `json:"environment"`
+
+	SessionMaxAgeSeconds      *int `json:"session_max_age_seconds"`
+	SessionIdleTimeoutSeconds *int `json:"session_idle_timeout_seconds"`
 }
 
 func AdaptOrganizationDto(org models.Organization) APIOrganization {
@@ -38,6 +41,9 @@ func AdaptOrganizationDto(org models.Organization) APIOrganization {
 		}),
 		SentryReplayEnabled: org.SentryReplayEnabled,
 		Environment:         org.Environment.String(),
+
+		SessionMaxAgeSeconds:      org.SessionMaxAgeSeconds,
+		SessionIdleTimeoutSeconds: org.SessionIdleTimeoutSeconds,
 	}
 }
 
@@ -71,6 +77,10 @@ type UpdateOrganizationBodyDto struct {
 	AutoAssignQueueLimit    *int                                `json:"auto_assign_queue_limit,omitempty"`
 	SentryReplayEnabled     *bool                               `json:"sentry_replay_enabled"`
 	Environment             *string                             `json:"environment"`
+
+	// omitzero keeps unset values out of org exports: Null has no MarshalJSON.
+	SessionMaxAgeSeconds      pure_utils.Null[int] `json:"session_max_age_seconds,omitzero"`
+	SessionIdleTimeoutSeconds pure_utils.Null[int] `json:"session_idle_timeout_seconds,omitzero"`
 }
 
 func AdaptUpdateOrganizationInput(dto UpdateOrganizationBodyDto) (models.UpdateOrganizationInput, error) {
@@ -83,6 +93,9 @@ func AdaptUpdateOrganizationInput(dto UpdateOrganizationBodyDto) (models.UpdateO
 		},
 		AutoAssignQueueLimit: dto.AutoAssignQueueLimit,
 		SentryReplayEnabled:  dto.SentryReplayEnabled,
+
+		SessionMaxAgeSeconds:      dto.SessionMaxAgeSeconds,
+		SessionIdleTimeoutSeconds: dto.SessionIdleTimeoutSeconds,
 	}
 
 	if dto.ScreeningProviders != nil {

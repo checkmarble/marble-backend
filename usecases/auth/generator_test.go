@@ -135,7 +135,7 @@ func TestGenerator_GenerateToken_FirebaseToken(t *testing.T) {
 		mockRepository.On("ActiveGrantsForPrincipal", mock.Anything, "user", string(user.UserId)).
 			Return([]models.RoleBinding{grant(models.ADMIN, user.OrganizationId, uuid.Nil)}, nil)
 		mockRepository.On("GetOrganizationByID", mock.Anything, orgIdString).
-			Return(models.Organization{}, nil)
+			Return(models.Organization{SessionIdleTimeoutSeconds: utils.Ptr(600)}, nil)
 
 		mockEncoder := new(mocks.JWTEncoderValidator)
 		mockEncoder.On("EncodeMarbleToken", infra.MockFirebaseIssuer, mock.Anything, models.Credentials{
@@ -163,6 +163,8 @@ func TestGenerator_GenerateToken_FirebaseToken(t *testing.T) {
 		assert.NoError(t, err)
 		assert.Equal(t, token, receivedToken.Value)
 		assert.Equal(t, now.Add(60*time.Second), receivedToken.Expiration)
+		assert.Equal(t, utils.Ptr(600), receivedToken.SessionIdleTimeoutSeconds)
+		assert.Nil(t, receivedToken.SessionMaxAgeSeconds)
 		mockRepository.AssertExpectations(t)
 		mockVerifier.AssertExpectations(t)
 		mockEncoder.AssertExpectations(t)

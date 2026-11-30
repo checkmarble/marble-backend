@@ -190,6 +190,16 @@ func (repo *MarbleDbRepository) UpdateOrganization(
 			*updateOrganization.Environment)
 		hasUpdates = true
 	}
+	if updateOrganization.SessionMaxAgeSeconds.Set {
+		updateRequest = updateRequest.Set("session_max_age_seconds",
+			updateOrganization.SessionMaxAgeSeconds.Ptr())
+		hasUpdates = true
+	}
+	if updateOrganization.SessionIdleTimeoutSeconds.Set {
+		updateRequest = updateRequest.Set("session_idle_timeout_seconds",
+			updateOrganization.SessionIdleTimeoutSeconds.Ptr())
+		hasUpdates = true
+	}
 
 	if !hasUpdates {
 		return nil
