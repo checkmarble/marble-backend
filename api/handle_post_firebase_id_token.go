@@ -21,6 +21,9 @@ type accessToken struct {
 	AccessToken string    `json:"access_token"`
 	TokenType   string    `json:"token_type"`
 	ExpiresAt   time.Time `json:"expires_at"`
+
+	SessionMaxAgeSeconds      *int `json:"session_max_age_seconds,omitempty"`
+	SessionIdleTimeoutSeconds *int `json:"session_idle_timeout_seconds,omitempty"`
 }
 
 func (t *TokenHandler) GenerateToken(c *gin.Context) {
@@ -54,6 +57,9 @@ func (t *TokenHandler) GenerateToken(c *gin.Context) {
 		AccessToken: token.Value,
 		TokenType:   "Bearer",
 		ExpiresAt:   token.Expiration,
+
+		SessionMaxAgeSeconds:      token.SessionMaxAgeSeconds,
+		SessionIdleTimeoutSeconds: token.SessionIdleTimeoutSeconds,
 	})
 }
 
