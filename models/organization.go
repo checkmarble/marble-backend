@@ -138,3 +138,10 @@ func (org Organization) Timezone() *time.Location {
 
 	return location
 }
+
+// Bounds for the organization session limits, in seconds.
+const (
+	MinSessionMaxAgeSeconds      = 3600      // 1 hour
+	MinSessionIdleTimeoutSeconds = 300       // 5 minutes
+	MaxSessionDurationSeconds    = 2_592_000 // 30 days
+)
