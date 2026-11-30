@@ -10,3 +10,23 @@ export const uri = (
 ): string => {
 	return `http://localhost:${container.getMappedPort(port)}`;
 };
+
+export const waitFor = async <T>(
+	description: string,
+	fn: () => Promise<T | undefined>,
+	timeoutMs: number,
+): Promise<T> => {
+	const deadline = Date.now() + timeoutMs;
+
+	while (Date.now() < deadline) {
+		const result = await fn();
+
+		if (result !== undefined) {
+			return result;
+		}
+
+		await new Promise((resolve) => setTimeout(resolve, 1000));
+	}
+
+	throw new Error(`timed out after ${timeoutMs}ms waiting for ${description}`);
+};

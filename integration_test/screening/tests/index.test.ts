@@ -43,7 +43,10 @@ beforeAll(
 			buildMarble(),
 			startDatabase(network).then((container) => (pg = container)),
 			startFirebase(network).then((container) => (fb = container)),
-			startElasticsearch(network).then((container) => (es = container)),
+			startElasticsearch(network)
+				.then((container) => (es = container))
+				.then(() => startMotiva(network))
+				.then((container) => (motiva = container)),
 		]);
 		const startupFailure = startupResults.find(
 			(result): result is PromiseRejectedResult => result.status === "rejected",
@@ -53,7 +56,6 @@ beforeAll(
 		}
 
 		sql = postgres(pg.getConnectionUri());
-		motiva = await startMotiva(network);
 
 		api = await startApi(network, process.env.LICENSE_KEY ?? "");
 		worker = await startWorker(network, process.env.LICENSE_KEY ?? "");

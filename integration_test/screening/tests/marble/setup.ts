@@ -18,8 +18,6 @@ export const performInitialSetup = async (
 	const [org] = await sql`select id from organizations limit 1`;
 	const orgId = org.id;
 
-	await sql`create publication alltables for all tables`;
-
 	const [apiKey] = await sql`
     insert into api_keys (id, org_id, prefix, role, key_hash, created_at)
     values (gen_random_uuid(), ${orgId}, 'nop', 4, decode('144347200CDEF84EB97250AEF807050611ABA445A85BEFB2593CD5D9054442D1', 'hex')::bytea, now())
