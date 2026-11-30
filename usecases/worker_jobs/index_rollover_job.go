@@ -28,14 +28,14 @@ func NewIndexDeletionPeriodicJob(orgId uuid.UUID) *river.PeriodicJob {
 		river.PeriodicInterval(INDEX_DELETION_WORKER_INTERVAL),
 		func() (river.JobArgs, *river.InsertOpts) {
 			return models.IndexDeletionArgs{
-					OrgId: orgId,
-				}, &river.InsertOpts{
-					Queue: orgId.String(),
-					UniqueOpts: river.UniqueOpts{
-						ByQueue:  true,
-						ByPeriod: INDEX_DELETION_WORKER_INTERVAL,
-					},
-				}
+				OrgId: orgId,
+			}, &river.InsertOpts{
+				Queue: orgId.String(),
+				UniqueOpts: river.UniqueOpts{
+					ByQueue:  true,
+					ByPeriod: INDEX_DELETION_WORKER_INTERVAL,
+				},
+			}
 		},
 	)
 }
@@ -122,41 +122,33 @@ RemoveSubsumedIndices:
 
 IndexDeletion:
 	for _, index := range validIndices {
-		if !strings.HasPrefix(index.Name(), "idx_") {
-			continue
-		}
-		if !strings.HasPrefix(index.Name(), "obj_") {
-			continue
-		}
-		if strings.HasSuffix(index.Name(), "_pkey") {
-			continue
-		}
-
-		for _, optimalIndex := range optimalIndices {
-			if optimalIndex.Equal(index) {
-				continue IndexDeletion
+		if (strings.HasPrefix(index.Name(), "idx_") || strings.HasPrefix(index.Name(), "obj_")) && !strings.HasSuffix(index.Name(), "_pkey") {
+			for _, optimalIndex := range optimalIndices {
+				if optimalIndex.Equal(index) {
+					continue IndexDeletion
+				}
 			}
-		}
 
-		logger.DebugContext(ctx, fmt.Sprintf("index %s.%s.%s is candidate for deletion",
-			exec.DatabaseSchema().Schema, index.TableName, index.Name()),
-			"schema", exec.DatabaseSchema().Schema,
-			"table", index.TableName,
-			"index", index.Name(),
-			"dry_run", INDEX_DELETION_DRY_RUN)
+			logger.DebugContext(ctx, fmt.Sprintf("index %s.%s.%s is candidate for deletion",
+				exec.DatabaseSchema().Schema, index.TableName, index.Name()),
+				"schema", exec.DatabaseSchema().Schema,
+				"table", index.TableName,
+				"index", index.Name(),
+				"dry_run", INDEX_DELETION_DRY_RUN)
 
-		if !INDEX_DELETION_DRY_RUN {
-			err := w.indexEditor.DeleteIndex(ctx, exec, index.Name())
+			if !INDEX_DELETION_DRY_RUN {
+				err := w.indexEditor.DeleteIndex(ctx, exec, index.Name())
 
-			switch err {
-			case nil:
-				logger.InfoContext(ctx, fmt.Sprintf("index %s.%s.%s was deleted successfully",
-					exec.DatabaseSchema().Schema, index.TableName, index.Name()),
-					"schema", exec.DatabaseSchema().Schema,
-					"table", index.TableName,
-					"index", index.Name())
-			default:
-				errs[index.Name()] = err
+				switch err {
+				case nil:
+					logger.InfoContext(ctx, fmt.Sprintf("index %s.%s.%s was deleted successfully",
+						exec.DatabaseSchema().Schema, index.TableName, index.Name()),
+						"schema", exec.DatabaseSchema().Schema,
+						"table", index.TableName,
+						"index", index.Name())
+				default:
+					errs[index.Name()] = err
+				}
 			}
 		}
 	}
