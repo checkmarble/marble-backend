@@ -385,8 +385,10 @@ func (repository *blobRepository) ExtractHost(bucketUrl string) []string {
 		// image requests from the app (data exfiltration channel). Signed URLs
 		// are served both path-style and virtual-hosted style.
 		bucket := u.Host
+		// Trailing slash on the path so the source prefix-matches under both
+		// CSP2 and CSP3 path-matching rules.
 		return []string{
-			"https://storage.googleapis.com/" + bucket,
+			"https://storage.googleapis.com/" + bucket + "/",
 			"https://" + bucket + ".storage.googleapis.com",
 		}
 	case "azblob":
@@ -400,7 +402,7 @@ func (repository *blobRepository) ExtractHost(bucketUrl string) []string {
 		if endpoint != "" {
 			// Custom endpoint (e.g. MinIO): self-hosted, not a public cloud, so
 			// the bare endpoint is acceptable. Path-style URLs include the bucket.
-			return []string{endpoint, endpoint + "/" + u.Host}
+			return []string{endpoint, endpoint + "/" + u.Host + "/"}
 		}
 
 		region := u.Query().Get("region")
@@ -416,15 +418,15 @@ func (repository *blobRepository) ExtractHost(bucketUrl string) []string {
 		bucket := u.Host
 		if region != "" {
 			return []string{
-				"https://s3.amazonaws.com/" + bucket,
+				"https://s3.amazonaws.com/" + bucket + "/",
 				"https://" + bucket + ".s3.amazonaws.com",
-				fmt.Sprintf("https://s3.%s.amazonaws.com/%s", region, bucket),
+				fmt.Sprintf("https://s3.%s.amazonaws.com/%s/", region, bucket),
 				fmt.Sprintf("https://%s.s3.%s.amazonaws.com", bucket, region),
 			}
 		}
 
 		return []string{
-			"https://s3.amazonaws.com/" + bucket,
+			"https://s3.amazonaws.com/" + bucket + "/",
 			"https://" + bucket + ".s3.amazonaws.com",
 		}
 	}
