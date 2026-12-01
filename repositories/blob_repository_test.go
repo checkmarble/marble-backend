@@ -18,8 +18,11 @@ func TestBucketHost_baseUrlOnly(t *testing.T) {
 	r := bucketHostRepo(t, "", "")
 
 	assert.Equal(t, []string{"https://s3.amazonaws.com"}, r.ExtractHost("s3://bucket"))
-	assert.Equal(t, []string{"https://storage.googleapis.com"}, r.ExtractHost("gs://bucket"))
-	assert.Equal(t, []string{"https://*.blob.core.windows.net"}, r.ExtractHost("azblob://bucket"))
+	assert.Equal(t, []string{
+		"https://storage.googleapis.com/bucket",
+		"https://bucket.storage.googleapis.com",
+	}, r.ExtractHost("gs://bucket"))
+	assert.Equal(t, []string{"https://bucket.blob.core.windows.net"}, r.ExtractHost("azblob://bucket"))
 }
 
 func TestBucketHost_s3_overrideUrlOnly(t *testing.T) {
