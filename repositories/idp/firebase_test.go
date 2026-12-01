@@ -124,4 +124,34 @@ func TestClient_VerifyFirebaseToken(t *testing.T) {
 		assert.Error(t, err)
 		mockVerifier.AssertExpectations(t)
 	})
+
+	t.Run("sign-in provider", func(t *testing.T) {
+		for provider, federated := range map[string]bool{
+			"password":      false,
+			"phone":         false,
+			"anonymous":     false,
+			"custom":        false,
+			"":              false,
+			"google.com":    true,
+			"microsoft.com": true,
+			"apple.com":     false,
+			"saml.acme":     false,
+			"oidc.acme":     false,
+		} {
+			t.Run(provider, func(t *testing.T) {
+				providerToken := token
+				providerToken.Firebase.SignInProvider = provider
+
+				mockVerifier := new(mockTokenCookieVerifier)
+				mockVerifier.On("VerifyIDToken", mock.Anything, "token").
+					Return(&providerToken, nil)
+
+				c := NewFirebaseClient("project", mockVerifier)
+
+				identity, err := c.VerifyToken(context.Background(), "token", "")
+				assert.NoError(t, err)
+				assert.Equal(t, federated, identity.GetSecondFactorExempt())
+			})
+		}
+	})
 }

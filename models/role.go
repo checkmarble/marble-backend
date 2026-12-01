@@ -121,6 +121,11 @@ type RoleBindingBundle struct {
 	// means the current time.
 	Clock            Clock
 	UsedSecondFactor bool
+	// SecondFactorExempt is set for principals whose second factor cannot be
+	// observed (API keys, SSO), for which the second factor caveat is not
+	// enforced. Bindings can be shared between users and API keys, so the
+	// caveat is accepted on any binding and only skipped at evaluation.
+	SecondFactorExempt bool
 	// ClientIp is resolved on every request and is never part of the token.
 	ClientIp net.IP
 	// Location is the time zone of the organization the caveats are evaluated
@@ -179,7 +184,8 @@ func (b RoleBinding) IsActive(bundle RoleBindingBundle) bool {
 	if b.Conditions.TimeOfDay != nil && !b.Conditions.TimeOfDay.Contains(localNow) {
 		return false
 	}
-	if b.Conditions.UsedSecondFactor != nil && *b.Conditions.UsedSecondFactor && !bundle.UsedSecondFactor {
+	if b.Conditions.UsedSecondFactor != nil && *b.Conditions.UsedSecondFactor &&
+		!bundle.SecondFactorExempt && !bundle.UsedSecondFactor {
 		return false
 	}
 

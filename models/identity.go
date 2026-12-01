@@ -6,6 +6,7 @@ type IdentityClaims interface {
 	GetEmail() string
 	GetProfile() *IdentityUpdatableClaims
 	GetUsedSecondFactor() bool
+	GetSecondFactorExempt() bool
 }
 
 type IdentityUpdatableClaims struct {
@@ -20,6 +21,9 @@ type FirebaseIdentity struct {
 	Email            string
 	Picture          string
 	UsedSecondFactor bool
+	// Federated is set when the user signed in through an external provider,
+	// which handles its own second factor.
+	Federated bool
 }
 
 func (i FirebaseIdentity) GetIssuer() string {
@@ -42,6 +46,10 @@ func (i FirebaseIdentity) GetEmail() string {
 
 func (i FirebaseIdentity) GetUsedSecondFactor() bool {
 	return i.UsedSecondFactor
+}
+
+func (i FirebaseIdentity) GetSecondFactorExempt() bool {
+	return i.Federated
 }
 
 type OidcIdentity struct {
@@ -83,6 +91,10 @@ func (i OidcIdentity) GetUsedSecondFactor() bool {
 	return false
 }
 
+func (i OidcIdentity) GetSecondFactorExempt() bool {
+	return true
+}
+
 type ApiKeyIdentity struct {
 	Issuer string
 }
@@ -105,4 +117,8 @@ func (i ApiKeyIdentity) GetEmail() string {
 
 func (i ApiKeyIdentity) GetUsedSecondFactor() bool {
 	return false
+}
+
+func (i ApiKeyIdentity) GetSecondFactorExempt() bool {
+	return true
 }

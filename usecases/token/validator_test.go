@@ -47,7 +47,8 @@ func TestValidator_Validate_APIKey(t *testing.T) {
 		RoleBindings:   grants[:2],
 		Permissions:    models.ADMIN.Permissions(),
 		RoleBindingBundle: models.RoleBindingBundle{
-			Location: time.UTC,
+			Location:           time.UTC,
+			SecondFactorExempt: true,
 		},
 		ActorIdentity: models.Identity{
 			ApiKeyId:   "api_key_id",
@@ -91,6 +92,33 @@ func TestValidator_Validate_APIKey(t *testing.T) {
 
 		_, err := v.ValidateTokenOrKey(ctx, "", key, nil)
 		assert.ErrorIs(t, err, models.UnAuthorizedError)
+		mockKeyAndOrganizationGetter.AssertExpectations(t)
+	})
+
+	t.Run("second factor caveat is not enforced", func(t *testing.T) {
+		required := true
+		mfaGrants := []models.RoleBinding{{
+			Role:        models.ADMIN,
+			OrgId:       apiKey.OrganizationId,
+			Permissions: models.ADMIN.Permissions(),
+			Conditions:  models.RoleBindingConditions{UsedSecondFactor: &required},
+		}}
+
+		mockKeyAndOrganizationGetter := new(mocks.Database)
+		mockKeyAndOrganizationGetter.On("GetApiKeyByHash", ctx, keyHash).
+			Return(apiKey, nil)
+		mockKeyAndOrganizationGetter.On("GetOrganizationByID", ctx, apiKey.OrganizationId).
+			Return(organization, nil)
+		mockKeyAndOrganizationGetter.On("ActiveGrantsForPrincipal", mock.Anything, "api_key", apiKey.Id).
+			Return(mfaGrants, nil)
+
+		v := Validator{
+			getter: mockKeyAndOrganizationGetter,
+		}
+
+		credentials, err := v.ValidateTokenOrKey(ctx, "", key, nil)
+		assert.NoError(t, err)
+		assert.Equal(t, models.ADMIN.Permissions(), credentials.Permissions)
 		mockKeyAndOrganizationGetter.AssertExpectations(t)
 	})
 
@@ -367,12 +395,15 @@ func TestValidator_Validate_Token(t *testing.T) {
 
 		for name, test := range map[string]struct {
 			usedSecondFactor bool
+			exempt           bool
 			grants           []models.RoleBinding
 			permissions      []models.Permission
 		}{
-			"used":     {true, mfaGrants, models.VIEWER.Permissions()},
-			"not used": {false, mfaGrants, nil},
+			"used":     {true, false, mfaGrants, models.VIEWER.Permissions()},
+			"not used": {false, false, mfaGrants, nil},
+			"exempt":   {false, true, mfaGrants, models.VIEWER.Permissions()},
 			"not used, with an unrestricted binding": {
+				false,
 				false,
 				append(slices.Clone(mfaGrants), unrestrictedGrant),
 				[]models.Permission{models.CASE_READ_WRITE},
@@ -381,6 +412,7 @@ func TestValidator_Validate_Token(t *testing.T) {
 			t.Run(name, func(t *testing.T) {
 				mfaCreds := tokenCreds
 				mfaCreds.RoleBindingBundle.UsedSecondFactor = test.usedSecondFactor
+				mfaCreds.RoleBindingBundle.SecondFactorExempt = test.exempt
 
 				mockValidator := new(mocks.JWTEncoderValidator)
 				mockValidator.On("ValidateMarbleToken", token).
@@ -404,7 +436,7 @@ func TestValidator_Validate_Token(t *testing.T) {
 				}
 				assert.NoError(t, err)
 				assert.Equal(t, test.permissions, credentials.Permissions)
-				assert.Equal(t, test.usedSecondFactor, credentials.HasRole(models.VIEWER))
+				assert.Equal(t, test.usedSecondFactor || test.exempt, credentials.HasRole(models.VIEWER))
 			})
 		}
 	})

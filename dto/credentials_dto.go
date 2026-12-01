@@ -21,8 +21,9 @@ type Credentials struct {
 	AuthTenantId   uuid.UUID           `json:"auth_tenant_id,omitempty"`
 	Permissions    []models.Permission `json:"permissions"`
 	// Roles is informative: authorization is resolved from grants on every request.
-	Roles            []models.Role `json:"roles,omitempty"`
-	UsedSecondFactor bool          `json:"used_second_factor"`
+	Roles              []models.Role `json:"roles,omitempty"`
+	UsedSecondFactor   bool          `json:"used_second_factor"`
+	SecondFactorExempt bool          `json:"second_factor_exempt,omitempty"`
 }
 
 type CredentialsResponse struct {
@@ -52,11 +53,12 @@ func AdaptCredentialDto(creds models.Credentials) (Credentials, error) {
 			ApiKeyId:   creds.ActorIdentity.ApiKeyId,
 			ApiKeyName: creds.ActorIdentity.ApiKeyName,
 		},
-		OrganizationId:   creds.OrganizationId,
-		AuthTenantId:     creds.AuthTenantId,
-		Permissions:      creds.Permissions,
-		Roles:            models.RoleNames(creds.RoleBindings),
-		UsedSecondFactor: creds.RoleBindingBundle.UsedSecondFactor,
+		OrganizationId:     creds.OrganizationId,
+		AuthTenantId:       creds.AuthTenantId,
+		Permissions:        creds.Permissions,
+		Roles:              models.RoleNames(creds.RoleBindings),
+		UsedSecondFactor:   creds.RoleBindingBundle.UsedSecondFactor,
+		SecondFactorExempt: creds.RoleBindingBundle.SecondFactorExempt,
 	}, nil
 }
 
@@ -74,7 +76,8 @@ func AdaptCredential(dto Credentials) models.Credentials {
 		AuthTenantId:   dto.AuthTenantId,
 		Permissions:    dto.Permissions,
 		RoleBindingBundle: models.RoleBindingBundle{
-			UsedSecondFactor: dto.UsedSecondFactor,
+			UsedSecondFactor:   dto.UsedSecondFactor,
+			SecondFactorExempt: dto.SecondFactorExempt,
 		},
 	}
 }

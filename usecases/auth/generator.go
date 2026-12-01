@@ -121,8 +121,9 @@ func (g MarbleTokenGenerator) GenerateToken(ctx context.Context, creds Credentia
 	tokenCredentials.OrganizationId = selectedOrganizationID
 	tokenCredentials.AuthTenantId = authTenantID
 	tokenCredentials.RoleBindingBundle = models.RoleBindingBundle{
-		UsedSecondFactor: claims.GetUsedSecondFactor(),
-		ClientIp:         creds.ClientIp,
+		UsedSecondFactor:   claims.GetUsedSecondFactor(),
+		SecondFactorExempt: claims.GetSecondFactorExempt(),
+		ClientIp:           creds.ClientIp,
 		// Platform tokens have no organization, and so fall back to UTC.
 		Location: selectedOrganization.Timezone(),
 	}

@@ -382,7 +382,17 @@ func TestGenerator_GenerateToken_OrganizationSelection(t *testing.T) {
 		mfaGrant := grant(models.ADMIN, organizationID, uuid.Nil)
 		mfaGrant.Conditions = models.RoleBindingConditions{UsedSecondFactor: &required}
 
-		for name, usedSecondFactor := range map[string]bool{"used": true, "not used": false} {
+		tests := map[string]struct {
+			usedSecondFactor bool
+			federated        bool
+			active           bool
+		}{
+			"used":                      {true, false, true},
+			"not used":                  {false, false, false},
+			"exempt through federation": {false, true, true},
+		}
+
+		for name, test := range tests {
 			t.Run(name, func(t *testing.T) {
 				mockRepository := new(mocks.Database)
 				mockRepository.On("ActiveGrantsForPrincipal", mock.Anything, "user", string(user.UserId)).
@@ -394,7 +404,8 @@ func TestGenerator_GenerateToken_OrganizationSelection(t *testing.T) {
 					Return("token", nil)
 
 				mfaClaims := claims
-				mfaClaims.UsedSecondFactor = usedSecondFactor
+				mfaClaims.UsedSecondFactor = test.usedSecondFactor
+				mfaClaims.Federated = test.federated
 
 				generator := auth.NewGenerator(mockRepository, mockEncoder, time.Minute, clock.NewMock(now))
 				token, err := generator.GenerateToken(
@@ -406,11 +417,13 @@ func TestGenerator_GenerateToken_OrganizationSelection(t *testing.T) {
 				)
 
 				assert.NoError(t, err)
-				assert.Equal(t, usedSecondFactor, token.Credentials.RoleBindingBundle.UsedSecondFactor)
-				assert.Equal(t, usedSecondFactor, len(token.Credentials.Permissions) > 0)
+				assert.Equal(t, test.usedSecondFactor, token.Credentials.RoleBindingBundle.UsedSecondFactor)
+				assert.Equal(t, test.federated, token.Credentials.RoleBindingBundle.SecondFactorExempt)
+				assert.Equal(t, test.active, len(token.Credentials.Permissions) > 0)
 				mockEncoder.AssertCalled(t, "EncodeMarbleToken", infra.MockFirebaseIssuer, mock.Anything,
 					mock.MatchedBy(func(creds models.Credentials) bool {
-						return creds.RoleBindingBundle.UsedSecondFactor == usedSecondFactor
+						return creds.RoleBindingBundle.UsedSecondFactor == test.usedSecondFactor &&
+							creds.RoleBindingBundle.SecondFactorExempt == test.federated
 					}))
 			})
 		}

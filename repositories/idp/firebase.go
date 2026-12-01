@@ -2,6 +2,7 @@ package idp
 
 import (
 	"context"
+	"slices"
 
 	"firebase.google.com/go/v4/auth"
 
@@ -62,6 +63,7 @@ func (c *FirebaseClient) VerifyToken(ctx context.Context, firebaseToken, _access
 		Email:            email,
 		Picture:          picture,
 		UsedSecondFactor: didUseSecondFactor(token),
+		Federated:        isFederatedProvider(token.Firebase.SignInProvider),
 	}, nil
 }
 
@@ -91,4 +93,11 @@ func didUseSecondFactor(token *auth.Token) bool {
 	}
 
 	return false
+}
+
+// Only the external providers enabled on Firebase are listed, so that any other
+// sign-in method remains subject to the second factor caveat. This only supports
+// the built-in Microsoft and Google providers, not others or custom ones.
+func isFederatedProvider(provider string) bool {
+	return slices.Contains([]string{"google.com", "microsoft.com"}, provider)
 }
