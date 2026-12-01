@@ -6,8 +6,19 @@ import (
 	"github.com/google/uuid"
 )
 
+// Kinds of SarSnapshotOrigin: where the frozen copy of a selected object comes
+// from.
 const (
+	// SarOriginKindDecision: the trigger object of a decision, copied from the
+	// payload stored in the decision (the most recent one when several decisions
+	// share the object). This data may never have been ingested in the client
+	// database; it is used for every trigger object, ingested or not, because it
+	// is what the scenario evaluated. DecisionId is set.
 	SarOriginKindDecision = "decision"
+	// SarOriginKindIngested: an object read from the client database (ingested
+	// data) at selection time: any selected object that is not a decision
+	// trigger object (pivots, case entities, objects reached through a link,
+	// automatically added parents). ValidFrom is the version read.
 	SarOriginKindIngested = "ingested"
 )
 
