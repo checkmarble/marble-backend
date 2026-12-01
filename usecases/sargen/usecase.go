@@ -279,10 +279,9 @@ func (uc *Usecase) buildState(ctx context.Context, exec repositories.Executor, d
 }
 
 // CreateDeclaration checks case access, the format (unknown -> BadParameterError;
-// status other than active -> BadParameterError), the report type, creates the
-// empty document, applies Spec.Defaults (OriginComputed; the marker `{case_id}`
+// status other than active -> BadParameterError), creates the empty document, applies Spec.Defaults (OriginComputed; the marker `{case_id}`
 // is replaced by the case id), then the org settings (OriginOrgSetting).
-func (uc *Usecase) CreateDeclaration(ctx context.Context, caseId uuid.UUID, formatKey, reportType string) (DeclarationState, error) {
+func (uc *Usecase) CreateDeclaration(ctx context.Context, caseId uuid.UUID, formatKey string) (DeclarationState, error) {
 	orgId, err := credsOrg(ctx)
 	if err != nil {
 		return DeclarationState{}, err
@@ -304,9 +303,6 @@ func (uc *Usecase) CreateDeclaration(ctx context.Context, caseId uuid.UUID, form
 			"cette version du format n'accepte plus de nouvelle déclaration")
 	}
 	spec := format.Spec()
-	if !slices.Contains(spec.ReportTypes, reportType) {
-		return DeclarationState{}, errors.Wrapf(models.BadParameterError, "type de déclaration inconnu : %s", reportType)
-	}
 
 	doc := core.NewDocument()
 	paths := make([]string, 0, len(spec.Defaults))
@@ -358,7 +354,6 @@ func (uc *Usecase) CreateDeclaration(ctx context.Context, caseId uuid.UUID, form
 		OrganizationId: orgId,
 		CaseId:         caseId,
 		FormatKey:      key.String(),
-		ReportType:     reportType,
 		Document:       raw,
 		Version:        1,
 		CreatedBy:      actorId(ctx),

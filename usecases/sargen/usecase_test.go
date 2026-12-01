@@ -24,9 +24,8 @@ import (
 // TRACFIN fixture constants and the testFormat wrapper below are test fixtures
 // only: package sargen itself holds no TRACFIN knowledge.
 const (
-	tracfinFamily     = "tracfin"
-	tracfinFormatKey  = "tracfin:FR:1.4.0"
-	tracfinReportType = "DS_INITIALE"
+	tracfinFamily    = "tracfin"
+	tracfinFormatKey = "tracfin:FR:1.4.0"
 	// minimalDocumentPath is a complete, blocking-free TRACFIN pivot document.
 	minimalDocumentPath = "formats/tracfin/testdata/minimal.json"
 )
@@ -62,7 +61,7 @@ func useFormat(t *testing.T, uc *Usecase, wrap testFormat) {
 // createFresh creates an empty TRACFIN declaration on the test case.
 func createFresh(t *testing.T, uc *Usecase, f *fakes) DeclarationState {
 	t.Helper()
-	st, err := uc.CreateDeclaration(f.Ctx, f.CaseId, tracfinFormatKey, tracfinReportType)
+	st, err := uc.CreateDeclaration(f.Ctx, f.CaseId, tracfinFormatKey)
 	require.NoError(t, err)
 	return st
 }
@@ -95,7 +94,7 @@ func TestCreateDeclaration_ForbiddenCase(t *testing.T) {
 	uc, f := newTestUsecase(t)
 	f.Security.Forbid()
 
-	_, err := uc.CreateDeclaration(f.Ctx, f.CaseId, tracfinFormatKey, tracfinReportType)
+	_, err := uc.CreateDeclaration(f.Ctx, f.CaseId, tracfinFormatKey)
 	require.ErrorIs(t, err, models.ForbiddenError)
 	require.Empty(t, f.Repo.Declarations)
 }
@@ -103,7 +102,7 @@ func TestCreateDeclaration_ForbiddenCase(t *testing.T) {
 func TestCreateDeclaration_UnknownFormat(t *testing.T) {
 	uc, f := newTestUsecase(t)
 
-	_, err := uc.CreateDeclaration(f.Ctx, f.CaseId, "tracfin:FR:9.9.9", tracfinReportType)
+	_, err := uc.CreateDeclaration(f.Ctx, f.CaseId, "tracfin:FR:9.9.9")
 	require.ErrorIs(t, err, models.BadParameterError)
 	require.Empty(t, f.Repo.Declarations)
 }
@@ -115,7 +114,7 @@ func TestCreateDeclaration_NonActiveVersionRefused(t *testing.T) {
 	// The version becomes deprecated after the declaration was opened.
 	useFormat(t, uc, testFormat{status: core.VersionDeprecated})
 
-	_, err := uc.CreateDeclaration(f.Ctx, f.CaseId, tracfinFormatKey, tracfinReportType)
+	_, err := uc.CreateDeclaration(f.Ctx, f.CaseId, tracfinFormatKey)
 	require.ErrorIs(t, err, models.BadParameterError)
 	require.Len(t, f.Repo.Declarations, 1, "no new declaration may be created on a deprecated version")
 
@@ -368,7 +367,6 @@ func TestGetDeclaration_OtherOrgForbidden(t *testing.T) {
 		OrganizationId: uuid.New(), // another organization
 		CaseId:         f.CaseId,
 		FormatKey:      tracfinFormatKey,
-		ReportType:     tracfinReportType,
 		Version:        1,
 		Document:       []byte(`{"values":{},"items":{},"next_key":{}}`),
 	}

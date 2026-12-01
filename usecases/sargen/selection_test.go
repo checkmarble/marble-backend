@@ -17,15 +17,14 @@ import (
 // Shared helpers for the Task 9 tests (selection, candidates, navigation, analysis).
 
 const (
-	selFormatKey  = "tracfin:FR:1.4.0"
-	selReportType = "DS_INITIALE"
+	selFormatKey = "tracfin:FR:1.4.0"
 )
 
 // selSetup creates a TRACFIN declaration on the test case (version 1).
 func selSetup(t *testing.T) (*Usecase, *fakes, uuid.UUID) {
 	t.Helper()
 	uc, f := newTestUsecase(t)
-	st, err := uc.CreateDeclaration(f.Ctx, f.CaseId, selFormatKey, selReportType)
+	st, err := uc.CreateDeclaration(f.Ctx, f.CaseId, selFormatKey)
 	require.NoError(t, err)
 	require.Equal(t, 1, st.Declaration.Version)
 	return uc, f, st.Declaration.Id

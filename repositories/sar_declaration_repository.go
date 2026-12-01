@@ -20,11 +20,11 @@ func (repo *MarbleDbRepository) CreateSarDeclaration(ctx context.Context, exec E
 	query := NewQueryBuilder().
 		Insert(dbmodels.TABLE_SAR_DECLARATIONS).
 		Columns(
-			"id", "organization_id", "case_id", "format_key", "report_type",
+			"id", "organization_id", "case_id", "format_key",
 			"document", "analysis", "extra_info", "created_by",
 		).
 		Values(
-			d.Id, d.OrganizationId, d.CaseId, d.FormatKey, d.ReportType,
+			d.Id, d.OrganizationId, d.CaseId, d.FormatKey,
 			json.RawMessage(d.Document), d.Analysis, d.ExtraInfo, d.CreatedBy,
 		)
 	return ExecBuilder(ctx, exec, query)

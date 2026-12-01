@@ -21,7 +21,6 @@ type DBSarDeclaration struct {
 	OrganizationId uuid.UUID       `db:"organization_id"`
 	CaseId         uuid.UUID       `db:"case_id"`
 	FormatKey      string          `db:"format_key"`
-	ReportType     string          `db:"report_type"`
 	Document       json.RawMessage `db:"document"`
 	Version        int             `db:"version"`
 	Analysis       string          `db:"analysis"`
@@ -39,7 +38,6 @@ func AdaptSarDeclaration(db DBSarDeclaration) (models.SarDeclaration, error) {
 		OrganizationId: db.OrganizationId,
 		CaseId:         db.CaseId,
 		FormatKey:      db.FormatKey,
-		ReportType:     db.ReportType,
 		Document:       db.Document,
 		Version:        db.Version,
 		Analysis:       db.Analysis,

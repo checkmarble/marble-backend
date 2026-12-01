@@ -47,7 +47,6 @@ type SarDeclaration struct {
 	OrganizationId uuid.UUID
 	CaseId         uuid.UUID
 	FormatKey      string
-	ReportType     string
 	Document       []byte
 	Version        int
 	Analysis       string

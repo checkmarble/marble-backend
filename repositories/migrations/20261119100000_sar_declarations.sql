@@ -4,7 +4,6 @@ CREATE TABLE sar_declarations (
     organization_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     case_id uuid NOT NULL REFERENCES cases(id) ON DELETE CASCADE,
     format_key text NOT NULL,
-    report_type text NOT NULL,
     document jsonb NOT NULL,
     version integer NOT NULL DEFAULT 1,
     analysis text NOT NULL DEFAULT '',

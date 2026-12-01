@@ -19,14 +19,14 @@ import (
 func TestSecurity_CreateDeclarationOnSiblingCaseAllowed(t *testing.T) {
 	// Positive control: another case of the same organization is accessible.
 	uc, f := newTestUsecase(t)
-	st, err := uc.CreateDeclaration(f.Ctx, f.SiblingCaseId, selFormatKey, selReportType)
+	st, err := uc.CreateDeclaration(f.Ctx, f.SiblingCaseId, selFormatKey)
 	require.NoError(t, err)
 	assert.Equal(t, f.SiblingCaseId, st.Declaration.CaseId)
 }
 
 func TestSecurity_CreateDeclarationOnCaseOfAnotherOrgForbidden(t *testing.T) {
 	uc, f := newTestUsecase(t)
-	_, err := uc.CreateDeclaration(f.Ctx, f.OtherCaseId, selFormatKey, selReportType)
+	_, err := uc.CreateDeclaration(f.Ctx, f.OtherCaseId, selFormatKey)
 	require.ErrorIs(t, err, models.ForbiddenError)
 	assert.Empty(t, f.Repo.Declarations, "no declaration may be created on another organization's case")
 }
@@ -38,7 +38,6 @@ func TestSecurity_ListDeclarationsHidesOtherOrgDeclarations(t *testing.T) {
 		OrganizationId: f.OtherOrgId,
 		CaseId:         f.CaseId,
 		FormatKey:      selFormatKey,
-		ReportType:     selReportType,
 		Version:        1,
 		Document:       []byte(`{}`),
 	}
@@ -71,7 +70,7 @@ func TestSecurity_CandidatesStayInOrgAndCase(t *testing.T) {
 	}
 	assert.ElementsMatch(t, []core.ObjectRef{selRef("transactions", "t1"), selRef("transactions", "t4")}, refs)
 
-	sibling, err := uc.CreateDeclaration(f.Ctx, f.SiblingCaseId, selFormatKey, selReportType)
+	sibling, err := uc.CreateDeclaration(f.Ctx, f.SiblingCaseId, selFormatKey)
 	require.NoError(t, err)
 	siblingCands, err := uc.ListCandidates(f.Ctx, sibling.Declaration.Id)
 	require.NoError(t, err)
