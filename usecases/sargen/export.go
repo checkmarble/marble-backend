@@ -29,9 +29,11 @@ type outstandingItem struct {
 
 // Export refuses (BadParameterError) when a blocking issue remains or the
 // format version is retired; a deprecated version exports with a warning
-// recorded in the outstanding list. The XML is written to the bucket and one
-// export row (sha256, document copy, declaration version, outstanding) is
-// recorded. The declaration is never locked.
+// recorded in the outstanding list. The declaration row is locked (FOR UPDATE)
+// so that the exported document is exactly the version the caller saw. The XML
+// is written to the bucket and one export row (sha256, document copy,
+// declaration version, outstanding) is recorded; if the row cannot be written,
+// the blob is deleted (best effort, even when the request was cancelled).
 func (uc *Usecase) Export(ctx context.Context, id uuid.UUID, version int) (models.SarDeclarationExport, error) {
 	exec := uc.executorFactory.NewExecutor()
 	if _, err := uc.loadDeclaration(ctx, exec, id); err != nil {
@@ -73,8 +75,8 @@ func (uc *Usecase) Export(ctx context.Context, id uuid.UUID, version int) (model
 			return errors.Wrap(issuesToError(blocking), "l'export est impossible : des erreurs bloquantes subsistent")
 		}
 
-		var outstanding []outstandingItem
-		for _, i := range issues { // no blocking issue left: warnings only
+		outstanding := []outstandingItem{} // stored and returned as a list, never null
+		for _, i := range issues {         // no blocking issue left: warnings only
 			outstanding = append(outstanding, outstandingItem{
 				Kind: TodoIssue, Code: i.Code, Severity: TodoWarning, Paths: []core.Path{i.Path}, Message: i.Message,
 			})
@@ -84,7 +86,7 @@ func (uc *Usecase) Export(ctx context.Context, id uuid.UUID, version int) (model
 		}
 		if format.Status() == core.VersionDeprecated {
 			outstanding = append(outstanding, outstandingItem{
-				Kind: TodoIssue, Severity: TodoWarning,
+				Kind: TodoIssue, Severity: TodoWarning, Paths: []core.Path{},
 				Message: "cette version du format est dépréciée : une version plus récente existe",
 			})
 		}
@@ -129,7 +131,8 @@ func (uc *Usecase) Export(ctx context.Context, id uuid.UUID, version int) (model
 			FileReference:      key,
 			Sha256:             hex.EncodeToString(sum[:]),
 			CreatedBy:          actorId(ctx),
-			CreatedAt:          time.Now().UTC(),
+			// Postgres keeps microseconds: the returned date equals the stored one.
+			CreatedAt: time.Now().UTC().Truncate(time.Microsecond),
 		}
 		if err := uc.repository.CreateSarDeclarationExport(ctx, tx, out); err != nil {
 			return err
@@ -138,7 +141,8 @@ func (uc *Usecase) Export(ctx context.Context, id uuid.UUID, version int) (model
 	})
 	if err != nil {
 		if writtenKey != "" {
-			if delErr := uc.blobRepository.DeleteFile(ctx, uc.bucketUrl, writtenKey); delErr != nil {
+			// The request may have been cancelled: the cleanup must still run.
+			if delErr := uc.blobRepository.DeleteFile(context.WithoutCancel(ctx), uc.bucketUrl, writtenKey); delErr != nil {
 				utils.LoggerFromContext(ctx).WarnContext(ctx, "sar export: cannot delete orphan blob",
 					"key", writtenKey, "error", delErr.Error())
 			}

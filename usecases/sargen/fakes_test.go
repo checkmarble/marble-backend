@@ -351,7 +351,11 @@ func (b *fakeBlobs) GetBlob(_ context.Context, _ string, key string, _ ...reposi
 	return models.Blob{FileName: key, ReadCloser: nopSeekCloser{bytes.NewReader(c)}}, nil
 }
 
-func (b *fakeBlobs) DeleteFile(_ context.Context, _ string, key string) error {
+func (b *fakeBlobs) DeleteFile(ctx context.Context, _ string, key string) error {
+	// Like a real bucket client, a cancelled context deletes nothing.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	delete(b.files, key)

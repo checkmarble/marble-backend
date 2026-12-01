@@ -1,6 +1,7 @@
 package sargen
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -405,7 +406,8 @@ func (uc *Usecase) ListDeclarations(ctx context.Context, caseId uuid.UUID) ([]mo
 
 // mutate runs a read-modify-write of the declaration document in a
 // transaction. edit returns nil to save, an error to abort. A stale version
-// returns models.ErrSarVersionConflict.
+// returns models.ErrSarVersionConflict. An edit that changes nothing writes
+// nothing and keeps the version.
 func (uc *Usecase) mutate(ctx context.Context, id uuid.UUID, version int,
 	edit func(format core.Format, doc *core.Document) error,
 ) (DeclarationState, error) {
@@ -443,12 +445,23 @@ func (uc *Usecase) mutateWithText(ctx context.Context, id uuid.UUID, version int
 		if err != nil {
 			return err
 		}
+		before, err := json.Marshal(doc)
+		if err != nil {
+			return errors.Wrap(err, "cannot encode declaration document")
+		}
+		analysis, extraInfo := d.Analysis, d.ExtraInfo
 		if err := edit(format, doc, &d.Analysis, &d.ExtraInfo); err != nil {
 			return err
 		}
 		raw, err := json.Marshal(doc)
 		if err != nil {
 			return errors.Wrap(err, "cannot encode declaration document")
+		}
+		if bytes.Equal(raw, before) && d.Analysis == analysis && d.ExtraInfo == extraInfo {
+			// Nothing changed: no write, no version bump (a bump would make a
+			// colleague's next write fail with a version conflict).
+			saved = d
+			return nil
 		}
 		newVersion, err := uc.repository.UpdateSarDeclarationDocument(ctx, tx, id, version, raw, d.Analysis, d.ExtraInfo)
 		if err != nil {

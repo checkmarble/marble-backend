@@ -582,3 +582,103 @@ func TestExport_BlobDeletedWhenExportRowCannotBeCreated(t *testing.T) {
 	require.Empty(t, f.Blobs.Keys(), "the orphan blob must be deleted")
 	require.Empty(t, f.Repo.Exports)
 }
+
+func TestUpdateFields_NoChangeKeepsVersion(t *testing.T) {
+	uc, f := newTestUsecase(t)
+	st := createFresh(t, uc, f)
+	id, v := st.Declaration.Id, st.Declaration.Version
+	path := core.Path("context.general.refInterne")
+
+	got, err := uc.UpdateFields(f.Ctx, id, v, nil)
+	require.NoError(t, err)
+	require.Equal(t, v, got.Declaration.Version, "an empty batch must not bump the version")
+
+	got, err = uc.UpdateFields(f.Ctx, id, v, []core.Fill{{Path: path, Value: "REF-1"}})
+	require.NoError(t, err)
+	require.Equal(t, v+1, got.Declaration.Version)
+
+	got, err = uc.UpdateFields(f.Ctx, id, v+1, []core.Fill{{Path: path, Value: "REF-1"}})
+	require.NoError(t, err)
+	require.Equal(t, v+1, got.Declaration.Version, "retyping the stored value changes nothing")
+	require.Equal(t, v+1, f.Repo.Declarations[id].Version)
+
+	_, err = uc.UpdateFields(f.Ctx, id, v, nil)
+	require.ErrorIs(t, err, models.ErrSarVersionConflict, "a stale version is refused even when nothing changes")
+}
+
+func TestMarkReviewed_NoChangeKeepsVersion(t *testing.T) {
+	uc, f := newTestUsecase(t)
+	st := createFresh(t, uc, f)
+	id, v := st.Declaration.Id, st.Declaration.Version
+	path := core.Path("context.general.refInterne")
+
+	got, err := uc.MarkReviewed(f.Ctx, id, v, nil)
+	require.NoError(t, err)
+	require.Equal(t, v, got.Declaration.Version, "an empty list must not bump the version")
+
+	got, err = uc.MarkReviewed(f.Ctx, id, v, []core.Path{path})
+	require.NoError(t, err)
+	require.Equal(t, v+1, got.Declaration.Version)
+
+	got, err = uc.MarkReviewed(f.Ctx, id, v+1, []core.Path{path})
+	require.NoError(t, err)
+	require.Equal(t, v+1, got.Declaration.Version, "a value already reviewed changes nothing")
+}
+
+func TestUpdateAnalysis_SameTextsKeepVersion(t *testing.T) {
+	uc, f := newTestUsecase(t)
+	st := createFresh(t, uc, f)
+	id, v := st.Declaration.Id, st.Declaration.Version
+
+	got, err := uc.UpdateAnalysis(f.Ctx, id, v, "Analyse du dossier.", "Infos.")
+	require.NoError(t, err)
+	require.Equal(t, v+1, got.Declaration.Version)
+
+	got, err = uc.UpdateAnalysis(f.Ctx, id, v+1, "Analyse du dossier.", "Infos.")
+	require.NoError(t, err)
+	require.Equal(t, v+1, got.Declaration.Version, "the same texts change nothing")
+
+	got, err = uc.UpdateAnalysis(f.Ctx, id, v+1, "Analyse du dossier.", "Autres infos.")
+	require.NoError(t, err)
+	require.Equal(t, v+2, got.Declaration.Version, "a change of the extra info alone is saved")
+	require.Equal(t, "Autres infos.", f.Repo.Declarations[id].ExtraInfo)
+}
+
+func TestExport_BlobDeletedEvenWhenTheRequestIsCancelled(t *testing.T) {
+	uc, f := newTestUsecase(t)
+	d := seedValidDeclaration(t, uc, f)
+	f.Repo.FailExportCreate = errors.New("db down")
+	ctx, cancel := context.WithCancel(f.Ctx)
+	cancel() // the client went away: the fakes still run, the cleanup must too
+
+	_, err := uc.Export(ctx, d.Id, d.Version)
+	require.Error(t, err)
+	require.Empty(t, f.Blobs.Keys(), "the orphan blob must be deleted even after a cancellation")
+}
+
+func TestExport_OutstandingIsAlwaysAList(t *testing.T) {
+	uc, f := newTestUsecase(t)
+	d := seedValidDeclaration(t, uc, f)
+
+	exp, err := uc.Export(f.Ctx, d.Id, d.Version)
+	require.NoError(t, err)
+	var items []map[string]any
+	require.NoError(t, json.Unmarshal(exp.Outstanding, &items))
+	require.NotNil(t, items, "outstanding must be a JSON list, never null: %s", exp.Outstanding)
+	require.JSONEq(t, string(exp.Outstanding), string(f.Repo.Exports[exp.Id].Outstanding))
+}
+
+func TestExport_DeprecationWarningHasAnEmptyPathList(t *testing.T) {
+	uc, f := newTestUsecase(t)
+	d := seedValidDeclaration(t, uc, f)
+	useFormat(t, uc, testFormat{status: core.VersionDeprecated})
+
+	exp, err := uc.Export(f.Ctx, d.Id, d.Version)
+	require.NoError(t, err)
+	var items []map[string]any
+	require.NoError(t, json.Unmarshal(exp.Outstanding, &items))
+	require.NotEmpty(t, items)
+	for _, i := range items {
+		require.NotNil(t, i["paths"], "paths must be a list, never null: %v", i)
+	}
+}

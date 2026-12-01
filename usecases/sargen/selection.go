@@ -119,8 +119,10 @@ func (uc *Usecase) UpdateSelection(ctx context.Context, id uuid.UUID, version in
 		remaining[ref] = o
 	}
 	for _, r := range remove {
-		removeRefs = append(removeRefs, caseEntityRef(r))
 		if _, ok := remaining[r]; ok {
+			// Only a selected object is removed: removing anything else changes
+			// nothing and must not bump the version.
+			removeRefs = append(removeRefs, caseEntityRef(r))
 			// Whether it was an analyst choice or an auto-added row, an explicit
 			// removal is never undone by the recomputation of the parents.
 			addExclusions = append(addExclusions, caseEntityRef(r))

@@ -136,21 +136,31 @@ func (repo *MarbleDbRepository) CreateSarDeclarationExport(ctx context.Context, 
 	if err := validateMarbleDbExecutor(exec); err != nil {
 		return err
 	}
+	return ExecBuilder(ctx, exec, createSarDeclarationExportQuery(e))
+}
+
+// createSarDeclarationExportQuery inserts e with its own CreatedAt (now when
+// zero), so that the export returned to the caller and the stored row share
+// their date. A missing or null outstanding list is stored as an empty list.
+func createSarDeclarationExportQuery(e models.SarDeclarationExport) squirrel.InsertBuilder {
 	outstanding := json.RawMessage(e.Outstanding)
-	if len(outstanding) == 0 {
+	if len(outstanding) == 0 || string(outstanding) == "null" {
 		outstanding = json.RawMessage("[]")
 	}
-	query := NewQueryBuilder().
+	createdAt := e.CreatedAt
+	if createdAt.IsZero() {
+		createdAt = time.Now().UTC()
+	}
+	return NewQueryBuilder().
 		Insert(dbmodels.TABLE_SAR_DECLARATION_EXPORTS).
 		Columns(
 			"id", "declaration_id", "declaration_version", "document", "outstanding",
-			"bucket_name", "file_reference", "sha256", "created_by",
+			"bucket_name", "file_reference", "sha256", "created_by", "created_at",
 		).
 		Values(
 			e.Id, e.DeclarationId, e.DeclarationVersion, json.RawMessage(e.Document), outstanding,
-			e.BucketName, e.FileReference, e.Sha256, e.CreatedBy,
+			e.BucketName, e.FileReference, e.Sha256, e.CreatedBy, createdAt,
 		)
-	return ExecBuilder(ctx, exec, query)
 }
 
 func (repo *MarbleDbRepository) GetSarDeclarationExport(ctx context.Context, exec Executor, id uuid.UUID) (models.SarDeclarationExport, error) {

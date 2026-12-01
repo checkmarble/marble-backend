@@ -500,3 +500,16 @@ func TestUpdateSelection_FrozenSnapshotTimesAreUTC(t *testing.T) {
 	assert.Equal(t, want, snap["nested"].(map[string]any)["at"])
 	assert.Equal(t, want, snap["list"].([]any)[0])
 }
+
+func TestUpdateSelection_RemovingAnUnselectedObjectKeepsVersion(t *testing.T) {
+	uc, f, declId := selSetup(t)
+	selAddCaseEntity(f, "accounts", "a1", map[string]any{"object_id": "a1"})
+
+	st, err := uc.UpdateSelection(f.Ctx, declId, 1, nil, []core.ObjectRef{selRef("accounts", "a1")})
+	require.NoError(t, err)
+	assert.Equal(t, 1, st.Declaration.Version, "removing an object that is not selected changes nothing")
+	assert.Equal(t, 1, f.Repo.Declarations[declId].Version)
+	excl, err := f.Selection.ListSarSelectionExclusions(f.Ctx, nil, declId)
+	require.NoError(t, err)
+	assert.Empty(t, excl, "no exclusion for an object that was not selected")
+}
