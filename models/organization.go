@@ -4,6 +4,8 @@ import (
 	"net"
 
 	"github.com/google/uuid"
+
+	"github.com/checkmarble/marble-backend/pure_utils"
 )
 
 type OrganizationEnvironment int
@@ -68,6 +70,10 @@ type Organization struct {
 
 	// Environment of the organization (production or demo). Used to skip Sentry cron monitoring for demo orgs.
 	Environment OrganizationEnvironment
+
+	// Session limits for the web app, in seconds. Nil means the instance default applies.
+	SessionMaxAgeSeconds      *int
+	SessionIdleTimeoutSeconds *int
 }
 
 func (org Organization) GetScreeningProviderFor(feature ScreeningFeature) ScreeningProvider {
@@ -101,6 +107,9 @@ type UpdateOrganizationInput struct {
 	AutoAssignQueueLimit    *int
 	SentryReplayEnabled     *bool
 	Environment             *OrganizationEnvironment
+
+	SessionMaxAgeSeconds      pure_utils.Null[int]
+	SessionIdleTimeoutSeconds pure_utils.Null[int]
 }
 
 type SeedOrgConfiguration struct {
@@ -113,3 +122,10 @@ type InitOrgInput struct {
 	OrgName    string
 	AdminEmail string
 }
+
+// Bounds for the organization session limits, in seconds.
+const (
+	MinSessionMaxAgeSeconds      = 3600      // 1 hour
+	MinSessionIdleTimeoutSeconds = 300       // 5 minutes
+	MaxSessionDurationSeconds    = 2_592_000 // 30 days
+)

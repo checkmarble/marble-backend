@@ -74,3 +74,54 @@ func TestUpdateOrganizationRestrictedSettings(t *testing.T) {
 		})
 	}
 }
+
+func TestUpdateOrganizationSessionDurations(t *testing.T) {
+	tests := []struct {
+		name    string
+		body    string
+		allowed bool
+	}{
+		{name: "valid values", body: `{"session_max_age_seconds":7200,"session_idle_timeout_seconds":600}`, allowed: true},
+		{name: "reset to default", body: `{"session_max_age_seconds":null,"session_idle_timeout_seconds":null}`, allowed: true},
+		{name: "upper bounds", body: `{"session_max_age_seconds":2592000,"session_idle_timeout_seconds":2592000}`, allowed: true},
+		{name: "idle too short", body: `{"session_idle_timeout_seconds":120}`},
+		{name: "max age too short", body: `{"session_max_age_seconds":600}`},
+		{name: "max age too long", body: `{"session_max_age_seconds":2592001}`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			orgID := uuid.New()
+			creds := models.Credentials{OrganizationId: orgID, RoleBindings: models.NativeRoleBindings([]models.Role{models.ADMIN})}
+			tx := &mocks.Transaction{}
+			factory := &mocks.TransactionFactory{TxMock: tx}
+			factory.On("Transaction", mock.Anything, mock.Anything).Return(nil)
+			repo := &mocks.OrganizationRepository{}
+			repo.On("GetOrganizationById", mock.Anything, tx, orgID).Return(models.Organization{Id: orgID}, nil)
+
+			var body dto.UpdateOrganizationBodyDto
+			require.NoError(t, json.Unmarshal([]byte(tt.body), &body))
+			input, err := dto.AdaptUpdateOrganizationInput(body)
+			require.NoError(t, err)
+			if tt.allowed {
+				repo.On("UpdateOrganization", mock.Anything, tx, orgID, input).Return(nil).Once()
+			}
+			uc := OrganizationUseCase{
+				enforceSecurity: &security.EnforceSecurityOrganizationImpl{
+					EnforceSecurity: security.NewEnforceSecurity(creds),
+					Credentials:     creds,
+				},
+				transactionFactory:     factory,
+				organizationRepository: repo,
+			}
+			_, err = uc.UpdateOrganization(t.Context(), orgID, input)
+			if tt.allowed {
+				require.NoError(t, err)
+				repo.AssertExpectations(t)
+			} else {
+				require.ErrorIs(t, err, models.BadParameterError)
+				repo.AssertNotCalled(t, "UpdateOrganization", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+			}
+		})
+	}
+}

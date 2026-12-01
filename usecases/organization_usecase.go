@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/checkmarble/marble-backend/models"
+	"github.com/checkmarble/marble-backend/pure_utils"
 	"github.com/checkmarble/marble-backend/repositories"
 	"github.com/checkmarble/marble-backend/usecases/executor_factory"
 	"github.com/checkmarble/marble-backend/usecases/organization"
@@ -115,6 +116,15 @@ func (usecase *OrganizationUseCase) UpdateOrganization(
 			return models.Organization{}, errors.Wrapf(models.BadParameterError,
 				"threshold should be between 0 and 100")
 		}
+	}
+
+	if err := checkSessionDuration("session max age", organization.SessionMaxAgeSeconds,
+		models.MinSessionMaxAgeSeconds); err != nil {
+		return models.Organization{}, err
+	}
+	if err := checkSessionDuration("session idle timeout", organization.SessionIdleTimeoutSeconds,
+		models.MinSessionIdleTimeoutSeconds); err != nil {
+		return models.Organization{}, err
 	}
 
 	return executor_factory.TransactionReturnValue(ctx, usecase.transactionFactory, func(
@@ -303,4 +313,12 @@ func (usecase OrganizationUseCase) UpdateOrganizationSubnets(ctx context.Context
 	}
 
 	return subnets, nil
+}
+
+func checkSessionDuration(name string, v pure_utils.Null[int], minSeconds int) error {
+	if v.Valid && (v.Value() < minSeconds || v.Value() > models.MaxSessionDurationSeconds) {
+		return errors.Wrapf(models.BadParameterError, "%s should be between %d and %d seconds",
+			name, minSeconds, models.MaxSessionDurationSeconds)
+	}
+	return nil
 }

@@ -24,6 +24,9 @@ type DBOrganizationResult struct {
 	AutoAssignQueueLimit    int             `db:"auto_assign_queue_limit"`
 	SentryReplayEnabled     bool            `db:"sentry_replay_enabled"`
 	Environment             string          `db:"environment"`
+
+	SessionMaxAgeSeconds      *int `db:"session_max_age_seconds"`
+	SessionIdleTimeoutSeconds *int `db:"session_idle_timeout_seconds"`
 }
 
 const TABLE_ORGANIZATION = "organizations"
@@ -53,6 +56,9 @@ func AdaptOrganization(db DBOrganizationResult) (models.Organization, error) {
 		AutoAssignQueueLimit: db.AutoAssignQueueLimit,
 		SentryReplayEnabled:  db.SentryReplayEnabled,
 		Environment:          models.ParseOrganizationEnvironment(db.Environment),
+
+		SessionMaxAgeSeconds:      db.SessionMaxAgeSeconds,
+		SessionIdleTimeoutSeconds: db.SessionIdleTimeoutSeconds,
 	}, nil
 }
 
