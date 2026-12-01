@@ -825,6 +825,10 @@ func (uc *AiAgentUsecase) CreateCaseReviewSync(
 		if err != nil {
 			return nil, errors.Wrap(err, "could not get case review")
 		}
+		// The prompt includes untrusted, potentially attacker-controlled content
+		// (ingested data, web enrichment). Strip markdown image syntax so a prompt
+		// injection cannot make the UI issue requests to arbitrary URLs.
+		caseReview.CaseReview = SanitizeLLMMarkdown(caseReview.CaseReview)
 
 		// any incorrect proofs are logged but otherwise ignored
 		validProofs := make([]proof, 0, len(caseReview.Proofs))

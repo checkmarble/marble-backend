@@ -194,7 +194,10 @@ func (uc *AiAgentUsecase) enrichData(
 	logger.DebugContext(ctx, "KYC Enrichment - Response", "responseString", responseString)
 
 	return models.AiEnrichmentKYC{
-		Analysis:   responseString.Analysis,
+		// The prompt embeds untrusted ingested data researched via live web
+		// search; strip markdown image syntax so a prompt injection cannot make
+		// the UI issue requests to arbitrary URLs.
+		Analysis:   SanitizeLLMMarkdown(responseString.Analysis),
 		EntityName: responseString.EntityName,
 		Citations: pure_utils.Map(grounding, func(source llmberjack.ResponseGroundingSource) models.Citation {
 			return models.Citation{

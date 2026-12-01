@@ -380,9 +380,18 @@ func (repository *blobRepository) ExtractHost(bucketUrl string) []string {
 
 	switch u.Scheme {
 	case "gs", "gcs":
-		return []string{"https://storage.googleapis.com"}
+		// Scope the CSP source to this specific bucket, not the whole host:
+		// a bare storage.googleapis.com would let any public GCS bucket receive
+		// image requests from the app (data exfiltration channel). Signed URLs
+		// are served both path-style and virtual-hosted style.
+		bucket := u.Host
+		return []string{
+			"https://storage.googleapis.com/" + bucket,
+			"https://" + bucket + ".storage.googleapis.com",
+		}
 	case "azblob":
-		return []string{"https://*.blob.core.windows.net"}
+		// Scope to the specific storage account instead of all of Azure Blob.
+		return []string{"https://" + u.Host + ".blob.core.windows.net"}
 	case "s3":
 		endpoint := u.Query().Get("endpoint")
 		if ep := os.Getenv("AWS_ENDPOINT_URL"); endpoint == "" && ep != "" {
