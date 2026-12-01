@@ -88,9 +88,8 @@ type DataModelReader interface {
 
 // triggerInfo is the trigger object of the most recent decision having it.
 type triggerInfo struct {
-	decisionId uuid.UUID
-	createdAt  time.Time
-	data       map[string]any
+	createdAt time.Time
+	data      map[string]any
 }
 
 type candidateInfo struct {
@@ -173,7 +172,7 @@ func (uc *Usecase) loadSelectionContext(ctx context.Context, exec repositories.E
 			c.order = append(c.order, ref)
 		}
 		if cand.trigger == nil || dec.CreatedAt.After(cand.trigger.createdAt) {
-			cand.trigger = &triggerInfo{decisionId: dec.DecisionId, createdAt: dec.CreatedAt, data: dec.ClientObject.Data}
+			cand.trigger = &triggerInfo{createdAt: dec.CreatedAt, data: dec.ClientObject.Data}
 			cand.data = dec.ClientObject.Data
 		}
 	}

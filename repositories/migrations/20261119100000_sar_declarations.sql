@@ -48,7 +48,7 @@ CREATE TABLE sar_declaration_selections (
     table_name text NOT NULL,
     object_id text NOT NULL,
     snapshot jsonb NOT NULL,
-    origin jsonb NOT NULL,
+    origin text NOT NULL CHECK (origin IN ('decision', 'ingested')),
     reached_from jsonb,
     auto_added boolean NOT NULL DEFAULT false,
     context_only boolean NOT NULL DEFAULT false,

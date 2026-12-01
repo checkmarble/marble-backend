@@ -102,7 +102,7 @@ func TestUpdateSelection_UnreachableObjectForbidden(t *testing.T) {
 func TestUpdateSelection_TriggerObjectSnapshotComesFromDecision(t *testing.T) {
 	uc, f, declId := selSetup(t)
 	// The trigger object is NOT in the ingested data: the snapshot must come from the decision.
-	decisionId := f.Decisions.Add(f.OrgId, "transactions",
+	f.Decisions.Add(f.OrgId, "transactions",
 		map[string]any{"object_id": "t1", "amount": 42}, time.Now())
 
 	st, err := uc.UpdateSelection(f.Ctx, declId, 1, []SelectionAdd{{Ref: selRef("transactions", "t1")}}, nil)
@@ -114,9 +114,7 @@ func TestUpdateSelection_TriggerObjectSnapshotComesFromDecision(t *testing.T) {
 	assert.Equal(t, "t1", row.ObjectId)
 	assert.EqualValues(t, 42, row.Snapshot["amount"])
 	assert.Equal(t, "t1", row.Snapshot["object_id"])
-	assert.Equal(t, models.SarOriginKindDecision, row.Origin.Kind)
-	require.NotNil(t, row.Origin.DecisionId)
-	assert.Equal(t, decisionId, *row.Origin.DecisionId)
+	assert.Equal(t, models.SarOriginKindDecision, row.Origin)
 	assert.Equal(t, 2, st.Declaration.Version)
 }
 
@@ -124,7 +122,7 @@ func TestUpdateSelection_SameTriggerObjectInTwoDecisionsUsesLatest(t *testing.T)
 	uc, f, declId := selSetup(t)
 	now := time.Now()
 	f.Decisions.Add(f.OrgId, "transactions", map[string]any{"object_id": "t1", "amount": 1}, now.Add(-time.Hour))
-	newerId := f.Decisions.Add(f.OrgId, "transactions", map[string]any{"object_id": "t1", "amount": 2}, now)
+	f.Decisions.Add(f.OrgId, "transactions", map[string]any{"object_id": "t1", "amount": 2}, now)
 
 	_, err := uc.UpdateSelection(f.Ctx, declId, 1, []SelectionAdd{{Ref: selRef("transactions", "t1")}}, nil)
 	require.NoError(t, err)
@@ -132,8 +130,7 @@ func TestUpdateSelection_SameTriggerObjectInTwoDecisionsUsesLatest(t *testing.T)
 	require.Len(t, f.Selection.Rows, 1)
 	row := f.Selection.Rows[0]
 	assert.EqualValues(t, 2, row.Snapshot["amount"], "the most recent decision must provide the snapshot")
-	require.NotNil(t, row.Origin.DecisionId)
-	assert.Equal(t, newerId, *row.Origin.DecisionId)
+	assert.Equal(t, models.SarOriginKindDecision, row.Origin)
 }
 
 func TestSnapshotSurvivesSourceDeletion(t *testing.T) {
@@ -209,7 +206,7 @@ func TestUpdateSelection_ReachedThroughLink(t *testing.T) {
 	assert.Equal(t, "a1", row.ObjectId)
 	require.NotNil(t, row.ReachedFrom)
 	assert.Equal(t, *reached, *row.ReachedFrom)
-	assert.Equal(t, models.SarOriginKindIngested, row.Origin.Kind)
+	assert.Equal(t, models.SarOriginKindIngested, row.Origin)
 	assert.Equal(t, "Acme", row.Snapshot["name"])
 }
 
@@ -443,30 +440,6 @@ func TestUpdateSelection_ReachedFromUsesFrozenCopy(t *testing.T) {
 	}}, nil)
 	require.ErrorIs(t, err, models.ForbiddenError, "a2 is not reached from the frozen copy of t1 (account a1)")
 	assert.Len(t, f.Selection.Rows, 1, "only the trigger object is selected")
-}
-
-// Captured timestamps are frozen in UTC, whatever the offset of the source
-// value (D4).
-func TestUpdateSelection_FrozenTimestampsAreUTC(t *testing.T) {
-	uc, f, declId := selSetup(t)
-	selDataModel(f)
-	f.Decisions.Add(f.OrgId, "transactions", map[string]any{"object_id": "t1", "account_id": "a1"}, time.Now())
-	zone := time.FixedZone("UTC+0545", 5*3600+45*60)
-	validFrom := time.Date(2026, 5, 1, 10, 0, 0, 0, zone)
-	f.Ingested.Put("accounts", "a1", map[string]any{"object_id": "a1"}, validFrom)
-
-	_, err := uc.UpdateSelection(f.Ctx, declId, 1, []SelectionAdd{{
-		Ref:         selRef("accounts", "a1"),
-		ReachedFrom: &models.SarReachedFrom{TableName: "transactions", ObjectId: "t1", Link: "account"},
-	}}, nil)
-	require.NoError(t, err)
-	require.Len(t, f.Selection.Rows, 1)
-
-	row := f.Selection.Rows[0]
-	require.NotNil(t, row.Origin.ValidFrom)
-	assert.True(t, row.Origin.ValidFrom.Equal(validFrom))
-	_, offset := row.Origin.ValidFrom.Zone()
-	assert.Equal(t, 0, offset, "the frozen valid_from must be stored in UTC, got %s", row.Origin.ValidFrom)
 }
 
 // time.Time values inside the frozen data (not only the origin valid_from) are

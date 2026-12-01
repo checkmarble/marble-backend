@@ -28,7 +28,7 @@ type DBSarSelectedObject struct {
 	TableName     string          `db:"table_name"`
 	ObjectId      string          `db:"object_id"`
 	Snapshot      json.RawMessage `db:"snapshot"`
-	Origin        json.RawMessage `db:"origin"`
+	Origin        string          `db:"origin"`
 	ReachedFrom   json.RawMessage `db:"reached_from"`
 	AutoAdded     bool            `db:"auto_added"`
 	ContextOnly   bool            `db:"context_only"`
@@ -46,12 +46,10 @@ func AdaptSarSelectedObject(db DBSarSelectedObject) (models.SarSelectedObject, e
 		CreatedAt:     db.CreatedAt,
 		AutoAdded:     db.AutoAdded,
 		ContextOnly:   db.ContextOnly,
+		Origin:        models.SarSnapshotOrigin(db.Origin),
 	}
 	if err := json.Unmarshal(db.Snapshot, &out.Snapshot); err != nil {
 		return models.SarSelectedObject{}, errors.Wrap(err, "invalid sar selection snapshot")
-	}
-	if err := json.Unmarshal(db.Origin, &out.Origin); err != nil {
-		return models.SarSelectedObject{}, errors.Wrap(err, "invalid sar selection origin")
 	}
 	if len(db.ReachedFrom) > 0 && string(db.ReachedFrom) != "null" {
 		var rf models.SarReachedFrom

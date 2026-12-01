@@ -249,7 +249,7 @@ func (uc *Usecase) recomputeAutoParents(ctx context.Context, orgId uuid.UUID, c 
 				TableName:     r.Table,
 				ObjectId:      r.ObjectID,
 				Snapshot:      utcTimes(f.obj.Data),
-				Origin:        ingestedOrigin(f.obj),
+				Origin:        models.SarOriginKindIngested,
 				ReachedFrom:   &from,
 				AutoAdded:     true,
 				ContextOnly:   true,

@@ -48,10 +48,6 @@ func (repo *MarbleDbRepository) AddSarSelection(
 		if err != nil {
 			return errors.Wrap(err, "cannot encode sar selection snapshot")
 		}
-		origin, err := json.Marshal(o.Origin)
-		if err != nil {
-			return errors.Wrap(err, "cannot encode sar selection origin")
-		}
 		var reached any // SQL NULL for a direct candidate
 		if o.ReachedFrom != nil {
 			raw, err := json.Marshal(o.ReachedFrom)
@@ -65,7 +61,7 @@ func (repo *MarbleDbRepository) AddSarSelection(
 			createdAt = now
 		}
 		query = query.Values(o.Id, o.DeclarationId, o.TableName, o.ObjectId,
-			json.RawMessage(snapshot), json.RawMessage(origin), reached, o.AutoAdded, o.ContextOnly, createdAt)
+			json.RawMessage(snapshot), string(o.Origin), reached, o.AutoAdded, o.ContextOnly, createdAt)
 	}
 	err := ExecBuilder(ctx, exec, query)
 	if IsUniqueViolationError(err) {

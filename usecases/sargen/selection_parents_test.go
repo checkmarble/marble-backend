@@ -99,7 +99,7 @@ func TestAutoParents_DepthThreeReachedDepthFourNot(t *testing.T) {
 	for _, r := range f.Selection.Rows {
 		if r.AutoAdded {
 			require.NotNil(t, r.ReachedFrom)
-			assert.Equal(t, models.SarOriginKindIngested, r.Origin.Kind)
+			assert.Equal(t, models.SarOriginKindIngested, r.Origin)
 		}
 	}
 	for _, r := range f.Selection.Rows {
@@ -372,7 +372,7 @@ func TestAutoParents_DirectCandidateParentStaysDeclarable(t *testing.T) {
 	p := byKey["persons/p1"]
 	assert.True(t, p.AutoAdded, "still shown as added automatically")
 	assert.False(t, p.ContextOnly, "a direct candidate can be declared")
-	assert.Equal(t, models.SarOriginKindDecision, p.Origin.Kind, "snapshot like an analyst choice")
+	assert.Equal(t, models.SarOriginKindDecision, p.Origin, "snapshot like an analyst choice")
 	assert.True(t, byKey["accounts/a1"].ContextOnly)
 	assert.True(t, byKey["companies/c1"].ContextOnly)
 	assert.False(t, byKey["transactions/t1"].AutoAdded)

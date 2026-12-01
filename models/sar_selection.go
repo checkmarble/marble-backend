@@ -6,20 +6,22 @@ import (
 	"github.com/google/uuid"
 )
 
-// Kinds of SarSnapshotOrigin: where the frozen copy of a selected object comes
-// from.
+// SarSnapshotOrigin says where the frozen copy of a selected object comes
+// from. The object itself is found again through TableName and ObjectId.
+type SarSnapshotOrigin string
+
 const (
 	// SarOriginKindDecision: the trigger object of a decision, copied from the
 	// payload stored in the decision (the most recent one when several decisions
 	// share the object). This data may never have been ingested in the client
 	// database; it is used for every trigger object, ingested or not, because it
-	// is what the scenario evaluated. DecisionId is set.
-	SarOriginKindDecision = "decision"
+	// is what the scenario evaluated.
+	SarOriginKindDecision SarSnapshotOrigin = "decision"
 	// SarOriginKindIngested: an object read from the client database (ingested
 	// data) at selection time: any selected object that is not a decision
 	// trigger object (pivots, case entities, objects reached through a link,
-	// automatically added parents). ValidFrom is the version read.
-	SarOriginKindIngested = "ingested"
+	// automatically added parents).
+	SarOriginKindIngested SarSnapshotOrigin = "ingested"
 )
 
 // SarSelectedObject is an object the analyst selected as input of a
@@ -54,12 +56,4 @@ type SarReachedFrom struct {
 	TableName string `json:"table"` //nolint:tagliatelle
 	ObjectId  string `json:"object_id"`
 	Link      string `json:"link"`
-}
-
-// SarSnapshotOrigin says where the snapshot data came from: the trigger object
-// stored in a decision, or the ingested data read at selection time.
-type SarSnapshotOrigin struct {
-	Kind       string     `json:"kind"` // SarOriginKindDecision | SarOriginKindIngested
-	DecisionId *uuid.UUID `json:"decision_id,omitempty"`
-	ValidFrom  *time.Time `json:"valid_from,omitempty"`
 }

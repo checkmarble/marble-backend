@@ -432,7 +432,7 @@ func jsonRoundTrip(o models.SarSelectedObject) models.SarSelectedObject {
 		panic(err)
 	}
 	o.Snapshot = back
-	for _, v := range []any{&o.Origin, &o.ReachedFrom} {
+	for _, v := range []any{&o.ReachedFrom} {
 		raw, err := json.Marshal(v)
 		if err != nil {
 			panic(err)

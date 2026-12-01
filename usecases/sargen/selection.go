@@ -229,16 +229,15 @@ func (uc *Usecase) snapshotFor(ctx context.Context, orgId uuid.UUID, c selection
 	if cand, ok := c.candidates[a.Ref]; ok {
 		if cand.trigger != nil {
 			// Trigger object: the object recorded in the most recent decision.
-			decisionId := cand.trigger.decisionId
 			row.Snapshot = utcTimes(cand.trigger.data)
-			row.Origin = models.SarSnapshotOrigin{Kind: models.SarOriginKindDecision, DecisionId: &decisionId}
+			row.Origin = models.SarOriginKindDecision
 			return row, nil
 		}
 		obj, err := uc.readIngested(ctx, orgId, c.dataModel, a.Ref)
 		if err != nil {
 			return row, err
 		}
-		row.Snapshot, row.Origin = utcTimes(obj.Data), ingestedOrigin(obj)
+		row.Snapshot, row.Origin = utcTimes(obj.Data), models.SarOriginKindIngested
 		return row, nil
 	}
 
@@ -265,7 +264,7 @@ func (uc *Usecase) snapshotFor(ctx context.Context, orgId uuid.UUID, c selection
 		return row, errors.Wrapf(models.ForbiddenError,
 			"object %s/%s is not reachable through link %q", a.Ref.Table, a.Ref.ObjectID, a.ReachedFrom.Link)
 	}
-	row.Snapshot, row.Origin = utcTimes(obj.Data), ingestedOrigin(obj)
+	row.Snapshot, row.Origin = utcTimes(obj.Data), models.SarOriginKindIngested
 	rf := *a.ReachedFrom
 	row.ReachedFrom = &rf
 	return row, nil
@@ -306,15 +305,6 @@ func utcValue(v any) any {
 	default:
 		return v
 	}
-}
-
-func ingestedOrigin(obj models.ClientObjectDetail) models.SarSnapshotOrigin {
-	o := models.SarSnapshotOrigin{Kind: models.SarOriginKindIngested}
-	if obj.Metadata.ValidFrom != nil && !obj.Metadata.ValidFrom.IsZero() {
-		vf := obj.Metadata.ValidFrom.UTC()
-		o.ValidFrom = &vf
-	}
-	return o
 }
 
 // readIngested reads one ingested object by object_id; absent -> NotFoundError
