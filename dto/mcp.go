@@ -1,0 +1,104 @@
+package dto
+
+import (
+	"time"
+
+	"github.com/checkmarble/marble-backend/models"
+	"github.com/checkmarble/marble-backend/models/analytics"
+	"github.com/cockroachdb/errors"
+	"github.com/google/uuid"
+)
+
+type McpScenario struct {
+	Id                string `json:"id"`
+	Name              string `json:"name"`
+	Description       string `json:"description"`
+	TriggerObjectType string `json:"trigger_object_type"`
+	LatestVersion     *int   `json:"latest_version"`
+	Archived          bool   `json:"archived"`
+}
+
+func AdaptMcpScenario(s models.Scenario) McpScenario {
+	return McpScenario{
+		Id:                s.Id,
+		Name:              s.Name,
+		Description:       s.Description,
+		TriggerObjectType: s.TriggerObjectType,
+		LatestVersion:     s.LatestVersion,
+		Archived:          s.Archived,
+	}
+}
+
+type McpDimensionsInput struct {
+	ScenarioId string `json:"scenario_id" jsonschema:"scenario id, as returned by list_scenarios"`
+	Start      string `json:"start" jsonschema:"start of the period, RFC 3339 (e.g. 2026-01-01T00:00:00Z)"`
+	End        string `json:"end" jsonschema:"end of the period, RFC 3339, must be after start"`
+}
+
+func (i McpDimensionsInput) ToRequest() (AnalyticsAvailableFiltersRequest, error) {
+	scenarioId, start, end, err := parseMcpScenarioRange(i.ScenarioId, i.Start, i.End)
+	if err != nil {
+		return AnalyticsAvailableFiltersRequest{}, err
+	}
+
+	return AnalyticsAvailableFiltersRequest{Start: start, End: end, ScenarioId: scenarioId}, nil
+}
+
+type McpAnalyticsQueryInput struct {
+	ScenarioId       string                        `json:"scenario_id" jsonschema:"scenario id, as returned by list_scenarios"`
+	Start            string                        `json:"start" jsonschema:"start of the period, RFC 3339 (e.g. 2026-01-01T00:00:00Z)"`
+	End              string                        `json:"end" jsonschema:"end of the period, RFC 3339, must be after start"`
+	Timezone         string                        `json:"timezone,omitempty" jsonschema:"IANA timezone used to bucket days, defaults to UTC"`
+	ScenarioVersions []int                         `json:"scenario_versions,omitempty" jsonschema:"restrict to these scenario versions (all versions if empty)"`
+	Filters          []analytics.QueryObjectFilter `json:"filters,omitempty" jsonschema:"filters on dimensions returned by get_analytics_dimensions. source is trigger_object or ingested_data, op is one of = != > >= < <= in, values has one element (several for in)"`
+}
+
+func (i McpAnalyticsQueryInput) ToFilters(orgId uuid.UUID) (AnalyticsQueryFilters, error) {
+	scenarioId, start, end, err := parseMcpScenarioRange(i.ScenarioId, i.Start, i.End)
+	if err != nil {
+		return AnalyticsQueryFilters{}, err
+	}
+
+	filters := AnalyticsQueryFilters{
+		OrgId:            orgId,
+		TimezoneName:     i.Timezone,
+		Start:            start,
+		End:              end,
+		ScenarioId:       scenarioId,
+		ScenarioVersions: i.ScenarioVersions,
+		Fields:           i.Filters,
+	}
+	if filters.TimezoneName == "" {
+		filters.TimezoneName = "UTC"
+	}
+
+	if err := filters.Validate(); err != nil {
+		return AnalyticsQueryFilters{}, errors.Wrap(models.BadParameterError, err.Error())
+	}
+
+	return filters, nil
+}
+
+func parseMcpScenarioRange(scenarioId, start, end string) (uuid.UUID, time.Time, time.Time, error) {
+	id, err := uuid.Parse(scenarioId)
+	if err != nil {
+		return uuid.Nil, time.Time{}, time.Time{}, errors.Wrap(models.BadParameterError, "scenario_id must be a UUID")
+	}
+
+	startTime, err := time.Parse(time.RFC3339, start)
+	if err != nil {
+		return uuid.Nil, time.Time{}, time.Time{}, errors.Wrap(models.BadParameterError, "start must be an RFC 3339 date")
+	}
+
+	endTime, err := time.Parse(time.RFC3339, end)
+	if err != nil {
+		return uuid.Nil, time.Time{}, time.Time{}, errors.Wrap(models.BadParameterError, "end must be an RFC 3339 date")
+	}
+
+	// Without this check, the partition pushdown filter is skipped and every file of the organization is read.
+	if !startTime.Before(endTime) {
+		return uuid.Nil, time.Time{}, time.Time{}, errors.Wrap(models.BadParameterError, "start must be before end")
+	}
+
+	return id, startTime, endTime, nil
+}
