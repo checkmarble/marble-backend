@@ -364,16 +364,16 @@ func filterValue(dataType models.DataType, v any) (models.StringOrNumber, error)
 			f, err := strconv.ParseFloat(x, 64)
 			if err != nil {
 				return models.StringOrNumber{}, errors.Wrapf(models.BadParameterError,
-					"la valeur %q n'est pas un nombre", x)
+					"value %q is not a number", x)
 			}
 			return models.StringOrNumber{FloatValue: &f}, nil
 		}
 		return models.StringOrNumber{}, errors.Wrapf(models.BadParameterError,
-			"la valeur %v n'est pas un nombre", v)
+			"value %v is not a number", v)
 	default:
 		s, ok := valueString(v)
 		if !ok {
-			return models.StringOrNumber{}, errors.Wrap(models.BadParameterError, "valeur de filtre vide")
+			return models.StringOrNumber{}, errors.Wrap(models.BadParameterError, "empty filter value")
 		}
 		return models.StringOrNumber{StringValue: &s}, nil
 	}
@@ -396,11 +396,11 @@ func (uc *Usecase) Navigate(ctx context.Context, id uuid.UUID, from core.ObjectR
 	fromData, ok := c.dataOf(from)
 	if !ok {
 		return nil, nil, errors.Wrapf(models.ForbiddenError,
-			"l'objet %s/%s n'est ni un candidat ni sélectionné", from.Table, from.ObjectID)
+			"object %s/%s is neither a candidate nor selected", from.Table, from.ObjectID)
 	}
 	l, ok := findLink(c.dataModel, from.Table, link)
 	if !ok {
-		return nil, nil, errors.Wrapf(models.BadParameterError, "lien inconnu : %q", link)
+		return nil, nil, errors.Wrapf(models.BadParameterError, "unknown link: %q", link)
 	}
 
 	if l.single != nil {
@@ -434,7 +434,7 @@ func (uc *Usecase) Navigate(ctx context.Context, id uuid.UUID, from core.ObjectR
 	}
 	targetField, ok := c.dataModel.Tables[l.nav.TargetTableName].Fields[l.nav.FilterFieldName]
 	if !ok {
-		return nil, nil, errors.Wrapf(models.NotFoundError, "champ de filtre introuvable : %s.%s",
+		return nil, nil, errors.Wrapf(models.NotFoundError, "filter field not found: %s.%s",
 			l.nav.TargetTableName, l.nav.FilterFieldName)
 	}
 	filter, err := filterValue(targetField.DataType, sourceValue)

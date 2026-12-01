@@ -49,7 +49,7 @@ func (uc *Usecase) Export(ctx context.Context, id uuid.UUID, version int) (model
 		}
 		if format.Status() == core.VersionRetired {
 			return errors.Wrap(models.BadParameterError,
-				"cette version du format n'est plus acceptée : l'export est impossible")
+				"this format version is no longer accepted: export is impossible")
 		}
 		doc, err := decodeDocument(d.Document)
 		if err != nil {
@@ -63,7 +63,7 @@ func (uc *Usecase) Export(ctx context.Context, id uuid.UUID, version int) (model
 			}
 		}
 		if len(blocking) > 0 {
-			return errors.Wrap(issuesToError(blocking), "l'export est impossible : des erreurs bloquantes subsistent")
+			return errors.Wrap(issuesToError(blocking), "export is impossible: blocking issues remain")
 		}
 
 		var buf bytes.Buffer
@@ -133,7 +133,7 @@ func (uc *Usecase) DownloadExport(ctx context.Context, declarationId, exportId u
 		return models.Blob{}, err
 	}
 	if e.DeclarationId != declarationId {
-		return models.Blob{}, errors.Wrap(models.NotFoundError, "export introuvable pour cette déclaration")
+		return models.Blob{}, errors.Wrap(models.NotFoundError, "export not found for this declaration")
 	}
 	return uc.blobRepository.GetBlob(ctx, uc.bucketUrl, e.FileReference)
 }

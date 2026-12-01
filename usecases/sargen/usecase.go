@@ -167,7 +167,7 @@ type DeclarationState struct {
 func credsOrg(ctx context.Context) (uuid.UUID, error) {
 	creds, ok := utils.CredentialsFromCtx(ctx)
 	if !ok || creds.OrganizationId == uuid.Nil {
-		return uuid.Nil, errors.Wrap(models.ForbiddenError, "aucune organisation dans les droits de l'appelant")
+		return uuid.Nil, errors.Wrap(models.ForbiddenError, "no organization in the caller's credentials")
 	}
 	return creds.OrganizationId, nil
 }
@@ -192,7 +192,7 @@ func (uc *Usecase) checkCaseAccess(ctx context.Context, exec repositories.Execut
 		return err
 	}
 	if c.OrganizationId != orgId {
-		return errors.Wrap(models.ForbiddenError, "ce dossier n'appartient pas à votre organisation")
+		return errors.Wrap(models.ForbiddenError, "this case does not belong to your organization")
 	}
 	inboxes, err := uc.inboxReader.ListInboxes(ctx, exec, c.OrganizationId, false)
 	if err != nil {
@@ -213,7 +213,7 @@ func (uc *Usecase) checkDeclarationAccess(ctx context.Context, exec repositories
 		return err
 	}
 	if d.OrganizationId != orgId {
-		return errors.Wrap(models.ForbiddenError, "cette déclaration n'appartient pas à votre organisation")
+		return errors.Wrap(models.ForbiddenError, "this declaration does not belong to your organization")
 	}
 	return uc.checkCaseAccess(ctx, exec, orgId, d.CaseId)
 }
@@ -237,7 +237,7 @@ func (uc *Usecase) formatOf(d models.SarDeclaration) (core.Format, error) {
 	}
 	format, ok := uc.formatGetter(key)
 	if !ok {
-		return nil, errors.Newf("format %s introuvable", d.FormatKey)
+		return nil, errors.Newf("format %s not found", d.FormatKey)
 	}
 	return format, nil
 }
@@ -296,11 +296,11 @@ func (uc *Usecase) CreateDeclaration(ctx context.Context, caseId uuid.UUID, form
 	}
 	format, ok := uc.formatGetter(key)
 	if !ok {
-		return DeclarationState{}, errors.Wrapf(models.BadParameterError, "format inconnu : %s", formatKey)
+		return DeclarationState{}, errors.Wrapf(models.BadParameterError, "unknown format: %s", formatKey)
 	}
 	if format.Status() != core.VersionActive {
 		return DeclarationState{}, errors.Wrap(models.BadParameterError,
-			"cette version du format n'accepte plus de nouvelle déclaration")
+			"this format version no longer accepts new declarations")
 	}
 	spec := format.Spec()
 
@@ -495,7 +495,7 @@ func (uc *Usecase) UpdateFields(ctx context.Context, id uuid.UUID, version int, 
 			if n != nil && n.EffectiveNature() == core.NatureAnalyst {
 				issues = append(issues, core.Issue{
 					Path: f.Path, Code: "analyst_field", Severity: core.SeverityBlocking,
-					Message: "champ d'analyse : utilisez la mise à jour de l'analyse",
+					Message: "analysis field: use the analysis update",
 				})
 				continue
 			}
@@ -503,7 +503,7 @@ func (uc *Usecase) UpdateFields(ctx context.Context, id uuid.UUID, version int, 
 				strings.Contains(f.Path.Template(), "[]") {
 				issues = append(issues, core.Issue{
 					Path: f.Path, Code: "computed_line", Severity: core.SeverityBlocking,
-					Message: "champ calculé : modifiez la transaction correspondante",
+					Message: "computed field: edit the corresponding transaction",
 				})
 				continue
 			}
@@ -525,19 +525,19 @@ func (uc *Usecase) AddItem(ctx context.Context, id uuid.UUID, version int, conta
 	st, err := uc.mutate(ctx, id, version, func(format core.Format, doc *core.Document) error {
 		n := format.Spec().NodeAt(container.Template() + "[]")
 		if n == nil || !n.IsRepeatable() {
-			return errors.Wrapf(models.BadParameterError, "%s n'est pas une liste", container)
+			return errors.Wrapf(models.BadParameterError, "%s is not a list", container)
 		}
 		if onlyComputed(n) {
 			return errors.Wrapf(models.BadParameterError,
-				"%s est calculée : les éléments ne s'ajoutent pas à la main", container)
+				"%s is computed: items cannot be added by hand", container)
 		}
 		for _, anc := range keyedAncestors(container) {
 			if !doc.HasItem(anc) {
-				return errors.Wrapf(models.BadParameterError, "l'élément parent %s n'existe pas", anc)
+				return errors.Wrapf(models.BadParameterError, "parent item %s does not exist", anc)
 			}
 		}
 		if n.Max > 0 && len(doc.ItemKeys(container)) >= n.Max {
-			return errors.Wrapf(models.BadParameterError, "nombre maximal d'éléments atteint pour %s", container)
+			return errors.Wrapf(models.BadParameterError, "maximum number of items reached for %s", container)
 		}
 		prefix := n.Name
 		if prefix == "" {
@@ -555,18 +555,18 @@ func (uc *Usecase) AddItem(ctx context.Context, id uuid.UUID, version int, conta
 func (uc *Usecase) RemoveItem(ctx context.Context, id uuid.UUID, version int, item core.Path) (DeclarationState, error) {
 	return uc.mutate(ctx, id, version, func(format core.Format, doc *core.Document) error {
 		if !strings.HasSuffix(string(item), "]") {
-			return errors.Wrapf(models.BadParameterError, "%s n'est pas un élément de liste", item)
+			return errors.Wrapf(models.BadParameterError, "%s is not a list item", item)
 		}
 		n := format.Spec().NodeAt(item.Template())
 		if n == nil || !n.IsRepeatable() {
-			return errors.Wrapf(models.BadParameterError, "%s n'est pas un élément de liste", item)
+			return errors.Wrapf(models.BadParameterError, "%s is not a list item", item)
 		}
 		if onlyComputed(n) {
 			return errors.Wrapf(models.BadParameterError,
-				"%s est calculée : les éléments ne se retirent pas à la main", item)
+				"%s is computed: items cannot be removed by hand", item)
 		}
 		if !doc.HasItem(item) {
-			return errors.Wrapf(models.NotFoundError, "l'élément %s n'existe pas", item)
+			return errors.Wrapf(models.NotFoundError, "item %s does not exist", item)
 		}
 		doc.RemoveItem(item)
 		return nil

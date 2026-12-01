@@ -406,7 +406,7 @@ func (r *fakeSelectionRepo) AddSarSelection(_ context.Context, _ repositories.Ex
 	for _, n := range objs {
 		for _, o := range r.Rows {
 			if o.DeclarationId == n.DeclarationId && o.TableName == n.TableName && o.ObjectId == n.ObjectId {
-				return errors.Wrap(models.ConflictError, "objet déjà sélectionné")
+				return errors.Wrap(models.ConflictError, "object already selected")
 			}
 		}
 	}

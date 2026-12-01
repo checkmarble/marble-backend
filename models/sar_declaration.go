@@ -13,8 +13,8 @@ type SarErrorCode string
 
 const SarCodeVersionConflict SarErrorCode = "sar_version_conflict"
 
-// SarError is a refusal of a SAR generation operation: a stable Code and a
-// clean French Message the analyst reads as is. It wraps one of the generic
+// SarError is a refusal of a SAR generation operation: a stable Code the front
+// translates and a clean English Message. It wraps one of the generic
 // sentinels (BadParameterError, ConflictError, ForbiddenError, NotFoundError),
 // so errors.Is on the sentinel and the HTTP status mapping keep working, but
 // its Error() text is the Message alone (no sentinel suffix, no wrapper).
@@ -40,7 +40,7 @@ func (e *SarError) Unwrap() error { return e.kind }
 // ErrSarVersionConflict is returned when a declaration was modified since the
 // version the caller based its update on.
 var ErrSarVersionConflict = NewSarError(ConflictError, SarCodeVersionConflict,
-	"la déclaration a été modifiée entre-temps")
+	"the declaration was modified in the meantime")
 
 type SarDeclaration struct {
 	Id             uuid.UUID

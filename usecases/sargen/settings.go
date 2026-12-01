@@ -25,7 +25,7 @@ func (uc *Usecase) settingsSpec(family string) (*core.Spec, error) {
 		}
 	}
 	if best == nil {
-		return nil, errors.Wrapf(models.BadParameterError, "famille de format inconnue : %s", family)
+		return nil, errors.Wrapf(models.BadParameterError, "unknown format family: %s", family)
 	}
 	return best.Spec(), nil
 }
@@ -84,14 +84,14 @@ func (uc *Usecase) PutOrgSettings(ctx context.Context, family string, values map
 		n := spec.NodeAt(core.Path(p).Template())
 		if n == nil || n.Kind != core.NodeField || n.EffectiveNature() != core.NatureSetting {
 			return models.SarOrgFormatSettings{}, nil, errors.Wrapf(models.BadParameterError,
-				"%s n'est pas un réglage de l'organisation", p)
+				"%s is not an organization setting", p)
 		}
 	}
 	issues := settingIssues(spec, values)
 	for i := range issues {
 		if issues[i].Blocks() {
 			return models.SarOrgFormatSettings{}, issues, errors.Wrapf(models.BadParameterError,
-				"valeur invalide pour %s : %s", issues[i].Path, issues[i].Message)
+				"invalid value for %s: %s", issues[i].Path, issues[i].Message)
 		}
 	}
 	if values == nil {

@@ -69,7 +69,7 @@ func (repo *MarbleDbRepository) AddSarSelection(
 	}
 	err := ExecBuilder(ctx, exec, query)
 	if IsUniqueViolationError(err) {
-		return errors.Wrap(models.ConflictError, "objet déjà sélectionné pour cette déclaration")
+		return errors.Wrap(models.ConflictError, "object already selected for this declaration")
 	}
 	return err
 }

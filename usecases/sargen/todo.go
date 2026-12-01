@@ -29,7 +29,7 @@ func buildTodo(issues []core.Issue, doc *core.Document) []TodoItem {
 		for _, p := range low {
 			todo = append(todo, TodoItem{
 				Kind: TodoLowConfidence, Severity: TodoReview, Paths: []core.Path{p},
-				Message: "valeur à faible confiance, à relire",
+				Message: "low-confidence value, to review",
 			})
 		}
 	}

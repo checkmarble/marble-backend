@@ -512,7 +512,7 @@ func TestUpdateFields_AnalystPathRejected(t *testing.T) {
 
 	_, err := uc.UpdateFields(f.Ctx, d.Id, d.Version, []core.Fill{{Path: "analyse", Value: "texte"}})
 	require.ErrorIs(t, err, models.BadParameterError)
-	require.ErrorContains(t, err, "mise à jour de l'analyse")
+	require.ErrorContains(t, err, "use the analysis update")
 	require.Equal(t, d.Version, f.Repo.Declarations[d.Id].Version)
 }
 
@@ -537,11 +537,11 @@ func TestAddRemoveItem_ComputedContainerRefused(t *testing.T) {
 
 	_, _, err := uc.AddItem(f.Ctx, d.Id, d.Version, "operations.operation")
 	require.ErrorIs(t, err, models.BadParameterError)
-	require.ErrorContains(t, err, "calculée")
+	require.ErrorContains(t, err, "is computed")
 
 	_, err = uc.RemoveItem(f.Ctx, d.Id, d.Version, "operations.operation[op-1]")
 	require.ErrorIs(t, err, models.BadParameterError)
-	require.ErrorContains(t, err, "calculée")
+	require.ErrorContains(t, err, "is computed")
 	require.Equal(t, d.Version, f.Repo.Declarations[d.Id].Version)
 }
 
