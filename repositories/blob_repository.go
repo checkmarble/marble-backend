@@ -398,7 +398,9 @@ func (repository *blobRepository) ExtractHost(bucketUrl string) []string {
 			endpoint = ep
 		}
 		if endpoint != "" {
-			return []string{endpoint}
+			// Custom endpoint (e.g. MinIO): self-hosted, not a public cloud, so
+			// the bare endpoint is acceptable. Path-style URLs include the bucket.
+			return []string{endpoint, endpoint + "/" + u.Host}
 		}
 
 		region := u.Query().Get("region")
@@ -408,11 +410,23 @@ func (repository *blobRepository) ExtractHost(bucketUrl string) []string {
 		if r := os.Getenv("AWS_DEFAULT_REGION"); region == "" && r != "" {
 			region = r
 		}
+		// Scope to this specific bucket (path-style and virtual-hosted forms),
+		// never the whole s3.amazonaws.com host: any public S3 bucket could
+		// otherwise receive image requests from the app.
+		bucket := u.Host
 		if region != "" {
-			return []string{"https://s3.amazonaws.com", fmt.Sprintf("https://s3.%s.amazonaws.com", region)}
+			return []string{
+				"https://s3.amazonaws.com/" + bucket,
+				"https://" + bucket + ".s3.amazonaws.com",
+				fmt.Sprintf("https://s3.%s.amazonaws.com/%s", region, bucket),
+				fmt.Sprintf("https://%s.s3.%s.amazonaws.com", bucket, region),
+			}
 		}
 
-		return []string{"https://s3.amazonaws.com"}
+		return []string{
+			"https://s3.amazonaws.com/" + bucket,
+			"https://" + bucket + ".s3.amazonaws.com",
+		}
 	}
 
 	return nil
