@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/checkmarble/marble-backend/infra"
+	"github.com/checkmarble/marble-backend/mcp"
 	"github.com/checkmarble/marble-backend/models"
 	"github.com/checkmarble/marble-backend/pubapi"
 	pubapiv1 "github.com/checkmarble/marble-backend/pubapi/v1"
@@ -91,6 +92,17 @@ func addRoutes(r *gin.Engine, conf Configuration, uc usecases.Usecases, auth uti
 		pubapiv1.BetaRoutes(cfg, r.Group("/v1beta"),
 			auth.AuthedBy(utils.PublicApiKey, utils.ApiKeyAsBearerToken), uc)
 	}
+
+	// Experimental MCP server exposing analytics. Declared on the root router (not the JWT-or-key group below)
+	// so that API keys can be sent as a Bearer token, which is what MCP clients do.
+	// Authentication must stay on the parent group: the feature flag middleware needs the org from the credentials.
+	// The path is on the route, not the group: a group path would make the route "/mcp/" and redirect "/mcp".
+	mcpGroup := r.Group("",
+		auth.AuthedBy(utils.PublicApiKey, utils.ApiKeyAsBearerToken),
+		allowedNetworksGuard.Guard(usecases.AllowedNetworksOther))
+	infra.RouteWithFeatureFlag(mcpGroup, infra.MCP_FEATURE_FLAG, func(sub gin.IRoutes) {
+		sub.POST("/mcp", timeoutMiddleware(conf.AnalyticsTimeout), gin.WrapH(mcp.NewHandler(uc)))
+	})
 
 	// Screening Indexer endpoints
 	{

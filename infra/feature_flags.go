@@ -20,10 +20,12 @@ const (
 	ASYNC_DECISION_STORAGE_FEATURE_FLAG featureFlag = "ASYNC_DECISION_STORAGE"
 	CUSTOM_ROLES_FEATURE_FLAG           featureFlag = "CUSTOM_ROLES"
 	ROLE_BINDING_CAVEATS_FEATURE_FLAG   featureFlag = "ROLE_BINDING_CAVEATS"
+	MCP_FEATURE_FLAG                    featureFlag = "MCP"
 )
 
 var knownFeatureFlags = []featureFlag{
 	ASYNC_DECISION_STORAGE_FEATURE_FLAG,
+	MCP_FEATURE_FLAG,
 }
 
 var (
