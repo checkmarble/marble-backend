@@ -41,6 +41,18 @@ func (f QueryObjectFilter) Validate() error {
 		return errors.Newf("unknown filter operator %s", f.Op)
 	}
 
+	if f.Source != models.AnalyticsSourceTriggerObject && f.Source != models.AnalyticsSourceIngestedData {
+		return errors.Newf("unknown filter source %s", f.Source)
+	}
+
+	for _, v := range f.Values {
+		switch v.(type) {
+		case string, float64, bool:
+		default:
+			return errors.New("filter values must be strings, numbers or booleans")
+		}
+	}
+
 	if f.Op != In && len(f.Values) != 1 {
 		return errors.Newf("operator %s only support one argument", f.Op)
 	}

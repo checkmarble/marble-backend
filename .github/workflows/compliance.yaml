@@ -31,6 +31,8 @@ jobs:
       #   Apache-2.0: https://github.com/jmespath/go-jmespath/blob/master/LICENSE
       # github.com/jackc/pgerrcode
       #   MIT: https://github.com/jackc/pgerrcode/blob/master/LICENSE
+      # github.com/segmentio/asm
+      #   MIT-0: https://github.com/segmentio/asm/blob/main/LICENSE
 
       - run: |
           go-licenses check . \
@@ -38,4 +40,5 @@ jobs:
             --ignore github.com/checkmarble \
             --ignore github.com/apache/arrow/go \
             --ignore github.com/jmespath/go-jmespath \
-            --ignore github.com/jackc/pgerrcode
+            --ignore github.com/jackc/pgerrcode \
+            --ignore github.com/segmentio/asm

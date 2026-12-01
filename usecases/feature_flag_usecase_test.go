@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/checkmarble/marble-backend/infra"
 	"github.com/checkmarble/marble-backend/mocks"
 	"github.com/checkmarble/marble-backend/models"
 	"github.com/checkmarble/marble-backend/pure_utils"
@@ -84,8 +85,8 @@ func TestReplaceFeatureFlags_Valid(t *testing.T) {
 	flags, err := uc.ReplaceFeatureFlags(context.Background(), map[string]string{"ASYNC_DECISION_STORAGE": orgs})
 
 	assert.NoError(t, err)
-	assert.Equal(t, map[string]string{"ASYNC_DECISION_STORAGE": orgs}, flags)
-	assert.Equal(t, flags, repo.stored)
+	assert.Subset(t, flags, map[string]string{"ASYNC_DECISION_STORAGE": orgs})
+	assert.Equal(t, map[string]string{"ASYNC_DECISION_STORAGE": orgs}, repo.stored)
 }
 
 func TestReplaceFeatureFlags_EmptyValueRemovesFlag(t *testing.T) {
@@ -95,7 +96,7 @@ func TestReplaceFeatureFlags_EmptyValueRemovesFlag(t *testing.T) {
 	flags, err := uc.ReplaceFeatureFlags(context.Background(), map[string]string{"ASYNC_DECISION_STORAGE": ""})
 
 	assert.NoError(t, err)
-	assert.Equal(t, map[string]string{"ASYNC_DECISION_STORAGE": ""}, flags)
+	assert.Subset(t, flags, map[string]string{"ASYNC_DECISION_STORAGE": ""})
 	assert.Empty(t, repo.stored)
 }
 
@@ -105,7 +106,10 @@ func TestListFeatureFlags_IncludesUnsetKnownFlags(t *testing.T) {
 	flags, err := uc.ListFeatureFlags(context.Background())
 
 	assert.NoError(t, err)
-	assert.Equal(t, map[string]string{"ASYNC_DECISION_STORAGE": ""}, flags)
+	assert.Len(t, flags, len(infra.KnownFeatureFlags()))
+	for _, flag := range infra.KnownFeatureFlags() {
+		assert.Equal(t, "", flags[flag], flag)
+	}
 }
 
 func TestListFeatureFlags_OmitsUnknownStoredFlags(t *testing.T) {
@@ -115,7 +119,8 @@ func TestListFeatureFlags_OmitsUnknownStoredFlags(t *testing.T) {
 	flags, err := uc.ListFeatureFlags(context.Background())
 
 	assert.NoError(t, err)
-	assert.Equal(t, map[string]string{"ASYNC_DECISION_STORAGE": "all"}, flags)
+	assert.Subset(t, flags, map[string]string{"ASYNC_DECISION_STORAGE": "all"})
+	assert.NotContains(t, flags, "REMOVED_FLAG")
 }
 
 func TestListOrganizationFeatureFlags(t *testing.T) {
