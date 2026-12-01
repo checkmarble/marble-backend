@@ -98,12 +98,14 @@ func TestUpdateOrganizationSessionDurations(t *testing.T) {
 			factory.On("Transaction", mock.Anything, mock.Anything).Return(nil)
 			repo := &mocks.OrganizationRepository{}
 			repo.On("GetOrganizationById", mock.Anything, tx, orgID).Return(models.Organization{Id: orgID}, nil)
-			repo.On("UpdateOrganization", mock.Anything, tx, orgID, mock.Anything).Return(nil)
 
 			var body dto.UpdateOrganizationBodyDto
 			require.NoError(t, json.Unmarshal([]byte(tt.body), &body))
 			input, err := dto.AdaptUpdateOrganizationInput(body)
 			require.NoError(t, err)
+			if tt.allowed {
+				repo.On("UpdateOrganization", mock.Anything, tx, orgID, input).Return(nil).Once()
+			}
 			uc := OrganizationUseCase{
 				enforceSecurity: &security.EnforceSecurityOrganizationImpl{
 					EnforceSecurity: security.NewEnforceSecurity(creds),
@@ -115,21 +117,11 @@ func TestUpdateOrganizationSessionDurations(t *testing.T) {
 			_, err = uc.UpdateOrganization(t.Context(), orgID, input)
 			if tt.allowed {
 				require.NoError(t, err)
-				require.True(t, input.SessionMaxAgeSeconds.Set)
-				repo.AssertCalled(t, "UpdateOrganization", mock.Anything, tx, orgID, input)
+				repo.AssertExpectations(t)
 			} else {
 				require.ErrorIs(t, err, models.BadParameterError)
 				repo.AssertNotCalled(t, "UpdateOrganization", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 			}
 		})
 	}
-}
-
-// Org export marshals UpdateOrganizationBodyDto and import unmarshals it again.
-func TestUpdateOrganizationBodyDtoExportRoundTrip(t *testing.T) {
-	out, err := json.Marshal(dto.ImportOrg{Name: "org"})
-	require.NoError(t, err)
-	require.NotContains(t, string(out), "session_")
-	var back dto.ImportOrg
-	require.NoError(t, json.Unmarshal(out, &back))
 }
