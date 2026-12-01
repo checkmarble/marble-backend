@@ -68,8 +68,6 @@ type SarDeclarationExport struct {
 	DeclarationId      uuid.UUID
 	DeclarationVersion int
 	Document           []byte
-	Outstanding        []byte
-	BucketName         string
 	FileReference      string
 	Sha256             string
 	CreatedBy          *uuid.UUID

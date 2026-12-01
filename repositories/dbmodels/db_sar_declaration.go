@@ -76,8 +76,6 @@ type DBSarDeclarationExport struct {
 	DeclarationId      uuid.UUID       `db:"declaration_id"`
 	DeclarationVersion int             `db:"declaration_version"`
 	Document           json.RawMessage `db:"document"`
-	Outstanding        json.RawMessage `db:"outstanding"`
-	BucketName         string          `db:"bucket_name"`
 	FileReference      string          `db:"file_reference"`
 	Sha256             string          `db:"sha256"`
 	CreatedBy          *uuid.UUID      `db:"created_by"`
@@ -92,8 +90,6 @@ func AdaptSarDeclarationExport(db DBSarDeclarationExport) (models.SarDeclaration
 		DeclarationId:      db.DeclarationId,
 		DeclarationVersion: db.DeclarationVersion,
 		Document:           db.Document,
-		Outstanding:        db.Outstanding,
-		BucketName:         db.BucketName,
 		FileReference:      db.FileReference,
 		Sha256:             db.Sha256,
 		CreatedBy:          db.CreatedBy,

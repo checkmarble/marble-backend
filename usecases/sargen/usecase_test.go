@@ -266,7 +266,7 @@ func TestExport_RefusedWithBlockingIssues(t *testing.T) {
 	require.Empty(t, f.Repo.Exports)
 }
 
-func TestExport_AllowedWithWarningsAndRecordsOutstanding(t *testing.T) {
+func TestExport_AllowedWithWarningsAndLowConfidenceValues(t *testing.T) {
 	uc, f := newTestUsecase(t)
 	warning := core.Issue{
 		Path:     "operations.dateFin",
@@ -290,20 +290,17 @@ func TestExport_AllowedWithWarningsAndRecordsOutstanding(t *testing.T) {
 
 	exp, err := uc.Export(f.Ctx, d.Id, d.Version)
 	require.NoError(t, err, "warnings and unreviewed low-confidence values do not block the export")
-	require.Contains(t, string(exp.Outstanding), "test_warning", "remaining warning must be recorded")
-	require.Contains(t, string(exp.Outstanding), "declarant.coordonnees.prenom",
-		"unreviewed low-confidence value must be recorded")
+	require.Contains(t, f.Repo.Exports, exp.Id)
 }
 
-func TestExport_DeprecatedVersionWarns(t *testing.T) {
+func TestExport_DeprecatedVersionStillExports(t *testing.T) {
 	uc, f := newTestUsecase(t)
 	d := seedValidDeclaration(t, uc, f)
 
 	useFormat(t, uc, testFormat{status: core.VersionDeprecated})
 
-	exp, err := uc.Export(f.Ctx, d.Id, d.Version)
+	_, err := uc.Export(f.Ctx, d.Id, d.Version)
 	require.NoError(t, err, "a deprecated version still exports")
-	require.Contains(t, string(exp.Outstanding), "warning", "the deprecation must be recorded as a warning")
 	require.Len(t, f.Blobs.Keys(), 1)
 }
 
@@ -652,31 +649,4 @@ func TestExport_BlobDeletedEvenWhenTheRequestIsCancelled(t *testing.T) {
 	_, err := uc.Export(ctx, d.Id, d.Version)
 	require.Error(t, err)
 	require.Empty(t, f.Blobs.Keys(), "the orphan blob must be deleted even after a cancellation")
-}
-
-func TestExport_OutstandingIsAlwaysAList(t *testing.T) {
-	uc, f := newTestUsecase(t)
-	d := seedValidDeclaration(t, uc, f)
-
-	exp, err := uc.Export(f.Ctx, d.Id, d.Version)
-	require.NoError(t, err)
-	var items []map[string]any
-	require.NoError(t, json.Unmarshal(exp.Outstanding, &items))
-	require.NotNil(t, items, "outstanding must be a JSON list, never null: %s", exp.Outstanding)
-	require.JSONEq(t, string(exp.Outstanding), string(f.Repo.Exports[exp.Id].Outstanding))
-}
-
-func TestExport_DeprecationWarningHasAnEmptyPathList(t *testing.T) {
-	uc, f := newTestUsecase(t)
-	d := seedValidDeclaration(t, uc, f)
-	useFormat(t, uc, testFormat{status: core.VersionDeprecated})
-
-	exp, err := uc.Export(f.Ctx, d.Id, d.Version)
-	require.NoError(t, err)
-	var items []map[string]any
-	require.NoError(t, json.Unmarshal(exp.Outstanding, &items))
-	require.NotEmpty(t, items)
-	for _, i := range items {
-		require.NotNil(t, i["paths"], "paths must be a list, never null: %v", i)
-	}
 }

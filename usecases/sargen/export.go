@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"time"
 
@@ -19,21 +18,13 @@ import (
 	"github.com/checkmarble/marble-backend/utils"
 )
 
-type outstandingItem struct {
-	Kind     TodoKind     `json:"kind"`
-	Code     string       `json:"code,omitempty"`
-	Severity TodoSeverity `json:"severity"`
-	Paths    []core.Path  `json:"paths"`
-	Message  string       `json:"message"`
-}
-
 // Export refuses (BadParameterError) when a blocking issue remains or the
-// format version is retired; a deprecated version exports with a warning
-// recorded in the outstanding list. The declaration row is locked (FOR UPDATE)
-// so that the exported document is exactly the version the caller saw. The XML
-// is written to the bucket and one export row (sha256, document copy,
-// declaration version, outstanding) is recorded; if the row cannot be written,
-// the blob is deleted (best effort, even when the request was cancelled).
+// format version is retired; a deprecated version still exports. The
+// declaration row is locked (FOR UPDATE) so that the exported document is
+// exactly the version the caller saw. The XML is written to the case-manager
+// bucket and one export row (sha256, document copy, declaration version, file
+// reference) is recorded; if the row cannot be written, the blob is deleted
+// (best effort, even when the request was cancelled).
 func (uc *Usecase) Export(ctx context.Context, id uuid.UUID, version int) (models.SarDeclarationExport, error) {
 	exec := uc.executorFactory.NewExecutor()
 	if _, err := uc.loadDeclaration(ctx, exec, id); err != nil {
@@ -75,26 +66,6 @@ func (uc *Usecase) Export(ctx context.Context, id uuid.UUID, version int) (model
 			return errors.Wrap(issuesToError(blocking), "l'export est impossible : des erreurs bloquantes subsistent")
 		}
 
-		outstanding := []outstandingItem{} // stored and returned as a list, never null
-		for _, i := range issues {         // no blocking issue left: warnings only
-			outstanding = append(outstanding, outstandingItem{
-				Kind: TodoIssue, Code: i.Code, Severity: TodoWarning, Paths: []core.Path{i.Path}, Message: i.Message,
-			})
-		}
-		for _, t := range buildTodo(nil, doc) { // unreviewed low-confidence values
-			outstanding = append(outstanding, outstandingItem{Kind: t.Kind, Severity: t.Severity, Paths: t.Paths, Message: t.Message})
-		}
-		if format.Status() == core.VersionDeprecated {
-			outstanding = append(outstanding, outstandingItem{
-				Kind: TodoIssue, Severity: TodoWarning, Paths: []core.Path{},
-				Message: "cette version du format est dépréciée : une version plus récente existe",
-			})
-		}
-		rawOutstanding, err := json.Marshal(outstanding)
-		if err != nil {
-			return errors.Wrap(err, "cannot encode outstanding items")
-		}
-
 		var buf bytes.Buffer
 		if err := format.WriteXML(doc, &buf); err != nil {
 			// Validation passed, so a refusal of the writer is a gap between the
@@ -126,8 +97,6 @@ func (uc *Usecase) Export(ctx context.Context, id uuid.UUID, version int) (model
 			DeclarationId:      d.Id,
 			DeclarationVersion: d.Version,
 			Document:           d.Document,
-			Outstanding:        rawOutstanding,
-			BucketName:         uc.bucketUrl,
 			FileReference:      key,
 			Sha256:             hex.EncodeToString(sum[:]),
 			CreatedBy:          actorId(ctx),
@@ -152,7 +121,8 @@ func (uc *Usecase) Export(ctx context.Context, id uuid.UUID, version int) (model
 	return out, nil
 }
 
-// DownloadExport checks the export belongs to declarationId.
+// DownloadExport checks the export belongs to declarationId. The file is read
+// from the configured case-manager bucket, like the case files.
 func (uc *Usecase) DownloadExport(ctx context.Context, declarationId, exportId uuid.UUID) (models.Blob, error) {
 	exec := uc.executorFactory.NewExecutor()
 	if _, err := uc.loadDeclaration(ctx, exec, declarationId); err != nil {
@@ -165,5 +135,5 @@ func (uc *Usecase) DownloadExport(ctx context.Context, declarationId, exportId u
 	if e.DeclarationId != declarationId {
 		return models.Blob{}, errors.Wrap(models.NotFoundError, "export introuvable pour cette déclaration")
 	}
-	return uc.blobRepository.GetBlob(ctx, e.BucketName, e.FileReference)
+	return uc.blobRepository.GetBlob(ctx, uc.bucketUrl, e.FileReference)
 }
