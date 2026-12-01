@@ -75,8 +75,9 @@ func (k ApiKey) IntoCredentials() Credentials {
 			ApiKeyId:   k.Id,
 			ApiKeyName: k.DisplayString,
 		},
-		OrganizationId: k.OrganizationId,
-		RoleBindings:   k.RoleBindings,
+		OrganizationId:    k.OrganizationId,
+		RoleBindings:      k.RoleBindings,
+		RoleBindingBundle: RoleBindingBundle{SecondFactorExempt: true},
 	}
 }
 

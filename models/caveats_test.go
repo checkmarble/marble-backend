@@ -264,18 +264,20 @@ func TestRoleBindingSecondFactorCaveat(t *testing.T) {
 		name             string
 		requirement      *bool
 		usedSecondFactor bool
+		exempt           bool
 		active           bool
 	}{
-		{"required and used", &required, true, true},
-		{"required but not used", &required, false, false},
-		{"explicitly not required", &notRequired, false, true},
-		{"unrestricted", nil, false, true},
+		{"required and used", &required, true, false, true},
+		{"required but not used", &required, false, false, false},
+		{"required but exempt", &required, false, true, true},
+		{"explicitly not required", &notRequired, false, false, true},
+		{"unrestricted", nil, false, false, true},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			binding := RoleBinding{Conditions: RoleBindingConditions{UsedSecondFactor: test.requirement}}
-			bundle := RoleBindingBundle{UsedSecondFactor: test.usedSecondFactor}
+			bundle := RoleBindingBundle{UsedSecondFactor: test.usedSecondFactor, SecondFactorExempt: test.exempt}
 			assert.Equal(t, test.active, binding.IsActive(bundle))
 		})
 	}

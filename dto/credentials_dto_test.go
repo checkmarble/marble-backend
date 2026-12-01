@@ -13,8 +13,9 @@ func TestCredentialsDtoRoleBindingBundle(t *testing.T) {
 	credentials := models.Credentials{
 		ActorIdentity: models.Identity{UserId: "user_id"},
 		RoleBindingBundle: models.RoleBindingBundle{
-			UsedSecondFactor: true,
-			ClientIp:         net.ParseIP("10.1.2.3"),
+			UsedSecondFactor:   true,
+			SecondFactorExempt: true,
+			ClientIp:           net.ParseIP("10.1.2.3"),
 		},
 	}
 
@@ -30,5 +31,6 @@ func TestCredentialsDtoRoleBindingBundle(t *testing.T) {
 
 	decoded := AdaptCredential(decodedDto)
 	assert.True(t, decoded.RoleBindingBundle.UsedSecondFactor, "the second factor must survive a token round-trip")
+	assert.True(t, decoded.RoleBindingBundle.SecondFactorExempt, "the second factor exemption must survive a token round-trip")
 	assert.Nil(t, decoded.RoleBindingBundle.ClientIp)
 }
