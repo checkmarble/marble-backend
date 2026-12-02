@@ -243,9 +243,12 @@ func (uc *AiAgentUsecase) analyseScreeningMatch(
 		MatchId:    match.Id,
 		EntityId:   match.EntityId,
 		Confidence: confidence,
-		Reason:     llmOutput.Reason,
-		Version:    agent_dto.VersionScreeningHitSuggestionV1,
-		CreatedAt:  time.Now(),
+		// The prompt embeds untrusted ingested/screening data; strip markdown
+		// image syntax so a prompt injection cannot make the UI issue requests
+		// to arbitrary URLs.
+		Reason:    SanitizeLLMMarkdown(llmOutput.Reason),
+		Version:   agent_dto.VersionScreeningHitSuggestionV1,
+		CreatedAt: time.Now(),
 	}
 
 	// Write to blob storage
