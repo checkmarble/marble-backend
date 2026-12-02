@@ -88,6 +88,35 @@ func AdaptScenarioIteration(dto DBScenarioIteration) (models.ScenarioIteration, 
 	return scenarioIteration, nil
 }
 
+// One row per rule of the join between an iteration and its rules. The rule columns are null for an
+// iteration without rules.
+type DBScenarioIterationMutableFieldsRow struct {
+	Archived      bool    `db:"archived"`
+	RuleId        *string `db:"rule_id"`
+	AiDescription *string `db:"ai_description"`
+	SnoozeGroupId *string `db:"snooze_group_id"`
+}
+
+// AdaptScenarioIterationMutableFields groups the rows of a single iteration into its mutable fields and those of
+// its rules, keyed by rule id. rows must not be empty.
+func AdaptScenarioIterationMutableFields(
+	rows []DBScenarioIterationMutableFieldsRow,
+) (models.ScenarioIterationMutableFields, map[string]models.RuleMutableFields) {
+	ruleFields := make(map[string]models.RuleMutableFields, len(rows))
+	for _, row := range rows {
+		if row.RuleId == nil {
+			continue
+		}
+		fields := models.RuleMutableFields{SnoozeGroupId: row.SnoozeGroupId}
+		if row.AiDescription != nil {
+			fields.AiDescription = *row.AiDescription
+		}
+		ruleFields[*row.RuleId] = fields
+	}
+
+	return models.ScenarioIterationMutableFields{Archived: rows[0].Archived}, ruleFields
+}
+
 func AdaptScenarioIterationWithRules(dto DBScenarioIterationWithRules) (models.ScenarioIteration, error) {
 	scenarioIteration, err := AdaptScenarioIteration(dto.DBScenarioIteration)
 	if err != nil {

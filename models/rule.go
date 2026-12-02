@@ -12,19 +12,31 @@ import (
 ///////////////////////////////
 
 type Rule struct {
+	RuleImmutable
+	RuleMutableFields
+}
+
+// RuleImmutable holds the fields of a rule that never change once its iteration is committed.
+type RuleImmutable struct {
 	Id                   string
 	ScenarioIterationId  string
 	OrganizationId       uuid.UUID
 	DisplayOrder         int
 	Name                 string
 	Description          string
-	AiDescription        string
 	FormulaAstExpression *ast.Node
 	ScoreModifier        int
 	CreatedAt            time.Time
 	RuleGroup            string
-	SnoozeGroupId        *string
 	StableRuleId         string
+}
+
+// RuleMutableFields holds the fields of a rule that keep changing after its iteration is committed
+// (AI description generated asynchronously, snooze group created on the first snooze).
+// They are apart so that a committed iteration can be cached without them.
+type RuleMutableFields struct {
+	AiDescription string
+	SnoozeGroupId *string
 }
 
 func (r Rule) ToMetadata() RuleMetadata {

@@ -12,6 +12,14 @@ import (
 )
 
 type ScenarioIteration struct {
+	ScenarioIterationImmutable
+	ScenarioIterationMutableFields
+	Rules []Rule
+}
+
+// ScenarioIterationImmutable holds the fields of an iteration that never change once it is committed.
+// Its rules are not part of it: they have mutable fields too.
+type ScenarioIterationImmutable struct {
 	Id                            string
 	OrganizationId                uuid.UUID
 	ScenarioId                    string
@@ -19,13 +27,17 @@ type ScenarioIteration struct {
 	CreatedAt                     time.Time
 	UpdatedAt                     time.Time
 	TriggerConditionAstExpression *ast.Node
-	Rules                         []Rule
 	ScreeningConfigs              []ScreeningConfig
 	ScoreReviewThreshold          *int
 	ScoreBlockAndReviewThreshold  *int
 	ScoreDeclineThreshold         *int
 	Schedule                      string
-	Archived                      bool
+}
+
+// ScenarioIterationMutableFields holds the fields of an iteration that keep changing after it is committed.
+// They are apart so that a committed iteration can be cached without them.
+type ScenarioIterationMutableFields struct {
+	Archived bool
 }
 
 func (si ScenarioIteration) ToMetadata() ScenarioIterationMetadata {
