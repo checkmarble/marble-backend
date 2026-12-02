@@ -45,7 +45,7 @@ func TestValidator_Validate_APIKey(t *testing.T) {
 		OrganizationId: utils.TextToUUID("organization_id"),
 		TenantId:       organization.TenantId,
 		RoleBindings:   grants[:2],
-		Permissions:    models.ADMIN.Permissions(),
+		Permissions:    slices.Concat(models.ADMIN.Permissions(), models.TENANT_ADMIN.Permissions()),
 		RoleBindingBundle: models.RoleBindingBundle{
 			Location:           time.UTC,
 			SecondFactorExempt: true,
@@ -178,6 +178,38 @@ func TestValidator_Validate_APIKey(t *testing.T) {
 		_, err := v.ValidateTokenOrKey(ctx, "", key, nil)
 		assert.Error(t, err)
 		mockKeyAndOrganizationGetter.AssertExpectations(t)
+	})
+
+	t.Run("recovery grant is bound to organization tenant", func(t *testing.T) {
+		getter := new(mocks.Database)
+		getter.On("GetApiKeyByHash", ctx, keyHash).Return(apiKey, nil)
+		getter.On("GetOrganizationByID", ctx, apiKey.OrganizationId).Return(organization, nil)
+		getter.On("ActiveGrantsForPrincipal", mock.Anything, "api_key", apiKey.Id).
+			Return([]models.RoleBinding{{
+				Role:        models.OIDC_CONFIG_EDITOR,
+				TenantId:    organization.TenantId,
+				Permissions: models.OIDC_CONFIG_EDITOR.Permissions(),
+			}}, nil)
+		v := Validator{getter: getter}
+		credentials, err := v.ValidateTokenOrKey(ctx, "", key, nil)
+		assert.NoError(t, err)
+		assert.Equal(t, []models.Role{models.OIDC_CONFIG_EDITOR}, models.RoleNames(credentials.RoleBindings))
+		assert.Equal(t, organization.TenantId, credentials.TenantId)
+	})
+
+	t.Run("recovery grant from another tenant is rejected", func(t *testing.T) {
+		getter := new(mocks.Database)
+		getter.On("GetApiKeyByHash", ctx, keyHash).Return(apiKey, nil)
+		getter.On("GetOrganizationByID", ctx, apiKey.OrganizationId).Return(organization, nil)
+		getter.On("ActiveGrantsForPrincipal", mock.Anything, "api_key", apiKey.Id).
+			Return([]models.RoleBinding{{
+				Role:        models.OIDC_CONFIG_EDITOR,
+				TenantId:    utils.TextToUUID("other_tenant"),
+				Permissions: models.OIDC_CONFIG_EDITOR.Permissions(),
+			}}, nil)
+		v := Validator{getter: getter}
+		_, err := v.ValidateTokenOrKey(ctx, "", key, nil)
+		assert.ErrorIs(t, err, models.UnAuthorizedError)
 	})
 
 	t.Run("GetOrganizationByID error", func(t *testing.T) {

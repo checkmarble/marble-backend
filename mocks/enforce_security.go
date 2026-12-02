@@ -170,6 +170,10 @@ func (e *EnforceSecurity) GrantRoleBindings(bindings []models.RoleBinding) error
 	return args.Error(0)
 }
 
+func (e *EnforceSecurity) CheckApiKeyTenant(tenantID uuid.UUID) error {
+	return e.Called(tenantID).Error(0)
+}
+
 func (e *EnforceSecurity) DeleteApiKey(apiKey models.ApiKey) error {
 	args := e.Called(apiKey)
 	return args.Error(0)

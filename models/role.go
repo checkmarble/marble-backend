@@ -344,6 +344,8 @@ const (
 	MARBLE_ADMIN Role = "MARBLE_ADMIN"
 	ANALYST      Role = "ANALYST"
 	TENANT_ADMIN Role = "TENANT_ADMIN"
+
+	OIDC_CONFIG_EDITOR Role = "OIDC_CONFIG_EDITOR"
 )
 
 func GetValidUserRoles() []Role {
@@ -375,7 +377,7 @@ func (r Role) String() string {
 // unknown or internal (SYSTEM) roles.
 func RoleFromString(s string) Role {
 	switch role := Role(s); role {
-	case VIEWER, BUILDER, PUBLISHER, ADMIN, API_CLIENT, MARBLE_ADMIN, ANALYST, TENANT_ADMIN:
+	case VIEWER, BUILDER, PUBLISHER, ADMIN, API_CLIENT, MARBLE_ADMIN, ANALYST, TENANT_ADMIN, OIDC_CONFIG_EDITOR:
 		return role
 	}
 	return ""
