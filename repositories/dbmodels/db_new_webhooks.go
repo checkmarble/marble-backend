@@ -168,16 +168,22 @@ type DBWebhookDeliveryWithEvent struct {
 	EventData           []byte    `db:"event_data"`
 }
 
-// WebhookDeliveryWithEventFields are the select columns for a delivery joined to its event ("d" and "e" aliases),
-// without the event payload.
-var WebhookDeliveryWithEventFields = append(
-	utils.ColumnList[DBWebhookDelivery]("d"),
-	"e.organization_id",
-	"e.event_type",
-	"e.api_version",
-	"e.created_at AS event_created_at",
-	"NULL::jsonb AS event_data",
-)
+// WebhookDeliveryWithEventFields returns the select columns for a delivery joined to its event ("d" and "e" aliases).
+// The event payload is only selected when withPayload is true, otherwise event_data is NULL.
+func WebhookDeliveryWithEventFields(withPayload bool) []string {
+	eventData := "NULL::bytea AS event_data"
+	if withPayload {
+		eventData = "e.event_data"
+	}
+	return append(
+		utils.ColumnList[DBWebhookDelivery]("d"),
+		"e.organization_id",
+		"e.event_type",
+		"e.api_version",
+		"e.created_at AS event_created_at",
+		eventData,
+	)
+}
 
 func AdaptWebhookDeliveryWithEvent(db DBWebhookDeliveryWithEvent) (models.WebhookDeliveryWithEvent, error) {
 	delivery, err := AdaptWebhookDelivery(db.DBWebhookDelivery)

@@ -142,5 +142,8 @@ func (u WebhookDeliveriesUsecase) ReplayWebhookDelivery(
 		return models.WebhookDeliveryWithEvent{}, err
 	}
 
-	return u.repository.GetWebhookDeliveryWithEvent(ctx, u.executorFactory.NewExecutor(), deliveryId)
+	// Mirror what ResetWebhookDeliveryForReplay wrote, without re-reading (and reloading the payload).
+	delivery.Delivery.Status = models.WebhookDeliveryStatusPending
+	delivery.Delivery.NextRetryAt = nil
+	return delivery, nil
 }

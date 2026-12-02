@@ -13,6 +13,7 @@ import (
 
 	"github.com/gavv/httpexpect/v2"
 	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/rivertype"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -57,7 +58,8 @@ func testWebhookDeliveryLog(
 		return len(received)
 	}
 
-	// The per-organization River queue is normally created by the application when the org is created
+	// The per-organization River queue is normally added by the worker's org queue watcher (addMissingQueues),
+	// which does not run in this test, so we add it ourselves.
 	var orgId string
 	require.NoError(t, pgPool.QueryRow(ctx, "SELECT id FROM organizations WHERE name = 'test-org'").Scan(&orgId))
 	require.NoError(t, riverClient.Queues().Add(orgId, river.QueueConfig{MaxWorkers: 3}))
@@ -65,8 +67,20 @@ func testWebhookDeliveryLog(
 	// 1. Ingest data and create decisions (no webhook is registered yet, so they produce no delivery)
 	ingestAndCreateDecision(authApiKey, scenarioId)
 	// Their dispatch jobs must be done before registering the webhook, or they would fan out to it.
-	// (The helper creates 2 decisions, hence 2 events.)
-	WaitUntilAllTasksDone(t, ctx, riverClient, 10*time.Second, "webhook_dispatch", "webhook_dispatch")
+	// (The helper creates 2 decisions, hence 2 events.) The wait is scoped to this org's queue, so it does not
+	// depend on what other tests emitted.
+	require.Eventually(t, func() bool {
+		jobs, err := riverClient.JobList(ctx, river.NewJobListParams().Queues(orgId).Kinds("webhook_dispatch"))
+		if err != nil || len(jobs.Jobs) < 2 {
+			return false
+		}
+		for _, j := range jobs.Jobs {
+			if j.State != rivertype.JobStateCompleted {
+				return false
+			}
+		}
+		return true
+	}, 10*time.Second, 50*time.Millisecond)
 
 	// 2. Register the webhook, then create a single decision, and wait for its delivery.
 	// (River job counts are cumulative across the suite, so we wait on the delivery state through the API.)
@@ -133,11 +147,15 @@ func testWebhookDeliveryLog(
 	detail.Value("status").String().IsEqual("failed")
 	detail.Value("attempts").Number().IsEqual(2)
 	detail.Value("last_response_status").Number().IsEqual(http.StatusServiceUnavailable)
+	detail.Value("next_retry_at").IsNull()
 	require.Equal(t, 2, receivedCount())
 	mu.Lock()
 	second := received[1]
 	mu.Unlock()
 	assert.Equal(t, first.idempotencyKey, second.idempotencyKey)
+
+	// A replayed delivery stays failed: no automatic retry is scheduled
+	require.Never(t, func() bool { return receivedCount() != 2 }, 3*time.Second, 200*time.Millisecond)
 
 	// 6. Status filters
 	failed := authOrgAdmin.GET("/webhooks/deliveries").WithQuery("status", "failed").

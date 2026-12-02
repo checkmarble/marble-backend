@@ -349,7 +349,7 @@ func webhookDeliveriesJoinedQuery(columns ...string) squirrel.SelectBuilder {
 // ListWebhookDeliveries lists the deliveries of an organization, newest event first, without the event payloads.
 // The caller is expected to ask for limit+1 rows to detect a next page.
 func (repo *MarbleDbRepository) ListWebhookDeliveries(ctx context.Context, exec Executor, filters models.WebhookDeliveryFilters) ([]models.WebhookDeliveryWithEvent, error) {
-	query := webhookDeliveriesJoinedQuery(dbmodels.WebhookDeliveryWithEventFields...).
+	query := webhookDeliveriesJoinedQuery(dbmodels.WebhookDeliveryWithEventFields(false)...).
 		Where(squirrel.Eq{"e.organization_id": filters.OrganizationId}).
 		Where(squirrel.GtOrEq{"e.created_at": filters.From}).
 		Where(squirrel.Lt{"e.created_at": filters.To}).
@@ -390,9 +390,7 @@ func (repo *MarbleDbRepository) ListWebhookDeliveries(ctx context.Context, exec 
 // GetWebhookDeliveryWithEvent returns a delivery with its event, payload included.
 // It does not check the organization: the caller must compare Event.OrganizationId.
 func (repo *MarbleDbRepository) GetWebhookDeliveryWithEvent(ctx context.Context, exec Executor, id uuid.UUID) (models.WebhookDeliveryWithEvent, error) {
-	columns := append([]string{}, dbmodels.WebhookDeliveryWithEventFields...)
-	columns[len(columns)-1] = "e.event_data" // replaces the NULL placeholder: this query returns the payload
-	query := webhookDeliveriesJoinedQuery(columns...).Where(squirrel.Eq{"d.id": id})
+	query := webhookDeliveriesJoinedQuery(dbmodels.WebhookDeliveryWithEventFields(true)...).Where(squirrel.Eq{"d.id": id})
 
 	return SqlToModel(ctx, exec, query, dbmodels.AdaptWebhookDeliveryWithEvent)
 }

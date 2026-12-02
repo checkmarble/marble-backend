@@ -166,18 +166,19 @@ func (s *WebhookDeliveriesUsecaseTestSuite) Test_Get_other_org() {
 
 func (s *WebhookDeliveriesUsecaseTestSuite) Test_Replay_nominal() {
 	failed := s.delivery(s.orgId, models.WebhookDeliveryStatusFailed)
-	replayed := s.delivery(s.orgId, models.WebhookDeliveryStatusPending)
+	failed.Delivery.NextRetryAt = &time.Time{}
 	s.security.On("CanAccessWebhookDeliveries", s.ctx, s.orgId).Return(nil)
 	s.repo.On("GetWebhookDeliveryWithEvent", s.ctx, s.exec, s.deliveryId).Return(failed, nil).Once()
 	s.repo.On("GetWebhook", s.ctx, s.exec, s.webhookId).Return(models.NewWebhook{Id: s.webhookId}, nil)
 	s.txFactory.On("Transaction", mock.Anything, mock.Anything).Return(nil)
 	s.repo.On("ResetWebhookDeliveryForReplay", s.ctx, s.tx, s.deliveryId).Return(true, nil)
 	s.queue.On("EnqueueWebhookDeliveryReplay", s.ctx, s.tx, s.orgId, s.deliveryId).Return(nil)
-	s.repo.On("GetWebhookDeliveryWithEvent", s.ctx, s.exec, s.deliveryId).Return(replayed, nil).Once()
 
 	res, err := s.usecase().ReplayWebhookDelivery(s.ctx, s.orgId, s.deliveryId)
 	s.Require().NoError(err)
-	s.Equal(replayed, res)
+	s.Equal(models.WebhookDeliveryStatusPending, res.Delivery.Status)
+	s.Nil(res.Delivery.NextRetryAt)
+	s.repo.AssertNumberOfCalls(s.T(), "GetWebhookDeliveryWithEvent", 1)
 	s.repo.AssertExpectations(s.T())
 	s.queue.AssertExpectations(s.T())
 }
