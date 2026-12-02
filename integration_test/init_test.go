@@ -221,6 +221,9 @@ func TestMain(m *testing.M) {
 		usecases.WithCaseManagerBucketUrl("file:///tmp/tempFiles?create_dir=true"),
 		usecases.WithOffloadingBucketUrl("file:///tmp/tempFiles?create_dir=true"),
 		usecases.WithFirebaseAdmin(true, firebaseAdminClient),
+		// Allow webhooks to target the local httptest servers of the tests
+		usecases.WithAllowInsecureWebhookURLs(true),
+		usecases.WithWebhookIPWhitelist("127.0.0.1/32"),
 	)
 
 	adminUc := jobs.GenerateUsecaseWithCredForSystem(testUsecases)
@@ -235,6 +238,7 @@ func TestMain(m *testing.M) {
 	river.AddWorker(workers, adminUc.NewDecisionWorkflowsWorker())
 	river.AddWorker(workers, adminUc.NewContinuousScreeningDoScreeningWorker())
 	river.AddWorker(workers, adminUc.NewWebhookDispatchWorker())
+	river.AddWorker(workers, adminUc.NewWebhookDeliveryWorker())
 
 	if err := riverClient.Start(ctx); err != nil {
 		cleanupAndFatal("Could not start river client: %s", err)

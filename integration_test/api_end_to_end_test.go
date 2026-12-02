@@ -27,8 +27,8 @@ func TestApiEndToEnd(t *testing.T) {
 	// create an api key
 	authApiKey := setupApiKey(e, authOrgAdmin)
 
-	// ingest data and call a decision
-	ingestAndCreateDecision(authApiKey, scenarioId)
+	// ingest data and call decisions, then register a webhook and check the webhook delivery log
+	testWebhookDeliveryLog(t, authOrgAdmin, authOrgViewer, authApiKey, scenarioId)
 }
 
 func firebaseDummyToken(email string) string {
