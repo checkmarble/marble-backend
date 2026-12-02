@@ -427,6 +427,9 @@ func addRoutes(r *gin.Engine, conf Configuration, uc usecases.Usecases, auth uti
 
 	router.GET("/webhooks", tom, handleListWebhooks(uc))
 	router.POST("/webhooks", tom, handleRegisterWebhook(uc))
+	router.GET("/webhooks/deliveries", tom, handleListWebhookDeliveries(uc))
+	router.GET("/webhooks/deliveries/:delivery_id", tom, handleGetWebhookDelivery(uc))
+	router.POST("/webhooks/deliveries/:delivery_id/replay", tom, handleReplayWebhookDelivery(uc))
 	router.GET("/webhooks/:webhook_id", tom, handleGetWebhook(uc))
 	router.PATCH("/webhooks/:webhook_id", tom, handleUpdateWebhook(uc))
 	router.DELETE("/webhooks/:webhook_id", tom, handleDeleteWebhook(uc))
