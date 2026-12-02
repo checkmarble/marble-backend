@@ -67,11 +67,7 @@ type webhookDeliveryRepository interface {
 	GetWebhook(ctx context.Context, exec repositories.Executor, id uuid.UUID) (models.NewWebhook, error)
 	GetWebhookEventV2(ctx context.Context, exec repositories.Executor, id uuid.UUID) (models.WebhookEventV2, error)
 	ListActiveWebhookSecrets(ctx context.Context, exec repositories.Executor, webhookId uuid.UUID) ([]models.NewWebhookSecret, error)
-	UpdateWebhookDeliverySuccess(ctx context.Context, exec repositories.Executor, id uuid.UUID, responseStatus int) error
-	UpdateWebhookDeliveryFailed(ctx context.Context, exec repositories.Executor, id uuid.UUID,
-		errMsg string, responseStatus *int) error
-	UpdateWebhookDeliveryAttempt(ctx context.Context, exec repositories.Executor, id uuid.UUID,
-		errMsg string, responseStatus *int, attempts int, nextRetryAt time.Time) error
+	UpdateWebhookDeliveryResult(ctx context.Context, exec repositories.Executor, id uuid.UUID, result models.WebhookDeliveryResult) error
 }
 
 // webhookDeliveryTaskQueue defines the interface for scheduling retry jobs.
@@ -122,6 +118,10 @@ func (w *WebhookDeliveryWorker) Work(ctx context.Context, job *river.Job[models.
 	exec := w.executorFactory.NewExecutor()
 
 	delivery, err := w.webhookRepository.GetWebhookDelivery(ctx, exec, job.Args.DeliveryId)
+	if errors.Is(err, models.NotFoundError) {
+		logger.WarnContext(ctx, "Delivery no longer exists, skipping")
+		return nil
+	}
 	if err != nil {
 		return errors.Wrap(err, "failed to get delivery")
 	}
@@ -140,11 +140,17 @@ func (w *WebhookDeliveryWorker) Work(ctx context.Context, job *river.Job[models.
 	}
 
 	webhook, err := w.webhookRepository.GetWebhook(ctx, exec, delivery.WebhookId)
+	if errors.Is(err, models.NotFoundError) {
+		return w.failUndeliverable(ctx, exec, delivery, "Webhook endpoint was deleted")
+	}
 	if err != nil {
 		return errors.Wrap(err, "failed to get webhook for delivery")
 	}
 
 	event, err := w.webhookRepository.GetWebhookEventV2(ctx, exec, delivery.WebhookEventId)
+	if errors.Is(err, models.NotFoundError) {
+		return w.failUndeliverable(ctx, exec, delivery, "Webhook event no longer exists")
+	}
 	if err != nil {
 		return errors.Wrap(err, "failed to get webhook event for delivery")
 	}
@@ -158,10 +164,16 @@ func (w *WebhookDeliveryWorker) Work(ctx context.Context, job *river.Job[models.
 
 	result := w.deliveryService.SendWebhook(ctx, webhook, secrets, event, delivery)
 	newAttempts := delivery.Attempts + 1
+	deliveryUrl := utils.Ptr(webhook.Url)
 
 	if result.IsSuccess() {
 		logger.DebugContext(ctx, "Webhook delivered successfully", "status_code", result.StatusCode)
-		return w.webhookRepository.UpdateWebhookDeliverySuccess(ctx, exec, delivery.Id, result.StatusCode)
+		return w.webhookRepository.UpdateWebhookDeliveryResult(ctx, exec, delivery.Id, models.WebhookDeliveryResult{
+			Status:             models.WebhookDeliveryStatusSuccess,
+			Attempts:           newAttempts,
+			Url:                deliveryUrl,
+			LastResponseStatus: &result.StatusCode,
+		})
 	}
 
 	// Delivery failed
@@ -175,19 +187,33 @@ func (w *WebhookDeliveryWorker) Work(ctx context.Context, job *river.Job[models.
 		"error", errMsg,
 		"status_code", result.StatusCode,
 		"attempts", newAttempts,
-		"max_attempts", w.maxAttempts)
+		"max_attempts", w.maxAttempts,
+		"manual_replay", job.Args.ManualReplay)
 
-	if newAttempts >= w.maxAttempts {
-		logger.WarnContext(ctx, "Webhook delivery exhausted all retries", "attempts", newAttempts)
-		return w.webhookRepository.UpdateWebhookDeliveryFailed(ctx, exec, delivery.Id, errMsg, statusCode)
+	// A manual replay is a single attempt: it never schedules retries.
+	if newAttempts >= w.maxAttempts || job.Args.ManualReplay {
+		logger.WarnContext(ctx, "Webhook delivery failed definitively", "attempts", newAttempts)
+		return w.webhookRepository.UpdateWebhookDeliveryResult(ctx, exec, delivery.Id, models.WebhookDeliveryResult{
+			Status:             models.WebhookDeliveryStatusFailed,
+			Attempts:           newAttempts,
+			Url:                deliveryUrl,
+			LastError:          &errMsg,
+			LastResponseStatus: statusCode,
+		})
 	}
 
 	// Schedule retry with backoff
 	nextRetryAt := time.Now().Add(CalculateBackoff(newAttempts))
 
 	err = w.transactionFactory.Transaction(ctx, func(tx repositories.Transaction) error {
-		err = w.webhookRepository.UpdateWebhookDeliveryAttempt(ctx, tx, delivery.Id,
-			errMsg, statusCode, newAttempts, nextRetryAt)
+		err := w.webhookRepository.UpdateWebhookDeliveryResult(ctx, tx, delivery.Id, models.WebhookDeliveryResult{
+			Status:             models.WebhookDeliveryStatusPending,
+			Attempts:           newAttempts,
+			Url:                deliveryUrl,
+			LastError:          &errMsg,
+			LastResponseStatus: statusCode,
+			NextRetryAt:        &nextRetryAt,
+		})
 		if err != nil {
 			return errors.Wrap(err, "failed to update delivery attempt")
 		}
@@ -200,6 +226,21 @@ func (w *WebhookDeliveryWorker) Work(ctx context.Context, job *river.Job[models.
 
 	logger.DebugContext(ctx, "Scheduled webhook retry", "next_retry_at", nextRetryAt, "attempts", newAttempts)
 	return nil
+}
+
+// failUndeliverable marks a pending delivery as failed because it can no longer be sent
+// (its endpoint or event was deleted). Nothing is retried: the job completes.
+func (w *WebhookDeliveryWorker) failUndeliverable(ctx context.Context, exec repositories.Executor,
+	delivery models.WebhookDelivery, reason string,
+) error {
+	utils.LoggerFromContext(ctx).WarnContext(ctx, "Webhook delivery cannot be sent", "reason", reason)
+	return w.webhookRepository.UpdateWebhookDeliveryResult(ctx, exec, delivery.Id, models.WebhookDeliveryResult{
+		Status:             models.WebhookDeliveryStatusFailed,
+		Attempts:           delivery.Attempts,
+		Url:                delivery.Url,
+		LastError:          &reason,
+		LastResponseStatus: delivery.LastResponseStatus,
+	})
 }
 
 func (w *WebhookDeliveryWorker) formatError(result models.WebhookSendResult) string {
