@@ -356,11 +356,84 @@ type WebhookDelivery struct {
 	WebhookId          uuid.UUID
 	Status             WebhookDeliveryStatus
 	Attempts           int
+	Url                *string // Endpoint URL the delivery was sent to, as of the last attempt
 	NextRetryAt        *time.Time
 	LastError          *string
 	LastResponseStatus *int
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
+}
+
+// WebhookDeliveryResult is the outcome of a delivery attempt, persisted on the delivery row.
+type WebhookDeliveryResult struct {
+	Status             WebhookDeliveryStatus
+	Attempts           int
+	Url                *string
+	LastError          *string
+	LastResponseStatus *int
+	NextRetryAt        *time.Time
+}
+
+// WebhookDeliveryWithEvent pairs a delivery with its event. In list results, Event.EventData is empty.
+type WebhookDeliveryWithEvent struct {
+	Delivery WebhookDelivery
+	Event    WebhookEventV2
+}
+
+const (
+	WebhookDeliveriesDefaultWindow = 7 * 24 * time.Hour
+	WebhookDeliveriesMaxWindow     = 30 * 24 * time.Hour
+	WebhookDeliveriesDefaultLimit  = 25
+	WebhookDeliveriesMaxLimit      = 100
+)
+
+type WebhookDeliveryFilters struct {
+	OrganizationId uuid.UUID
+	From, To       time.Time
+	Status         *WebhookDeliveryStatus
+	WebhookId      *uuid.UUID
+	EventType      *string
+	Limit          int
+	After          *uuid.UUID
+}
+
+// WithDefaults fills the zero values: To defaults to now, From to To minus the default window, Limit to the default limit.
+func (f WebhookDeliveryFilters) WithDefaults(now time.Time) WebhookDeliveryFilters {
+	if f.To.IsZero() {
+		f.To = now
+	}
+	if f.From.IsZero() {
+		f.From = f.To.Add(-WebhookDeliveriesDefaultWindow)
+	}
+	if f.Limit == 0 {
+		f.Limit = WebhookDeliveriesDefaultLimit
+	}
+	return f
+}
+
+func (f WebhookDeliveryFilters) Validate() error {
+	if !f.From.Before(f.To) {
+		return errors.Wrap(BadParameterError, "from must be before to")
+	}
+	if f.To.Sub(f.From) > WebhookDeliveriesMaxWindow {
+		return errors.Wrap(BadParameterError, "the time window cannot exceed 30 days")
+	}
+	if f.Limit < 1 || f.Limit > WebhookDeliveriesMaxLimit {
+		return errors.Wrapf(BadParameterError, "limit must be between 1 and %d", WebhookDeliveriesMaxLimit)
+	}
+	if f.Status != nil {
+		switch *f.Status {
+		case WebhookDeliveryStatusPending, WebhookDeliveryStatusSuccess, WebhookDeliveryStatusFailed:
+		default:
+			return errors.Wrapf(BadParameterError, "unknown delivery status %q", string(*f.Status))
+		}
+	}
+	return nil
+}
+
+type PaginatedWebhookDeliveries struct {
+	Deliveries  []WebhookDeliveryWithEvent
+	HasNextPage bool
 }
 
 // NewWebhookCreate is the input for creating a new webhook

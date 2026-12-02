@@ -118,6 +118,7 @@ type DBWebhookDelivery struct {
 	WebhookId          uuid.UUID          `db:"webhook_id"`
 	Status             string             `db:"status"`
 	Attempts           int                `db:"attempts"`
+	Url                pgtype.Text        `db:"url"`
 	NextRetryAt        pgtype.Timestamptz `db:"next_retry_at"`
 	LastError          pgtype.Text        `db:"last_error"`
 	LastResponseStatus pgtype.Int4        `db:"last_response_status"`
@@ -140,6 +141,9 @@ func AdaptWebhookDelivery(db DBWebhookDelivery) (models.WebhookDelivery, error) 
 		UpdatedAt:      db.UpdatedAt,
 	}
 
+	if db.Url.Valid {
+		delivery.Url = &db.Url.String
+	}
 	if db.NextRetryAt.Valid {
 		delivery.NextRetryAt = &db.NextRetryAt.Time
 	}
