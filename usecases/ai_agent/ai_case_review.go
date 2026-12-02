@@ -942,6 +942,10 @@ func (uc *AiAgentUsecase) CreateCaseReviewSync(
 		logger.DebugContext(ctx, "Custom format", "response", finalOutput)
 	}
 
+	// The custom-format step is another LLM call whose input contains untrusted
+	// content: sanitize its output as well, so both branches are covered.
+	finalOutput = SanitizeLLMMarkdown(finalOutput)
+
 	// Translate the at-a-glance summary to the organization's language, mirroring the report's
 	// language step above (but never the structure instruction, which does not apply to a
 	// two-sentence summary). Left nil if no summary was generated (older prompts, or a model
@@ -968,6 +972,8 @@ func (uc *AiAgentUsecase) CreateCaseReviewSync(
 			logger.DebugContext(ctx, "Summary translation", "response", summary)
 		}
 	}
+	// The summary is also LLM output; strip markdown image syntax from it too.
+	summary = SanitizeLLMMarkdown(summary)
 	var summaryPtr *string
 	if strings.TrimSpace(summary) != "" {
 		summaryPtr = &summary
