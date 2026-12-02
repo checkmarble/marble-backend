@@ -251,6 +251,16 @@ func (m *TaskQueueRepository) EnqueueWebhookDeliveryAt(
 	return args.Error(0)
 }
 
+func (m *TaskQueueRepository) EnqueueWebhookDeliveryReplay(
+	ctx context.Context,
+	tx repositories.Transaction,
+	organizationId uuid.UUID,
+	deliveryId uuid.UUID,
+) error {
+	args := m.Called(ctx, tx, organizationId, deliveryId)
+	return args.Error(0)
+}
+
 func (m *TaskQueueRepository) EnqueueTriggerScoreComputation(
 	ctx context.Context,
 	tx repositories.Transaction,
