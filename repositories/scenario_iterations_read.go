@@ -3,19 +3,52 @@ package repositories
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
 	"github.com/checkmarble/marble-backend/models"
+	"github.com/checkmarble/marble-backend/pure_utils"
 	"github.com/checkmarble/marble-backend/repositories/dbmodels"
+	"github.com/cockroachdb/errors"
 	"github.com/google/uuid"
 	"github.com/hashicorp/golang-lru/v2/expirable"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/Masterminds/squirrel"
 )
 
-var scenarioIterationCache = expirable.NewLRU[string, models.ScenarioIteration](50, nil, 24*time.Hour)
+// cachedScenarioIteration is what the LRU stores: a committed iteration without any field that keeps changing after
+// commit (see models.ScenarioIterationMutableFields and models.RuleMutableFields). Those are read on every call.
+type cachedScenarioIteration struct {
+	models.ScenarioIterationImmutable
+	Rules []models.RuleImmutable
+}
+
+func toCachedScenarioIteration(iteration models.ScenarioIteration) cachedScenarioIteration {
+	return cachedScenarioIteration{
+		ScenarioIterationImmutable: iteration.ScenarioIterationImmutable,
+		Rules: pure_utils.Map(iteration.Rules, func(rule models.Rule) models.RuleImmutable {
+			return rule.RuleImmutable
+		}),
+	}
+}
+
+// withMutableFields rebuilds a full iteration. It always builds a fresh Rules slice, so that callers never share
+// the one held by the cache. A rule absent from ruleFields gets zero mutable fields.
+func (cached cachedScenarioIteration) withMutableFields(
+	iterationFields models.ScenarioIterationMutableFields,
+	ruleFields map[string]models.RuleMutableFields,
+) models.ScenarioIteration {
+	return models.ScenarioIteration{
+		ScenarioIterationImmutable:     cached.ScenarioIterationImmutable,
+		ScenarioIterationMutableFields: iterationFields,
+		Rules: pure_utils.Map(cached.Rules, func(rule models.RuleImmutable) models.Rule {
+			return models.Rule{RuleImmutable: rule, RuleMutableFields: ruleFields[rule.Id]}
+		}),
+	}
+}
+
+var scenarioIterationCache = expirable.NewLRU[string, cachedScenarioIteration](50, nil, 24*time.Hour)
 
 func (repo *MarbleDbRepository) GetScenarioIteration(
 	ctx context.Context,
@@ -24,14 +57,18 @@ func (repo *MarbleDbRepository) GetScenarioIteration(
 ) (models.ScenarioIteration, error) {
 	_, isTransaction := exec.(Transaction)
 
-	if repo.withCache {
-		if iteration, ok := scenarioIterationCache.Get(scenarioIterationId); ok {
-			return withClonedRules(iteration), nil
-		}
-	}
-
 	if err := validateMarbleDbExecutor(exec); err != nil {
 		return models.ScenarioIteration{}, err
+	}
+
+	if repo.withCache {
+		if cached, ok := scenarioIterationCache.Get(scenarioIterationId); ok {
+			iterationFields, ruleFields, err := repo.getScenarioIterationMutableFields(ctx, exec, scenarioIterationId)
+			if err != nil {
+				return models.ScenarioIteration{}, err
+			}
+			return cached.withMutableFields(iterationFields, ruleFields), nil
+		}
 	}
 
 	iteration, err := SqlToModel(
@@ -44,21 +81,44 @@ func (repo *MarbleDbRepository) GetScenarioIteration(
 		return models.ScenarioIteration{}, err
 	}
 
-	// If this iteration is not a draft and if we are not in a transaction, we cache the iteration in local LRU:
+	// If this iteration is not a draft and if we are not in a transaction, we cache its immutable part in local LRU:
 	if iteration.Version != nil && !isTransaction {
-		scenarioIterationCache.Add(scenarioIterationId, withClonedRules(iteration))
+		scenarioIterationCache.Add(scenarioIterationId, toCachedScenarioIteration(iteration))
 	}
 
 	return iteration, nil
 }
 
-// withClonedRules gives the iteration its own Rules backing array. Cached iterations are shared between
-// goroutines, and some callers set fields on Rules elements (e.g. SnoozeGroupId when snoozing a decision)
-// before their transaction commits: without a copy, those writes would race with other readers and survive a rollback.
-// A shallow clone is enough since callers replace fields rather than mutating through the pointers they hold.
-func withClonedRules(iteration models.ScenarioIteration) models.ScenarioIteration {
-	iteration.Rules = slices.Clone(iteration.Rules)
-	return iteration
+// getScenarioIterationMutableFields reads what keeps changing on an iteration after it is committed, and on its
+// rules (keyed by rule id). It is never cached. Returns a NotFoundError if the iteration does not exist.
+func (repo *MarbleDbRepository) getScenarioIterationMutableFields(
+	ctx context.Context,
+	exec Executor,
+	scenarioIterationId string,
+) (models.ScenarioIterationMutableFields, map[string]models.RuleMutableFields, error) {
+	sql := NewQueryBuilder().
+		Select(
+			"si.archived",
+			"sir.id AS rule_id",
+			"sir.ai_description",
+			"sir.snooze_group_id",
+		).
+		From(dbmodels.TABLE_SCENARIO_ITERATIONS + " AS si").
+		LeftJoin(dbmodels.TABLE_RULES + " AS sir ON sir.scenario_iteration_id = si.id").
+		Where(squirrel.Eq{"si.id": scenarioIterationId})
+
+	rows, err := SqlToListOfRow(ctx, exec, sql,
+		pgx.RowToStructByName[dbmodels.DBScenarioIterationMutableFieldsRow])
+	if err != nil {
+		return models.ScenarioIterationMutableFields{}, nil, err
+	}
+	if len(rows) == 0 {
+		return models.ScenarioIterationMutableFields{}, nil, errors.Wrapf(models.NotFoundError,
+			"scenario iteration %s not found", scenarioIterationId)
+	}
+
+	iterationFields, ruleFields := dbmodels.AdaptScenarioIterationMutableFields(rows)
+	return iterationFields, ruleFields, nil
 }
 
 func (repo *MarbleDbRepository) ListScenarioIterations(
