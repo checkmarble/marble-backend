@@ -10,6 +10,18 @@ func bucketHostRepo(t *testing.T, endpoint, region string) *blobRepository {
 	t.Helper()
 	t.Setenv("AWS_ENDPOINT_URL", endpoint)
 	t.Setenv("AWS_REGION", region)
+	// Clear all Azure endpoint inputs so inherited env cannot leak into tests.
+	for _, envVar := range []string{
+		"AZURE_STORAGE_ACCOUNT",
+		"AZURE_STORAGE_CONNECTION_STRING",
+		"AZURE_STORAGEBLOB_CONNECTIONSTRING",
+		"AZURE_STORAGE_DOMAIN",
+		"AZURE_STORAGE_PROTOCOL",
+		"AZURE_STORAGE_IS_CDN",
+		"AZURE_STORAGE_IS_LOCAL_EMULATOR",
+	} {
+		t.Setenv(envVar, "")
+	}
 
 	return &blobRepository{}
 }

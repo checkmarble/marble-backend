@@ -986,7 +986,8 @@ func (uc *AiAgentUsecase) CreateCaseReviewSync(
 			Id:     proof.Id,
 			Type:   proof.Type,
 			Origin: proof.Origin,
-			Reason: proof.Reason,
+			// LLM-generated free text: strip markdown image syntax.
+			Reason: SanitizeLLMMarkdown(proof.Reason),
 		}
 	}
 	var pivotEnrichments *agent_dto.KYCEnrichmentResultsDto
@@ -1025,9 +1026,10 @@ func (uc *AiAgentUsecase) CreateCaseReviewSync(
 		}, nil
 	}
 	return agent_dto.CaseReviewV1{
-		Ok:               false,
-		Output:           finalOutput,
-		SanityCheck:      caseReviewContext.SanityCheck.Justification,
+		Ok:     false,
+		Output: finalOutput,
+		// LLM-generated free text from the sanity check: strip image syntax too.
+		SanityCheck:      SanitizeLLMMarkdown(caseReviewContext.SanityCheck.Justification),
 		Summary:          summaryPtr,
 		Proofs:           proofs,
 		PivotEnrichments: pivotEnrichments,
