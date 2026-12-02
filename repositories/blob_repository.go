@@ -410,8 +410,15 @@ func azureServiceEndpoint(u *url.URL) string {
 	account := q.Get("storage_account")
 	protocol := q.Get("protocol")
 	domain := q.Get("domain")
-	isCDN := q.Get("cdn") == "true"
-	isLocalEmulator := q.Get("localemu") == "true"
+	// Env defaults first; a present query param (including "false") overrides.
+	isCDN, _ := strconv.ParseBool(os.Getenv("AZURE_STORAGE_IS_CDN"))
+	isLocalEmulator, _ := strconv.ParseBool(os.Getenv("AZURE_STORAGE_IS_LOCAL_EMULATOR"))
+	if v := q.Get("cdn"); v != "" {
+		isCDN, _ = strconv.ParseBool(v)
+	}
+	if v := q.Get("localemu"); v != "" {
+		isLocalEmulator, _ = strconv.ParseBool(v)
+	}
 
 	if account == "" {
 		account = os.Getenv("AZURE_STORAGE_ACCOUNT")
@@ -421,12 +428,6 @@ func azureServiceEndpoint(u *url.URL) string {
 	}
 	if domain == "" {
 		domain = os.Getenv("AZURE_STORAGE_DOMAIN")
-	}
-	if !isCDN {
-		isCDN, _ = strconv.ParseBool(os.Getenv("AZURE_STORAGE_IS_CDN"))
-	}
-	if !isLocalEmulator {
-		isLocalEmulator, _ = strconv.ParseBool(os.Getenv("AZURE_STORAGE_IS_LOCAL_EMULATOR"))
 	}
 
 	// The connection string can also carry AccountName, DefaultEndpointsProtocol
@@ -465,9 +466,10 @@ func azureServiceEndpoint(u *url.URL) string {
 		protocol = "https"
 	}
 
-	// Local emulator / localhost: path-style, account in the path.
+	// Local emulator / localhost: path-style, account in the path. Trailing
+	// slash so the CSP source prefix-matches paths beneath the account.
 	if isLocalEmulator || strings.HasPrefix(domain, "localhost") || strings.HasPrefix(domain, "127.0.0.1") {
-		return fmt.Sprintf("%s://%s/%s", protocol, domain, account)
+		return fmt.Sprintf("%s://%s/%s/", protocol, domain, account)
 	}
 	// CDN: the service URL has no account part.
 	if isCDN {
@@ -514,7 +516,8 @@ func (repository *blobRepository) ExtractHost(bucketUrl string) []string {
 			// public cloud endpoint (e.g. a regional S3 URL). Always scope to the
 			// bucket (path-style and virtual-hosted); only keep the bare endpoint
 			// for endpoints that are clearly not a public cloud host.
-			hosts := []string{endpoint + "/" + u.Host + "/"}
+			// Join endpoint path and bucket with exactly one separator.
+			hosts := []string{strings.TrimSuffix(endpoint, "/") + "/" + u.Host + "/"}
 			ep, err := url.Parse(endpoint)
 			if err == nil && ep.Host == "" && !strings.Contains(endpoint, "://") {
 				// scheme-less endpoint ("local.lan:3000"): parse as host
