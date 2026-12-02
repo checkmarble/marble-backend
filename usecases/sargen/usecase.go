@@ -399,21 +399,23 @@ func (uc *Usecase) ListDeclarations(ctx context.Context, caseId uuid.UUID) ([]mo
 	return out, nil
 }
 
-// mutate runs a read-modify-write of the declaration document in a
-// transaction. edit returns nil to save, an error to abort. A stale version
-// returns models.ErrSarVersionConflict. An edit that changes nothing writes
-// nothing and keeps the version.
-func (uc *Usecase) mutate(ctx context.Context, id uuid.UUID, version int,
-	edit func(format core.Format, doc *core.Document) error,
-) (DeclarationState, error) {
-	return uc.mutateWithText(ctx, id, version,
-		func(format core.Format, doc *core.Document, _, _ *string) error { return edit(format, doc) })
+// declarationEdit is what an edit may change on one declaration row: the
+// document (its values) and the analysis and extra info columns. Format is
+// read only.
+type declarationEdit struct {
+	Format    core.Format
+	Doc       *core.Document
+	Analysis  string
+	ExtraInfo string
 }
 
-// mutateWithText is mutate where edit may also change the declaration's
-// analysis and extra info texts.
-func (uc *Usecase) mutateWithText(ctx context.Context, id uuid.UUID, version int,
-	edit func(format core.Format, doc *core.Document, analysis, extraInfo *string) error,
+// editDeclaration loads the declaration, checks access, locks the row and
+// checks the version (a stale one returns models.ErrSarVersionConflict), then
+// lets fn change the document and/or the texts. fn returns an error to abort:
+// nothing is written. A change is saved with version+1; an edit that changes
+// nothing writes nothing and keeps the version.
+func (uc *Usecase) editDeclaration(ctx context.Context, id uuid.UUID, version int,
+	fn func(e *declarationEdit) error,
 ) (DeclarationState, error) {
 	exec := uc.executorFactory.NewExecutor()
 	// Fail early (404 / 403) before taking the row lock.
@@ -444,26 +446,25 @@ func (uc *Usecase) mutateWithText(ctx context.Context, id uuid.UUID, version int
 		if err != nil {
 			return errors.Wrap(err, "cannot encode declaration document")
 		}
-		analysis, extraInfo := d.Analysis, d.ExtraInfo
-		if err := edit(format, doc, &d.Analysis, &d.ExtraInfo); err != nil {
+		e := declarationEdit{Format: format, Doc: doc, Analysis: d.Analysis, ExtraInfo: d.ExtraInfo}
+		if err := fn(&e); err != nil {
 			return err
 		}
-		raw, err := json.Marshal(doc)
+		raw, err := json.Marshal(e.Doc)
 		if err != nil {
 			return errors.Wrap(err, "cannot encode declaration document")
 		}
-		if bytes.Equal(raw, before) && d.Analysis == analysis && d.ExtraInfo == extraInfo {
+		saved = d
+		if bytes.Equal(raw, before) && e.Analysis == d.Analysis && e.ExtraInfo == d.ExtraInfo {
 			// Nothing changed: no write, no version bump (a bump would make a
 			// colleague's next write fail with a version conflict).
-			saved = d
 			return nil
 		}
-		newVersion, err := uc.repository.UpdateSarDeclarationDocument(ctx, tx, id, version, raw, d.Analysis, d.ExtraInfo)
+		newVersion, err := uc.repository.UpdateSarDeclarationDocument(ctx, tx, id, version, raw, e.Analysis, e.ExtraInfo)
 		if err != nil {
 			return err
 		}
-		d.Document, d.Version = raw, newVersion
-		saved = d
+		saved.Document, saved.Analysis, saved.ExtraInfo, saved.Version = raw, e.Analysis, e.ExtraInfo, newVersion
 		return nil
 	})
 	if err != nil {
@@ -483,8 +484,8 @@ func issuesToError(issues []core.Issue) error {
 // UpdateFields applies fills with OriginManual and OverwriteAll, all-or-nothing.
 // Computed fields inside a repeatable item are rejected (computed_line).
 func (uc *Usecase) UpdateFields(ctx context.Context, id uuid.UUID, version int, fills []core.Fill) (DeclarationState, error) {
-	return uc.mutate(ctx, id, version, func(format core.Format, doc *core.Document) error {
-		spec := format.Spec()
+	return uc.editDeclaration(ctx, id, version, func(e *declarationEdit) error {
+		spec := e.Format.Spec()
 		var issues []core.Issue
 		prepared := make([]core.Fill, 0, len(fills))
 		for _, in := range fills {
@@ -509,7 +510,7 @@ func (uc *Usecase) UpdateFields(ctx context.Context, id uuid.UUID, version int, 
 			}
 			prepared = append(prepared, f)
 		}
-		res := core.ApplyFills(spec, doc, prepared, core.ApplyOptions{Overwrite: core.OverwriteAll})
+		res := core.ApplyFills(spec, e.Doc, prepared, core.ApplyOptions{Overwrite: core.OverwriteAll})
 		for _, r := range res.Rejected {
 			issues = append(issues, r.Issue)
 		}
@@ -522,8 +523,8 @@ func (uc *Usecase) UpdateFields(ctx context.Context, id uuid.UUID, version int, 
 
 func (uc *Usecase) AddItem(ctx context.Context, id uuid.UUID, version int, container core.Path) (core.Path, DeclarationState, error) {
 	var item core.Path
-	st, err := uc.mutate(ctx, id, version, func(format core.Format, doc *core.Document) error {
-		n := format.Spec().NodeAt(container.Template() + "[]")
+	st, err := uc.editDeclaration(ctx, id, version, func(e *declarationEdit) error {
+		n := e.Format.Spec().NodeAt(container.Template() + "[]")
 		if n == nil || !n.IsRepeatable() {
 			return errors.Wrapf(models.BadParameterError, "%s is not a list", container)
 		}
@@ -532,18 +533,18 @@ func (uc *Usecase) AddItem(ctx context.Context, id uuid.UUID, version int, conta
 				"%s is computed: items cannot be added by hand", container)
 		}
 		for _, anc := range keyedAncestors(container) {
-			if !doc.HasItem(anc) {
+			if !e.Doc.HasItem(anc) {
 				return errors.Wrapf(models.BadParameterError, "parent item %s does not exist", anc)
 			}
 		}
-		if n.Max > 0 && len(doc.ItemKeys(container)) >= n.Max {
+		if n.Max > 0 && len(e.Doc.ItemKeys(container)) >= n.Max {
 			return errors.Wrapf(models.BadParameterError, "maximum number of items reached for %s", container)
 		}
 		prefix := n.Name
 		if prefix == "" {
 			prefix = "item"
 		}
-		item = doc.AddItem(container, prefix)
+		item = e.Doc.AddItem(container, prefix)
 		return nil
 	})
 	if err != nil {
@@ -553,11 +554,11 @@ func (uc *Usecase) AddItem(ctx context.Context, id uuid.UUID, version int, conta
 }
 
 func (uc *Usecase) RemoveItem(ctx context.Context, id uuid.UUID, version int, item core.Path) (DeclarationState, error) {
-	return uc.mutate(ctx, id, version, func(format core.Format, doc *core.Document) error {
+	return uc.editDeclaration(ctx, id, version, func(e *declarationEdit) error {
 		if !strings.HasSuffix(string(item), "]") {
 			return errors.Wrapf(models.BadParameterError, "%s is not a list item", item)
 		}
-		n := format.Spec().NodeAt(item.Template())
+		n := e.Format.Spec().NodeAt(item.Template())
 		if n == nil || !n.IsRepeatable() {
 			return errors.Wrapf(models.BadParameterError, "%s is not a list item", item)
 		}
@@ -565,17 +566,17 @@ func (uc *Usecase) RemoveItem(ctx context.Context, id uuid.UUID, version int, it
 			return errors.Wrapf(models.BadParameterError,
 				"%s is computed: items cannot be removed by hand", item)
 		}
-		if !doc.HasItem(item) {
+		if !e.Doc.HasItem(item) {
 			return errors.Wrapf(models.NotFoundError, "item %s does not exist", item)
 		}
-		doc.RemoveItem(item)
+		e.Doc.RemoveItem(item)
 		return nil
 	})
 }
 
 func (uc *Usecase) MarkReviewed(ctx context.Context, id uuid.UUID, version int, paths []core.Path) (DeclarationState, error) {
-	return uc.mutate(ctx, id, version, func(format core.Format, doc *core.Document) error {
-		if issues := core.MarkReviewed(format.Spec(), doc, paths); len(issues) > 0 {
+	return uc.editDeclaration(ctx, id, version, func(e *declarationEdit) error {
+		if issues := core.MarkReviewed(e.Format.Spec(), e.Doc, paths); len(issues) > 0 {
 			return issuesToError(issues)
 		}
 		return nil

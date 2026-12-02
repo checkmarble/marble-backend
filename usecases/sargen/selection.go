@@ -328,29 +328,28 @@ func (uc *Usecase) readIngested(ctx context.Context, orgId uuid.UUID, dm models.
 func (uc *Usecase) UpdateAnalysis(ctx context.Context, id uuid.UUID, version int,
 	analysis, extraInfo string,
 ) (DeclarationState, error) {
-	return uc.mutateWithText(ctx, id, version,
-		func(format core.Format, doc *core.Document, a, e *string) error {
-			*a, *e = analysis, extraInfo
-			path, err := analystLeaf(format.Spec())
-			if err != nil {
-				return err
-			}
-			if path == "" {
-				return nil // the format has no analyst field: texts only
-			}
-			// An empty analysis clears the field (overwrite with an empty value).
-			res := core.ApplyFills(format.Spec(), doc, []core.Fill{{
-				Path: path, Value: analysis, Origin: core.OriginManual,
-			}}, core.ApplyOptions{Overwrite: core.OverwriteAll})
-			var issues []core.Issue
-			for _, r := range res.Rejected {
-				issues = append(issues, r.Issue)
-			}
-			if len(issues) > 0 {
-				return issuesToError(issues)
-			}
-			return nil
-		})
+	return uc.editDeclaration(ctx, id, version, func(e *declarationEdit) error {
+		e.Analysis, e.ExtraInfo = analysis, extraInfo
+		path, err := analystLeaf(e.Format.Spec())
+		if err != nil {
+			return err
+		}
+		if path == "" {
+			return nil // the format has no analyst field: texts only
+		}
+		// An empty analysis clears the field (overwrite with an empty value).
+		res := core.ApplyFills(e.Format.Spec(), e.Doc, []core.Fill{{
+			Path: path, Value: analysis, Origin: core.OriginManual,
+		}}, core.ApplyOptions{Overwrite: core.OverwriteAll})
+		var issues []core.Issue
+		for _, r := range res.Rejected {
+			issues = append(issues, r.Issue)
+		}
+		if len(issues) > 0 {
+			return issuesToError(issues)
+		}
+		return nil
+	})
 }
 
 // analystLeaf returns the path of the single non-repeatable field of the spec
