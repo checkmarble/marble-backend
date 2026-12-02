@@ -339,6 +339,86 @@ func (repo *MarbleDbRepository) UpdateWebhookDeliveryResult(ctx context.Context,
 	return ExecBuilder(ctx, exec, query)
 }
 
+func webhookDeliveriesJoinedQuery(columns ...string) squirrel.SelectBuilder {
+	return NewQueryBuilder().
+		Select(columns...).
+		From(dbmodels.TABLE_WEBHOOK_EVENTS_V2 + " e").
+		Join(dbmodels.TABLE_WEBHOOK_DELIVERIES + " d ON d.webhook_event_id = e.id")
+}
+
+// ListWebhookDeliveries lists the deliveries of an organization, newest event first, without the event payloads.
+// The caller is expected to ask for limit+1 rows to detect a next page.
+func (repo *MarbleDbRepository) ListWebhookDeliveries(ctx context.Context, exec Executor, filters models.WebhookDeliveryFilters) ([]models.WebhookDeliveryWithEvent, error) {
+	query := webhookDeliveriesJoinedQuery(dbmodels.WebhookDeliveryWithEventFields...).
+		Where(squirrel.Eq{"e.organization_id": filters.OrganizationId}).
+		Where(squirrel.GtOrEq{"e.created_at": filters.From}).
+		Where(squirrel.Lt{"e.created_at": filters.To}).
+		OrderBy("e.created_at DESC", "d.id DESC").
+		Limit(uint64(filters.Limit))
+
+	if filters.Status != nil {
+		query = query.Where(squirrel.Eq{"d.status": string(*filters.Status)})
+	}
+	if filters.WebhookId != nil {
+		query = query.Where(squirrel.Eq{"d.webhook_id": *filters.WebhookId})
+	}
+	if filters.EventType != nil {
+		query = query.Where(squirrel.Eq{"e.event_type": *filters.EventType})
+	}
+
+	if filters.After != nil {
+		cursorQuery := webhookDeliveriesJoinedQuery("e.created_at").
+			Where(squirrel.Eq{"d.id": *filters.After}).
+			Where(squirrel.Eq{"e.organization_id": filters.OrganizationId})
+		sql, args, err := cursorQuery.ToSql()
+		if err != nil {
+			return nil, errors.Wrap(err, "error building cursor query")
+		}
+		var cursorEventCreatedAt time.Time
+		if err := exec.QueryRow(ctx, sql, args...).Scan(&cursorEventCreatedAt); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil, errors.Wrap(models.BadParameterError, "invalid cursor")
+			}
+			return nil, errors.Wrap(err, "error reading delivery cursor")
+		}
+		query = query.Where("(e.created_at, d.id) < (?, ?)", cursorEventCreatedAt, *filters.After)
+	}
+
+	return SqlToListOfModels(ctx, exec, query, dbmodels.AdaptWebhookDeliveryWithEvent)
+}
+
+// GetWebhookDeliveryWithEvent returns a delivery with its event, payload included.
+// It does not check the organization: the caller must compare Event.OrganizationId.
+func (repo *MarbleDbRepository) GetWebhookDeliveryWithEvent(ctx context.Context, exec Executor, id uuid.UUID) (models.WebhookDeliveryWithEvent, error) {
+	columns := append([]string{}, dbmodels.WebhookDeliveryWithEventFields...)
+	columns[len(columns)-1] = "e.event_data" // replaces the NULL placeholder: this query returns the payload
+	query := webhookDeliveriesJoinedQuery(columns...).Where(squirrel.Eq{"d.id": id})
+
+	return SqlToModel(ctx, exec, query, dbmodels.AdaptWebhookDeliveryWithEvent)
+}
+
+// ResetWebhookDeliveryForReplay puts a non-pending delivery back to pending so the worker picks it up again.
+// It returns false when the delivery does not exist or is already pending.
+func (repo *MarbleDbRepository) ResetWebhookDeliveryForReplay(ctx context.Context, exec Executor, id uuid.UUID) (bool, error) {
+	sql, args, err := NewQueryBuilder().
+		Update(dbmodels.TABLE_WEBHOOK_DELIVERIES).
+		Set("status", string(models.WebhookDeliveryStatusPending)).
+		Set("next_retry_at", nil).
+		Set("updated_at", squirrel.Expr("NOW()")).
+		Where(squirrel.Eq{"id": id}).
+		Where(squirrel.NotEq{"status": string(models.WebhookDeliveryStatusPending)}).
+		ToSql()
+	if err != nil {
+		return false, errors.Wrap(err, "error building query")
+	}
+
+	tag, err := exec.Exec(ctx, sql, args...)
+	if err != nil {
+		return false, errors.Wrap(err, "error resetting webhook delivery")
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
 // Cleanup methods
 
 // DeleteOldWebhookEventsV2Batch deletes up to `limit` events older than the specified time.

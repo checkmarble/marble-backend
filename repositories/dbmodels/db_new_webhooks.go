@@ -156,3 +156,43 @@ func AdaptWebhookDelivery(db DBWebhookDelivery) (models.WebhookDelivery, error) 
 
 	return delivery, nil
 }
+
+// DBWebhookDeliveryWithEvent is a delivery row joined with the columns of its event (aliased "e" in queries).
+// The delivery columns are selected with the "d." prefix. EventData is NULL when the query does not select the payload.
+type DBWebhookDeliveryWithEvent struct {
+	DBWebhookDelivery
+	EventOrganizationId uuid.UUID `db:"organization_id"`
+	EventType           string    `db:"event_type"`
+	EventApiVersion     string    `db:"api_version"`
+	EventCreatedAt      time.Time `db:"event_created_at"`
+	EventData           []byte    `db:"event_data"`
+}
+
+// WebhookDeliveryWithEventFields are the select columns for a delivery joined to its event ("d" and "e" aliases),
+// without the event payload.
+var WebhookDeliveryWithEventFields = append(
+	utils.ColumnList[DBWebhookDelivery]("d"),
+	"e.organization_id",
+	"e.event_type",
+	"e.api_version",
+	"e.created_at AS event_created_at",
+	"NULL::jsonb AS event_data",
+)
+
+func AdaptWebhookDeliveryWithEvent(db DBWebhookDeliveryWithEvent) (models.WebhookDeliveryWithEvent, error) {
+	delivery, err := AdaptWebhookDelivery(db.DBWebhookDelivery)
+	if err != nil {
+		return models.WebhookDeliveryWithEvent{}, err
+	}
+	return models.WebhookDeliveryWithEvent{
+		Delivery: delivery,
+		Event: models.WebhookEventV2{
+			Id:             db.WebhookEventId,
+			OrganizationId: db.EventOrganizationId,
+			EventType:      db.EventType,
+			ApiVersion:     db.EventApiVersion,
+			EventData:      db.EventData,
+			CreatedAt:      db.EventCreatedAt,
+		},
+	}, nil
+}
