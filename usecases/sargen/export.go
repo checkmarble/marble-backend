@@ -54,7 +54,7 @@ func (uc *Usecase) Export(ctx context.Context, id uuid.UUID, version int) (model
 			return err
 		}
 		if format.Status() == core.VersionRetired {
-			return errors.Wrap(models.BadParameterError,
+			return models.NewSarError(models.BadParameterError, models.SarCodeFormatRetired,
 				"this format version is no longer accepted: export is impossible")
 		}
 		doc, err := decodeDocument(d.Document)
@@ -75,7 +75,7 @@ func (uc *Usecase) Export(ctx context.Context, id uuid.UUID, version int) (model
 			return err
 		}
 		for _, q := range open {
-			if q.Kind == models.SarQuestionKindQuestion && q.Severity == models.SarQuestionSeverityBlocking {
+			if q.Severity == models.SarQuestionSeverityBlocking { // a finding that replaced a blocking question stays blocking
 				path := core.Path("")
 				if len(q.Paths) > 0 {
 					path = core.Path(q.Paths[0])
@@ -84,7 +84,7 @@ func (uc *Usecase) Export(ctx context.Context, id uuid.UUID, version int) (model
 			}
 		}
 		if len(blocking) > 0 {
-			return errors.Wrap(issuesToError(blocking), "export is impossible: blocking issues remain")
+			return NewIssuesErrorWithMessage(models.SarCodeExportBlocked, "export is impossible: blocking issues remain", blocking)
 		}
 
 		var buf bytes.Buffer
@@ -154,7 +154,7 @@ func (uc *Usecase) DownloadExport(ctx context.Context, declarationId, exportId u
 		return models.Blob{}, err
 	}
 	if e.DeclarationId != declarationId {
-		return models.Blob{}, errors.Wrap(models.NotFoundError, "export not found for this declaration")
+		return models.Blob{}, models.NewSarError(models.NotFoundError, models.SarCodeNotFound, "export not found for this declaration")
 	}
 	return uc.blobRepository.GetBlob(ctx, uc.bucketUrl, e.FileReference)
 }

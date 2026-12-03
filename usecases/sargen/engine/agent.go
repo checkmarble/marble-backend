@@ -553,7 +553,7 @@ func (a *agentRun) loop(parent context.Context) (core.TaskOutput, error) {
 				// is redone later with its whole budget.
 				return a.limitOutput(graceReason), nil
 			}
-			return core.TaskOutput{Trace: a.tr.render()}, errors.Wrap(err, "model call")
+			return core.TaskOutput{Trace: a.tr.render()}, errors.Mark(errors.Wrap(err, "model call"), ErrLLMCall)
 		}
 		usage := TraceEntry{InputTokens: step.Usage.InputTokens, OutputTokens: step.Usage.OutputTokens,
 			CachedInputTokens: step.Usage.CachedInputTokens, DurationMs: stepMs}

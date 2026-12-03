@@ -41,7 +41,7 @@ type Candidate struct {
 	Selected bool
 	// AutoAdded and ReachedFrom describe a selected candidate the server added
 	// on its own as a parent of another selected object (the object and link
-	// it was reached through).
+	// it was reached through); it is context, never declared on its own.
 	AutoAdded   bool
 	ReachedFrom *models.SarReachedFrom
 }
@@ -372,17 +372,17 @@ func filterValue(dataType models.DataType, v any) (models.StringOrNumber, error)
 		case string:
 			f, err := strconv.ParseFloat(x, 64)
 			if err != nil {
-				return models.StringOrNumber{}, errors.Wrapf(models.BadParameterError,
+				return models.StringOrNumber{}, models.NewSarErrorf(models.BadParameterError, models.SarCodeInvalidRequest,
 					"value %q is not a number", x)
 			}
 			return models.StringOrNumber{FloatValue: &f}, nil
 		}
-		return models.StringOrNumber{}, errors.Wrapf(models.BadParameterError,
+		return models.StringOrNumber{}, models.NewSarErrorf(models.BadParameterError, models.SarCodeInvalidRequest,
 			"value %v is not a number", v)
 	default:
 		s, ok := valueString(v)
 		if !ok {
-			return models.StringOrNumber{}, errors.Wrap(models.BadParameterError, "empty filter value")
+			return models.StringOrNumber{}, models.NewSarError(models.BadParameterError, models.SarCodeInvalidRequest, "empty filter value")
 		}
 		return models.StringOrNumber{StringValue: &s}, nil
 	}
@@ -404,12 +404,12 @@ func (uc *Usecase) Navigate(ctx context.Context, id uuid.UUID, from core.ObjectR
 	}
 	fromData, ok := c.dataOf(from)
 	if !ok {
-		return nil, nil, errors.Wrapf(models.ForbiddenError,
+		return nil, nil, models.NewSarErrorf(models.ForbiddenError, models.SarCodeForbidden,
 			"object %s/%s is neither a candidate nor selected", from.Table, from.ObjectID)
 	}
 	l, ok := findLink(c.dataModel, from.Table, link)
 	if !ok {
-		return nil, nil, errors.Wrapf(models.BadParameterError, "unknown link: %q", link)
+		return nil, nil, models.NewSarErrorf(models.BadParameterError, models.SarCodeInvalidRequest, "unknown link: %q", link)
 	}
 
 	if l.single != nil {
@@ -443,7 +443,7 @@ func (uc *Usecase) Navigate(ctx context.Context, id uuid.UUID, from core.ObjectR
 	}
 	targetField, ok := c.dataModel.Tables[l.nav.TargetTableName].Fields[l.nav.FilterFieldName]
 	if !ok {
-		return nil, nil, errors.Wrapf(models.NotFoundError, "filter field not found: %s.%s",
+		return nil, nil, models.NewSarErrorf(models.NotFoundError, models.SarCodeNotFound, "filter field not found: %s.%s",
 			l.nav.TargetTableName, l.nav.FilterFieldName)
 	}
 	filter, err := filterValue(targetField.DataType, sourceValue)
