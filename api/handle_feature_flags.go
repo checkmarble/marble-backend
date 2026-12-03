@@ -22,6 +22,15 @@ func handleListFeatureFlags(uc usecases.Usecases) func(c *gin.Context) {
 	}
 }
 
+func handleListOrganizationFeatureFlags(uc usecases.Usecases) func(c *gin.Context) {
+	return func(c *gin.Context) {
+		ctx := c.Request.Context()
+		usecase := usecasesWithCreds(ctx, uc).NewFeatureFlagUsecase()
+
+		c.JSON(http.StatusOK, dto.OrganizationFeatureFlagsDto{Flags: usecase.ListOrganizationFeatureFlags(ctx)})
+	}
+}
+
 func handleReplaceFeatureFlags(uc usecases.Usecases) func(c *gin.Context) {
 	return func(c *gin.Context) {
 		ctx := c.Request.Context()

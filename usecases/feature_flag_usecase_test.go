@@ -8,16 +8,19 @@ import (
 	"github.com/checkmarble/marble-backend/models"
 	"github.com/checkmarble/marble-backend/pure_utils"
 	"github.com/checkmarble/marble-backend/repositories"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 )
 
 type fakeFeatureFlagSecurity struct {
-	err error
+	err   error
+	orgId uuid.UUID
 }
 
 func (s fakeFeatureFlagSecurity) ReadFeatureFlags() error  { return s.err }
 func (s fakeFeatureFlagSecurity) WriteFeatureFlags() error { return s.err }
+func (s fakeFeatureFlagSecurity) OrgId() uuid.UUID         { return s.orgId }
 
 type fakeFeatureFlagRepository struct {
 	stored map[string]string
@@ -113,4 +116,35 @@ func TestListFeatureFlags_OmitsUnknownStoredFlags(t *testing.T) {
 
 	assert.NoError(t, err)
 	assert.Equal(t, map[string]string{"ASYNC_DECISION_STORAGE": "all"}, flags)
+}
+
+func TestListOrganizationFeatureFlags(t *testing.T) {
+	orgId := pure_utils.NewId()
+	otherOrgId := pure_utils.NewId()
+
+	t.Setenv("ENABLE_ASYNC_DECISION_STORAGE", "")
+	t.Setenv("ENABLE_CUSTOM_ROLES", orgId.String())
+	t.Setenv("ENABLE_ROLE_BINDING_CAVEATS", otherOrgId.String())
+
+	uc, _ := newFeatureFlagUsecase(models.ForbiddenError)
+	uc.enforceSecurity = fakeFeatureFlagSecurity{err: models.ForbiddenError, orgId: orgId}
+
+	flags := uc.ListOrganizationFeatureFlags(context.Background())
+
+	assert.Equal(t, map[string]bool{
+		"ASYNC_DECISION_STORAGE": false,
+		"CUSTOM_ROLES":           true,
+		"ROLE_BINDING_CAVEATS":   false,
+	}, flags)
+}
+
+func TestListOrganizationFeatureFlags_All(t *testing.T) {
+	t.Setenv("ENABLE_ASYNC_DECISION_STORAGE", "all")
+
+	uc, _ := newFeatureFlagUsecase(nil)
+	uc.enforceSecurity = fakeFeatureFlagSecurity{orgId: pure_utils.NewId()}
+
+	flags := uc.ListOrganizationFeatureFlags(context.Background())
+
+	assert.True(t, flags["ASYNC_DECISION_STORAGE"])
 }
