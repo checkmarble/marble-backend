@@ -158,7 +158,7 @@ func (usecase WebhooksUsecase) registerWebhookNew(
 ) (models.Webhook, error) {
 	// Validate endpoint reachability before creating
 	if err := usecase.endpointValidator.ValidateEndpoint(ctx, input.Url); err != nil {
-		return models.Webhook{}, errors.Wrap(err, "webhook endpoint unreachable")
+		return models.Webhook{}, err
 	}
 
 	webhookId := pure_utils.NewId()
@@ -270,7 +270,7 @@ func (usecase WebhooksUsecase) UpdateWebhook(ctx context.Context, organizationId
 	// Validate new URL if being changed
 	if input.Url != nil {
 		if err := usecase.endpointValidator.ValidateEndpoint(ctx, *input.Url); err != nil {
-			return models.Webhook{}, errors.Wrap(err, "webhook endpoint validation failed")
+			return models.Webhook{}, err
 		}
 	}
 
