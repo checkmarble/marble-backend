@@ -146,7 +146,11 @@ func (s *WebhookDeliveryService) SendWebhook(
 
 // ValidateEndpoint validates a webhook endpoint for security and reachability.
 // Security checks: scheme, credentials, reserved IPs.
-// Reachability: tries HEAD → GET → POST until one returns 2xx.
+// Reachability: tries HEAD → GET → POST until one returns 2xx, or the POST is
+// rejected with a 4xx other than 404, 405 or 410. The ping is unsigned (the
+// webhook has no secret yet), so a receiver that verifies signatures answers it
+// with a 4xx: that still proves a receiver listens at the URL.
+// A failed reachability check wraps models.UnprocessableEntityError.
 func (s *WebhookDeliveryService) ValidateEndpoint(ctx context.Context, url string) error {
 	// Security validation first
 	if err := s.urlValidator.Validate(ctx, url); err != nil {
@@ -162,17 +166,35 @@ func (s *WebhookDeliveryService) ValidateEndpoint(ctx context.Context, url strin
 
 	var lastErr error
 	for _, method := range methods {
-		err := s.ping(ctx, client, url, method)
-		if err == nil {
+		status, err := s.ping(ctx, client, url, method)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		if status >= 200 && status < 300 {
 			return nil
 		}
-		lastErr = err
+		if method == http.MethodPost && receiverRejectedPing(status) {
+			return nil
+		}
+		lastErr = errors.Errorf("received status %d", status)
 	}
 
-	return errors.Wrap(lastErr, "endpoint validation failed: no 2xx response")
+	return errors.Wrapf(models.UnprocessableEntityError, "webhook endpoint unreachable (%s)", lastErr)
 }
 
-func (s *WebhookDeliveryService) ping(ctx context.Context, client *http.Client, url string, method string) error {
+// receiverRejectedPing reports whether a status answering the POST ping comes
+// from a receiver refusing the payload (bad signature, unexpected body) rather
+// than from a URL with no receiver behind it.
+func receiverRejectedPing(status int) bool {
+	switch status {
+	case http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusGone:
+		return false
+	}
+	return status >= 400 && status < 500
+}
+
+func (s *WebhookDeliveryService) ping(ctx context.Context, client *http.Client, url string, method string) (int, error) {
 	var body io.Reader
 	if method == http.MethodPost {
 		body = bytes.NewBufferString(`{"test": "ping"}`)
@@ -180,7 +202,7 @@ func (s *WebhookDeliveryService) ping(ctx context.Context, client *http.Client, 
 
 	req, err := http.NewRequestWithContext(ctx, method, url, body)
 	if err != nil {
-		return err
+		return 0, err
 	}
 
 	if method == http.MethodPost {
@@ -190,15 +212,11 @@ func (s *WebhookDeliveryService) ping(ctx context.Context, client *http.Client, 
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer resp.Body.Close()
 
 	_, _ = io.Copy(io.Discard, resp.Body)
 
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return errors.Errorf("received status %d", resp.StatusCode)
-	}
-
-	return nil
+	return resp.StatusCode, nil
 }
