@@ -22,7 +22,6 @@ type options struct {
 	riverClient         *river.Client[pgx.Tx]
 	tp                  trace.TracerProvider
 	bigQueryInfra       *infra.BigQueryInfra
-	withCache           bool
 	similarityThreshold float64
 	lagoConfig          infra.LagoConfig
 	oidcSecretsKeeper   SecretKeeper
@@ -77,12 +76,6 @@ func WithTracerProvider(tp trace.TracerProvider) Option {
 func WithBigQueryInfra(bigQueryInfra *infra.BigQueryInfra) Option {
 	return func(o *options) {
 		o.bigQueryInfra = bigQueryInfra
-	}
-}
-
-func WithCache(withCache bool) Option {
-	return func(o *options) {
-		o.withCache = withCache
 	}
 }
 
@@ -152,7 +145,7 @@ func NewRepositories(
 		RedisClient:                   options.redisClient,
 		IngestionRepository:           &IngestionRepositoryImpl{},
 		IngestedDataReadRepository:    &IngestedDataReadRepositoryImpl{},
-		MarbleDbRepository:            NewMarbleDbRepository(options.withCache, options.similarityThreshold, options.oidcSecretsKeeper),
+		MarbleDbRepository:            NewMarbleDbRepository(options.similarityThreshold, options.oidcSecretsKeeper),
 		ClientDbRepository:            ClientDbRepository{},
 		ScenarioPublicationRepository: &ScenarioPublicationRepositoryPostgresql{},
 		OrganizationSchemaRepository:  &OrganizationSchemaRepositoryPostgresql{},

@@ -78,7 +78,7 @@ func TestListUsersOfOrganizationFollowsGrants(t *testing.T) {
 		VALUES ($1, 'user', $2, 'marble', $3, 'TENANT_ADMIN')`, uuid.New(), tenantOnly, tenantID)
 	require.NoError(t, err)
 
-	repo := repositories.NewMarbleDbRepository(false, 0, auditTestKeeper{})
+	repo := repositories.NewMarbleDbRepository(0, auditTestKeeper{})
 	users, err := repo.ListUsers(ctx, testUsecases.NewExecutorFactory().NewExecutor(), &organizationID)
 	require.NoError(t, err)
 
