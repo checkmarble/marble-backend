@@ -4,8 +4,8 @@ import (
 	"context"
 	"strings"
 
-	"github.com/checkmarble/marble-backend/models"
 	"github.com/checkmarble/llmberjack"
+	"github.com/checkmarble/marble-backend/models"
 	"github.com/cockroachdb/errors"
 )
 
