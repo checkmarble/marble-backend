@@ -20,6 +20,7 @@ type featureFlagRepository interface {
 type enforceSecurityFeatureFlags interface {
 	ReadFeatureFlags() error
 	WriteFeatureFlags() error
+	OrgId() uuid.UUID
 }
 
 type FeatureFlagUsecase struct {
@@ -40,6 +41,12 @@ func (uc FeatureFlagUsecase) ListFeatureFlags(ctx context.Context) (map[string]s
 	}
 
 	return withAllKnownFeatureFlags(stored), nil
+}
+
+// ListOrganizationFeatureFlags returns whether each feature flag is enabled for the caller's organization.
+// It requires no specific permission and does not expose other organizations' configuration.
+func (uc FeatureFlagUsecase) ListOrganizationFeatureFlags(ctx context.Context) map[string]bool {
+	return infra.OrganizationFeatureFlags(uc.enforceSecurity.OrgId())
 }
 
 func (uc FeatureFlagUsecase) ReplaceFeatureFlags(ctx context.Context, flags map[string]string) (map[string]string, error) {

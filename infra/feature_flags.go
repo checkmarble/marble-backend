@@ -26,6 +26,14 @@ var knownFeatureFlags = []featureFlag{
 	ASYNC_DECISION_STORAGE_FEATURE_FLAG,
 }
 
+// organizationVisibleFeatureFlags lists the flags an organization can see the state of.
+// Any new feature flag the frontend needs to know about must be added here.
+var organizationVisibleFeatureFlags = []featureFlag{
+	ASYNC_DECISION_STORAGE_FEATURE_FLAG,
+	CUSTOM_ROLES_FEATURE_FLAG,
+	ROLE_BINDING_CAVEATS_FEATURE_FLAG,
+}
+
 var (
 	databaseFeatureFlagsLock sync.RWMutex
 	databaseFeatureFlags     = map[featureFlag]string{}
@@ -79,6 +87,17 @@ func HasFeatureFlag(flag featureFlag, orgId uuid.UUID) bool {
 	}
 
 	return false
+}
+
+// OrganizationFeatureFlags returns, for each organization-visible flag, whether it is enabled for the given organization.
+func OrganizationFeatureFlags(orgId uuid.UUID) map[string]bool {
+	flags := make(map[string]bool, len(organizationVisibleFeatureFlags))
+
+	for _, flag := range organizationVisibleFeatureFlags {
+		flags[string(flag)] = HasFeatureFlag(flag, orgId)
+	}
+
+	return flags
 }
 
 func RouteWithFeatureFlag(parent gin.IRouter, flag featureFlag, cb func(sub gin.IRoutes)) {

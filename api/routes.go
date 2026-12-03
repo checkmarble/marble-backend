@@ -423,6 +423,7 @@ func addRoutes(r *gin.Engine, conf Configuration, uc usecases.Usecases, auth uti
 	router.GET("/licenses/:license_id", tom, handleGetLicenseById(uc))
 
 	router.GET("/feature-flags", tom, handleListFeatureFlags(uc))
+	router.GET("/feature-flags/organization", tom, handleListOrganizationFeatureFlags(uc))
 	router.PUT("/feature-flags", tom, handleReplaceFeatureFlags(uc))
 
 	router.GET("/webhooks", tom, handleListWebhooks(uc))
