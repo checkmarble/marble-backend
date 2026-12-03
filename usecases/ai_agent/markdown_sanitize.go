@@ -1,119 +1,67 @@
 package ai_agent
 
 import (
-	"regexp"
+	"io"
 	"strings"
+
+	"github.com/gomarkdown/markdown"
+	"github.com/gomarkdown/markdown/ast"
+	"github.com/gomarkdown/markdown/md"
+	"github.com/gomarkdown/markdown/parser"
 )
 
-var (
-	// Inline image: ![alt](url "title")
-	inlineImageRe = regexp.MustCompile(`!\[([^\]]*)\]\(\s*[^)]*\)`)
-	// Full reference image: ![alt][label] (empty label = collapsed ![alt][])
-	fullRefImageRe = regexp.MustCompile(`!\[([^\]]*)\]\[([^\]]*)\]`)
-	// Shortcut reference image: ![label] not followed by ( or [ (inline or full
-	// reference). The trailing char is captured and re-emitted because RE2 has
-	// no lookahead.
-	shortcutImageRe = regexp.MustCompile(`!\[([^\]]+)\]([^\[(]|$)`)
-	// Reference definition line: [label]: url "title"
-	refDefRe = regexp.MustCompile(`(?m)^[ \t]{0,3}\[([^\]]+)\]:[ \t]*\S[^\n]*\n?`)
-	// Ordinary links that reference a label: [text][label] and shortcut [text].
-	// Images have already been replaced by the time these run. The trailing
-	// char excludes ':' so a definition line ([label]: url) is not mistaken
-	// for a shortcut link.
-	fullRefLinkRe  = regexp.MustCompile(`\[([^\]]*)\]\[([^\]]*)\]`)
-	shortcutLinkRe = regexp.MustCompile(`\[([^\]]+)\]([^\[(:]|$)`)
-)
-
-// normalizeLabel normalizes a reference label the way CommonMark does for
-// matching: case-insensitive, internal whitespace collapsed.
-func normalizeLabel(label string) string {
-	return strings.Join(strings.Fields(strings.ToLower(label)), " ")
+// sanitizeRenderer wraps the markdown renderer: image nodes are replaced by
+// their alt text and raw HTML nodes are dropped (the frontend disables raw
+// HTML anyway), so the output markdown contains no image syntax and no raw
+// HTML tags. Everything else renders as normalized markdown that parses to
+// the same HTML as the input.
+type sanitizeRenderer struct {
+	*md.Renderer
 }
 
-// SanitizeLLMMarkdown strips markdown image syntax (inline and reference-style)
-// from LLM-generated text before it is stored and rendered. Images in the UI
-// are never loaded from remote URLs (see the Markdown component), but
-// sanitizing server-side as well keeps the stored data safe regardless of the
-// render path. Images are replaced by their alt text, so no information is
-// silently lost, and ordinary links (inline or reference-style) are unchanged,
-// including reference definitions shared with an image label.
+func (r *sanitizeRenderer) RenderNode(w io.Writer, node ast.Node, entering bool) ast.WalkStatus {
+	switch n := node.(type) {
+	case *ast.Image:
+		// Replace the image with its alt text; swallow both the enter and the
+		// exit visit so the md renderer does not emit the ![...](...) syntax.
+		// The alt text itself is sanitized recursively: per CommonMark, nested
+		// image syntax inside an alt is literal text that would re-parse as an
+		// image once written out.
+		if entering {
+			_, _ = io.WriteString(w, strings.TrimSpace(SanitizeLLMMarkdown(altText(n))))
+		}
+		return ast.SkipChildren
+	case *ast.HTMLBlock, *ast.HTMLSpan:
+		// Drop raw HTML tags entirely (e.g. <img src=...>).
+		return ast.SkipChildren
+	}
+	return r.Renderer.RenderNode(w, node, entering)
+}
+
+// altText concatenates the literal text of an image node's children,
+// recursing into nested images so their alt text is kept too.
+func altText(img *ast.Image) string {
+	var b []byte
+	for _, c := range img.GetChildren() {
+		switch child := c.(type) {
+		case *ast.Text:
+			b = append(b, child.Literal...)
+		case *ast.Image:
+			b = append(b, altText(child)...)
+		}
+	}
+	return string(b)
+}
+
+// SanitizeLLMMarkdown removes markdown images (replaced by their alt text) and
+// raw HTML tags from LLM-generated markdown before it is stored and rendered.
+// It parses with a real CommonMark parser and edits the AST, so there are no
+// regex edge cases around nested or reference-style images. Images in the UI
+// are never loaded from remote URLs (see the Markdown component), so this is
+// defense in depth at the storage boundary. Ordinary links are preserved.
 func SanitizeLLMMarkdown(s string) string {
-	// Repeat until stable: nested ( ![a![b](/one)](/two) ) or adjacent
-	// ( ![a]![b] ) images can leave new image syntax after one pass.
-	for i := 0; i < 10; i++ {
-		next := sanitizeLLMMarkdownOnce(s)
-		if next == s {
-			return next
-		}
-		s = next
-	}
-	return s
-}
-
-func sanitizeLLMMarkdownOnce(s string) string {
-	// Labels referenced by images, so only their definitions are removed —
-	// and only if no ordinary link uses the same label.
-	imageLabels := map[string]bool{}
-	linkLabels := map[string]bool{}
-
-	s = fullRefImageRe.ReplaceAllStringFunc(s, func(m string) string {
-		parts := fullRefImageRe.FindStringSubmatch(m)
-		label := parts[2]
-		if label == "" {
-			label = parts[1] // collapsed reference ![alt][]
-		}
-		imageLabels[normalizeLabel(label)] = true
-		return parts[1]
-	})
-
-	s = replaceShortcutImages(s, imageLabels)
-	s = inlineImageRe.ReplaceAllString(s, "$1")
-
-	// By now no image syntax remains, so remaining reference-style constructs
-	// are ordinary links: record their labels so shared definitions survive.
-	s = fullRefLinkRe.ReplaceAllStringFunc(s, func(m string) string {
-		parts := fullRefLinkRe.FindStringSubmatch(m)
-		label := parts[2]
-		if label == "" {
-			label = parts[1]
-		}
-		linkLabels[normalizeLabel(label)] = true
-		return m
-	})
-	for _, m := range shortcutLinkRe.FindAllStringSubmatch(s, -1) {
-		linkLabels[normalizeLabel(m[1])] = true
-	}
-
-	s = refDefRe.ReplaceAllStringFunc(s, func(m string) string {
-		label := normalizeLabel(refDefRe.FindStringSubmatch(m)[1])
-		if imageLabels[label] && !linkLabels[label] {
-			return ""
-		}
-		return m
-	})
-
-	return s
-}
-
-// replaceShortcutImages rewrites ![label] (not followed by ( or [) to its alt
-// text, recording the label so its reference definition can be removed later.
-func replaceShortcutImages(s string, imageLabels map[string]bool) string {
-	matches := shortcutImageRe.FindAllStringSubmatchIndex(s, -1)
-	if len(matches) == 0 {
-		return s
-	}
-	var b strings.Builder
-	last := 0
-	for _, m := range matches {
-		b.WriteString(s[last:m[0]])
-		alt := s[m[2]:m[3]]
-		imageLabels[normalizeLabel(alt)] = true
-		b.WriteString(alt)
-		if m[4] != -1 { // re-emit the trailing char captured by the regex
-			b.WriteString(s[m[4]:m[5]])
-		}
-		last = m[1]
-	}
-	b.WriteString(s[last:])
-	return b.String()
+	p := parser.NewWithExtensions(parser.CommonExtensions | parser.NoEmptyLineBeforeBlock)
+	doc := p.Parse([]byte(s))
+	r := &sanitizeRenderer{Renderer: md.NewRenderer()}
+	return string(markdown.Render(doc, r))
 }
