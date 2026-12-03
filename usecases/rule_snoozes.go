@@ -21,6 +21,7 @@ type iterationGetter interface {
 	GetScenarioIteration(ctx context.Context, exec repositories.Executor, scenarioIterationId string) (
 		models.ScenarioIteration, error,
 	)
+	InvalidateScenarioIterationCache(scenarioIterationId string)
 }
 
 type ruleSnoozeRepository interface {
@@ -215,6 +216,7 @@ func (usecase RuleSnoozeUsecase) SnoozeDecision(
 			fmt.Sprintf("rule %s not found in decision %s", input.RuleId, input.DecisionId))
 	}
 	snoozeGroupId := thisRule.SnoozeGroupId
+	createsSnoozeGroup := snoozeGroupId == nil
 
 	if snoozeGroupId != nil {
 		snoozes, err := usecase.ruleSnoozeRepository.ListActiveRuleSnoozesForDecision(ctx, exec, []string{
@@ -292,6 +294,11 @@ func (usecase RuleSnoozeUsecase) SnoozeDecision(
 		return models.SnoozesOfDecision{}, errors.Wrap(err, "could not persist decision snooze")
 	}
 
+	// The rule's SnoozeGroupId was just set in DB: the cached iteration still has it unset and would ignore the snooze.
+	if createsSnoozeGroup {
+		usecase.iterationGetter.InvalidateScenarioIterationCache(decision.ScenarioIterationId.String())
+	}
+
 	return models.NewSnoozesOfDecision(decision.DecisionId.String(), snoozes, it), nil
 }
 
@@ -359,6 +366,7 @@ func (usecase RuleSnoozeUsecase) SnoozeDecisionWithoutCase(
 			fmt.Sprintf("rule %s not found in decision %s", input.RuleId, input.DecisionId))
 	}
 	snoozeGroupId := thisRule.SnoozeGroupId
+	createsSnoozeGroup := snoozeGroupId == nil
 
 	if snoozeGroupId != nil {
 		snoozes, err := usecase.ruleSnoozeRepository.ListActiveRuleSnoozesForDecision(ctx, exec, []string{
@@ -417,6 +425,11 @@ func (usecase RuleSnoozeUsecase) SnoozeDecisionWithoutCase(
 	)
 	if err != nil {
 		return models.SnoozesOfDecision{}, errors.Wrap(err, "could not persist decision snooze")
+	}
+
+	// The rule's SnoozeGroupId was just set in DB: the cached iteration still has it unset and would ignore the snooze.
+	if createsSnoozeGroup {
+		usecase.iterationGetter.InvalidateScenarioIterationCache(decision.ScenarioIterationId.String())
 	}
 
 	return models.NewSnoozesOfDecision(decision.DecisionId.String(), snoozes, it), nil
