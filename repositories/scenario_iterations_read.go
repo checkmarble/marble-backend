@@ -60,6 +60,12 @@ func (repo *MarbleDbRepository) GetScenarioIteration(
 	return iteration, nil
 }
 
+// InvalidateScenarioIterationCache drops an iteration from the local cache. To be called once a transaction
+// mutating one of the cached-but-mutable fields (see above) has committed, so that this process stops serving stale data.
+func (repo *MarbleDbRepository) InvalidateScenarioIterationCache(scenarioIterationId string) {
+	scenarioIterationCache.Remove(scenarioIterationId)
+}
+
 // withClonedRules gives the iteration its own Rules backing array. Cached iterations are shared between
 // goroutines, and some callers set fields on Rules elements (e.g. SnoozeGroupId when snoozing a decision)
 // before their transaction commits: without a copy, those writes would race with other readers and survive a rollback.
