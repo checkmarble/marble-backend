@@ -495,6 +495,63 @@ func TestSarGenerationJob_AttemptAndLightTaskListing(t *testing.T) {
 	require.NotNil(t, light[0].FinishedAt)
 }
 
+func TestSarGenerationJob_RateLimitStreak(t *testing.T) {
+	ctx := t.Context()
+	repo, _, job := sarGenTestSetup(t)
+	exec := testUsecases.NewExecutorFactory().NewExecutor()
+
+	elapsed, err := repo.MarkSarGenerationJobRateLimited(ctx, exec, job.Id)
+	require.NoError(t, err)
+	require.Less(t, elapsed, time.Minute, "the first rate limit starts the streak")
+	stored, err := repo.GetSarGenerationJob(ctx, exec, job.Id)
+	require.NoError(t, err)
+	require.NotNil(t, stored.RateLimitedSince)
+
+	// The streak keeps its start (database clock).
+	_, err = pgPool.Exec(ctx, "UPDATE sar_generation_jobs SET rate_limited_since = now() - interval '3 hours' WHERE id = $1", job.Id)
+	require.NoError(t, err)
+	elapsed, err = repo.MarkSarGenerationJobRateLimited(ctx, exec, job.Id)
+	require.NoError(t, err)
+	require.Greater(t, elapsed, 2*time.Hour+50*time.Minute)
+
+	require.NoError(t, repo.ClearSarGenerationJobRateLimited(ctx, exec, job.Id))
+	stored, err = repo.GetSarGenerationJob(ctx, exec, job.Id)
+	require.NoError(t, err)
+	require.Nil(t, stored.RateLimitedSince)
+
+	// A resume also starts a fresh streak.
+	_, err = repo.MarkSarGenerationJobRateLimited(ctx, exec, job.Id)
+	require.NoError(t, err)
+	mustSetJobStatus(t, repo, exec, job.Id, models.SarJobStatusFailed, "x")
+	ok, err := repo.ResumeSarGenerationJob(ctx, exec, job.Id, time.Hour)
+	require.NoError(t, err)
+	require.True(t, ok)
+	stored, err = repo.GetSarGenerationJob(ctx, exec, job.Id)
+	require.NoError(t, err)
+	require.Nil(t, stored.RateLimitedSince)
+}
+
+// The jobs table carries rate_limited_since, nullable, timestamp with time
+// zone.
+func TestSarGenerationJobs_RateLimitedSinceColumn(t *testing.T) {
+	rows, err := pgPool.Query(t.Context(),
+		`SELECT data_type, is_nullable FROM information_schema.columns
+		 WHERE table_schema = current_schema() AND table_name = 'sar_generation_jobs'
+		   AND column_name = 'rate_limited_since'`)
+	require.NoError(t, err)
+	defer rows.Close()
+	var cols [][2]string
+	for rows.Next() {
+		var dataType, nullable string
+		require.NoError(t, rows.Scan(&dataType, &nullable))
+		cols = append(cols, [2]string{dataType, nullable})
+	}
+	require.NoError(t, rows.Err())
+	require.Len(t, cols, 1, "column sar_generation_jobs.rate_limited_since must exist")
+	require.Equal(t, "timestamp with time zone", cols[0][0])
+	require.Equal(t, "YES", cols[0][1], "nullable")
+}
+
 // FailStaleSarGenerationJobs against the real database.
 func TestSarGenerationJobs_FailStale(t *testing.T) {
 	h := newEngHarness(t, time.Hour)
