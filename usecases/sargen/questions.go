@@ -374,7 +374,7 @@ func (uc *Usecase) chooseRemoval(ctx context.Context, q Question, opt core.Quest
 			if !strings.HasSuffix(string(item), "]") || n == nil || !n.IsRepeatable() {
 				return models.NewSarErrorf(models.BadParameterError, models.SarCodeInvalidRequest, "%s is not a list item", item)
 			}
-			if onlyComputed(n) {
+			if n.OnlyComputed() {
 				return models.NewSarErrorf(models.BadParameterError, models.SarCodeInvalidRequest,
 					"%s is computed: items cannot be removed by hand", item)
 			}
