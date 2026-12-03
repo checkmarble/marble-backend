@@ -259,7 +259,6 @@ func RunTaskQueue(apiVersion string, only, onlyArgs string) error {
 		repositories.WithClientDbConfig(clientDbConfig),
 		repositories.WithTracerProvider(telemetryRessources.TracerProvider),
 		repositories.WithOpenSanctions(openSanctionsConfig),
-		repositories.WithCache(utils.GetEnv("CACHE_ENABLED", false)),
 		repositories.WithLagoConfig(lagoConfig),
 	)
 

@@ -48,7 +48,7 @@ func TestAutoAssignmentFollowsOrganizationGrants(t *testing.T) {
 	_, err = pgPool.Exec(ctx, "INSERT INTO cases (org_id, inbox_id, name, assigned_to) VALUES ($1, $2, 'home workload', $3)", homeOrgID, homeInboxID, userID)
 	require.NoError(t, err)
 
-	repo := repositories.NewMarbleDbRepository(false, 0, auditTestKeeper{})
+	repo := repositories.NewMarbleDbRepository(0, auditTestKeeper{})
 	exec := testUsecases.NewExecutorFactory().NewExecutor()
 	assertEligible := func(want bool) {
 		t.Helper()

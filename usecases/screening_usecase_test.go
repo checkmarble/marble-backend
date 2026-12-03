@@ -35,8 +35,8 @@ func buildScreeningUsecaseMock() (ScreeningUsecase, executor_factory.ExecutorFac
 		organizationRepository:    repoMock,
 		externalRepository:        repoMock,
 		inboxReader:               repoMock,
-		repository:                repositories.NewMarbleDbRepository(false, 0.3),
-		screeningConfigRepository: repositories.NewMarbleDbRepository(false, 0.3),
+		repository:                repositories.NewMarbleDbRepository(0.3),
+		screeningConfigRepository: repositories.NewMarbleDbRepository(0.3),
 		executorFactory:           exec,
 		transactionFactory:        txFac,
 	}

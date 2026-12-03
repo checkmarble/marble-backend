@@ -368,7 +368,6 @@ func RunServer(config CompiledConfig, mode api.ServerMode) error {
 		repositories.WithTracerProvider(telemetryRessources.TracerProvider),
 		repositories.WithRiverClient(riverClient),
 		repositories.WithBigQueryInfra(bigQueryInfra),
-		repositories.WithCache(utils.GetEnv("CACHE_ENABLED", false)),
 		repositories.WithSimilarityThreshold(serverConfig.similarityThreshold),
 		repositories.WithLagoConfig(lagoConfig),
 		repositories.WithOIDCSecretsKeeper(oidcSecretsKeeper),

@@ -57,7 +57,7 @@ func (repo *MarbleDbRepository) ListScreeningConfigs(
 	scenarioIterationId string,
 	useCache bool,
 ) ([]models.ScreeningConfig, error) {
-	if useCache && repo.withCache {
+	if useCache {
 		if sccs, ok := screeningConfigsCache.Get(scenarioIterationId); ok {
 			return sccs, nil
 		}

@@ -107,7 +107,7 @@ func (repo MarbleDbRepository) GetDataModel(
 	} else {
 		cache = dataModelCacheNoEnum
 	}
-	if useCache && repo.withCache {
+	if useCache {
 		if dm, ok := cache.Get(organizationID.String()); ok {
 			return dm, nil
 		}
@@ -208,7 +208,7 @@ func (repo MarbleDbRepository) GetDataModel(
 		dataModel.Tables[link.ChildTableName].LinksToSingle[link.Name] = link
 	}
 
-	if useCache && repo.withCache {
+	if useCache {
 		cache.Add(organizationID.String(), dataModel)
 	}
 
@@ -766,7 +766,7 @@ func (repo MarbleDbRepository) ListPivots(
 		cacheKey += "|withDeleted"
 	}
 
-	if useCache && repo.withCache {
+	if useCache {
 		if pivots, ok := dataModelPivotsCache.Get(cacheKey); ok {
 			return pivots, nil
 		}
