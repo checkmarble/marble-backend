@@ -709,7 +709,7 @@ func (uc *Usecase) AddItem(ctx context.Context, id uuid.UUID, version int, conta
 		if n == nil || !n.IsRepeatable() {
 			return models.NewSarErrorf(models.BadParameterError, models.SarCodeInvalidRequest, "%s is not a list", container)
 		}
-		if onlyComputed(n) {
+		if n.OnlyComputed() {
 			return models.NewSarErrorf(models.BadParameterError, models.SarCodeInvalidRequest,
 				"%s is computed: items cannot be added by hand", container)
 		}
@@ -750,7 +750,7 @@ func (uc *Usecase) RemoveItem(ctx context.Context, id uuid.UUID, version int, it
 		if n == nil || !n.IsRepeatable() {
 			return models.NewSarErrorf(models.BadParameterError, models.SarCodeInvalidRequest, "%s is not a list item", item)
 		}
-		if onlyComputed(n) {
+		if n.OnlyComputed() {
 			return models.NewSarErrorf(models.BadParameterError, models.SarCodeInvalidRequest,
 				"%s is computed: items cannot be removed by hand", item)
 		}
@@ -841,29 +841,6 @@ func keyedAncestors(p core.Path) []core.Path {
 		out = out[:len(out)-1]
 	}
 	return out
-}
-
-// onlyComputed reports whether every value field under n is NatureComputed
-// (such items, e.g. operation lines, are derived by the backend).
-func onlyComputed(n *core.Node) bool {
-	found := false
-	var walk func(x *core.Node) bool
-	walk = func(x *core.Node) bool {
-		if x.Kind == core.NodeField {
-			if x.ExportID {
-				return true
-			}
-			found = true
-			return x.EffectiveNature() == core.NatureComputed
-		}
-		for _, c := range x.Children {
-			if !walk(c) {
-				return false
-			}
-		}
-		return true
-	}
-	return walk(n) && found
 }
 
 // ListExports returns the exports of a declaration, newest first. The stored

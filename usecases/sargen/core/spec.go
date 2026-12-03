@@ -66,7 +66,14 @@ type Node struct {
 	TextAttribute *XMLAttribute `json:"text_attribute,omitempty"`
 	Label         string        `json:"label,omitempty"`
 	Description   string        `json:"description,omitempty"`
-	Children      []*Node       `json:"children,omitempty"`
+	// Fact is the format-agnostic key of what the node holds (a group: what it
+	// describes; a field: the piece of information), from the catalogue of
+	// facts.go. Empty on the root and on export ids.
+	Fact string `json:"fact,omitempty"`
+	// OtherPrecision is, on a code field whose list has OtherCodes, the template
+	// of the free-text field that takes the precision when one of them is chosen.
+	OtherPrecision string  `json:"other_precision,omitempty"`
+	Children       []*Node `json:"children,omitempty"`
 }
 
 // XMLAttribute is a fixed attribute (name and value) written on an element.
@@ -88,8 +95,10 @@ type CodeList struct {
 	// UnknownCode is the code to take when the data say nothing about the field
 	// (e.g. "Je ne sais pas"). Empty when the list has none.
 	UnknownCode string `json:"unknown_code,omitempty"`
-	// OtherCodes are the codes meaning "other", for which a free-text precision
-	// applies. Empty when the list has none.
+	// OtherCodes are the codes that call for a free-text precision (« other »,
+	// or a code that names nothing by itself, such as a foreign register). The
+	// field that takes the precision is the OtherPrecision of the code field.
+	// Empty when the list has none.
 	OtherCodes []string `json:"other_codes,omitempty"`
 }
 

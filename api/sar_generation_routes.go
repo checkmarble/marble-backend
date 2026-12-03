@@ -11,6 +11,7 @@ import (
 func addSarGenerationRoutes(router gin.IRoutes, tom gin.HandlerFunc, uc usecases.Usecases) {
 	router.GET("/sar-formats", tom, handleListSarFormats(uc))
 	router.GET("/sar-formats/:format_key/spec", tom, handleGetSarFormatSpec(uc))
+	router.GET("/sar-formats/:format_key/schema", tom, handleGetSarFormatSchema(uc))
 	router.GET("/sar-format-settings/:family", tom, handleGetSarOrgSettings(uc))
 	router.PUT("/sar-format-settings/:family", tom, handlePutSarOrgSettings(uc))
 	router.POST("/cases/:case_id/sar-declarations", tom, handleCreateSarDeclaration(uc))

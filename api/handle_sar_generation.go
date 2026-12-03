@@ -173,6 +173,22 @@ func handleGetSarFormatSpec(_ usecases.Usecases) gin.HandlerFunc {
 	}
 }
 
+func handleGetSarFormatSchema(_ usecases.Usecases) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		key, err := core.ParseFormatKey(c.Param("format_key"))
+		var f core.Format
+		ok := false
+		if err == nil {
+			f, ok = formats.Get(key)
+		}
+		if !ok {
+			presentSarError(c, models.NewSarError(models.NotFoundError, models.SarCodeUnknownFormat, "unknown format"))
+			return
+		}
+		c.JSON(http.StatusOK, core.BuildSchema(f.Spec()))
+	}
+}
+
 func handleGetSarOrgSettings(uc usecases.Usecases) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		s, issues, err := newSarGenerationUsecase(c, uc).GetOrgSettings(c.Request.Context(), c.Param("family"))
