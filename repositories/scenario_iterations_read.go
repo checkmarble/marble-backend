@@ -20,8 +20,8 @@ import (
 // has been committed (i.e. is no longer draft, i.e. has a non-nil Version field):
 //   - the scenario's Archived state
 //   - and in each one of the Rules:
-//      - its AiDescription
-//      - its SnoozeGroupId
+//   - its AiDescription
+//   - its SnoozeGroupId
 //
 // In our current use cases, it's ok if these fields are mutated while cached and if we miss the
 // modifications that happened on them in the past few minutes
@@ -34,10 +34,8 @@ func (repo *MarbleDbRepository) GetScenarioIteration(
 ) (models.ScenarioIteration, error) {
 	_, isTransaction := exec.(Transaction)
 
-	if repo.withCache {
-		if iteration, ok := scenarioIterationCache.Get(scenarioIterationId); ok {
-			return withClonedRules(iteration), nil
-		}
+	if iteration, ok := scenarioIterationCache.Get(scenarioIterationId); ok {
+		return withClonedRules(iteration), nil
 	}
 
 	if err := validateMarbleDbExecutor(exec); err != nil {

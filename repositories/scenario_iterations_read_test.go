@@ -23,7 +23,7 @@ func TestGetScenarioIterationCacheHitDoesNotShareRules(t *testing.T) {
 	})
 	t.Cleanup(func() { scenarioIterationCache.Remove(iterationId) })
 
-	repo := NewMarbleDbRepository(true, 0)
+	repo := NewMarbleDbRepository(0)
 
 	// A cache hit never touches the executor, hence nil.
 	first, err := repo.GetScenarioIteration(context.Background(), nil, iterationId)
