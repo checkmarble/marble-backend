@@ -15,7 +15,17 @@ import (
 	"github.com/Masterminds/squirrel"
 )
 
-var scenarioIterationCache = expirable.NewLRU[string, models.ScenarioIteration](50, nil, 24*time.Hour)
+// Entries in this cache have a TTL of 5 minutes.
+// Inside a scenario iteration, there are fields that can be mutated even after the scenario iteration
+// has been committed (i.e. is no longer draft, i.e. has a non-nil Version field):
+//   - the scenario's Archived state
+//   - and in each one of the Rules:
+//      - its AiDescription
+//      - its SnoozeGroupId
+//
+// In our current use cases, it's ok if these fields are mutated while cached and if we miss the
+// modifications that happened on them in the past few minutes
+var scenarioIterationCache = expirable.NewLRU[string, models.ScenarioIteration](500, nil, 5*time.Minute)
 
 func (repo *MarbleDbRepository) GetScenarioIteration(
 	ctx context.Context,
