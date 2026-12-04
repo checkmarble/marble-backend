@@ -45,6 +45,9 @@ type fakeSarGenerationUsecase struct {
 	Candidates   []sargen.Candidate
 	NextCursor   *string
 	Selection    []models.SarSelectedObject
+	Job          models.SarGenerationJob // StartGeneration, ResumeJob, StartReview
+	JobState     sargen.JobState
+	Questions    []sargen.Question
 }
 
 var _ sarGenerationUsecase = (*fakeSarGenerationUsecase)(nil)
@@ -193,6 +196,52 @@ func (f *fakeSarGenerationUsecase) UpdateSelection(_ context.Context, id uuid.UU
 	return f.State, nil
 }
 
+func (f *fakeSarGenerationUsecase) StartGeneration(_ context.Context, id uuid.UUID) (models.SarGenerationJob, error) {
+	if err := f.rec("StartGeneration", id); err != nil {
+		return models.SarGenerationJob{}, err
+	}
+	return f.Job, nil
+}
+
+func (f *fakeSarGenerationUsecase) GetJob(_ context.Context, jobId uuid.UUID) (sargen.JobState, error) {
+	if err := f.rec("GetJob", jobId); err != nil {
+		return sargen.JobState{}, err
+	}
+	return f.JobState, nil
+}
+
+func (f *fakeSarGenerationUsecase) ResumeJob(_ context.Context, jobId uuid.UUID) (models.SarGenerationJob, error) {
+	if err := f.rec("ResumeJob", jobId); err != nil {
+		return models.SarGenerationJob{}, err
+	}
+	return f.Job, nil
+}
+
+func (f *fakeSarGenerationUsecase) StartReview(_ context.Context, id uuid.UUID) (models.SarGenerationJob, error) {
+	if err := f.rec("StartReview", id); err != nil {
+		return models.SarGenerationJob{}, err
+	}
+	return f.Job, nil
+}
+
+func (f *fakeSarGenerationUsecase) ListQuestions(_ context.Context, declarationId uuid.UUID) ([]sargen.Question, error) {
+	if err := f.rec("ListQuestions", declarationId); err != nil {
+		return nil, err
+	}
+	return f.Questions, nil
+}
+
+func (f *fakeSarGenerationUsecase) DismissQuestion(_ context.Context, questionId uuid.UUID) error {
+	return f.rec("DismissQuestion", questionId)
+}
+
+func (f *fakeSarGenerationUsecase) ChooseQuestionOption(_ context.Context, questionId uuid.UUID, version int, optionIndex int) (sargen.DeclarationState, error) {
+	if err := f.rec("ChooseQuestionOption", questionId, version, optionIndex); err != nil {
+		return sargen.DeclarationState{}, err
+	}
+	return f.State, nil
+}
+
 // newSarTestRouter builds a gin router with only the SAR routes. The usecase
 // factory is replaced by fake (restored at cleanup); a fake credentials value
 // is injected in the request context like the auth middleware does.
@@ -233,4 +282,8 @@ func doSarRequest(r http.Handler, method, path string, body any) *httptest.Respo
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 	return w
+}
+
+func (f *fakeSarGenerationUsecase) SettingsReadiness(_ context.Context, family string, values map[string]string) (sargen.SettingsReadiness, error) {
+	return sargen.ReadinessOfSettings(family, values)
 }

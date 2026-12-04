@@ -24,6 +24,7 @@ type sarGenerationUsecase interface {
 	MarkReviewed(ctx context.Context, id uuid.UUID, version int, paths []core.Path) (sargen.DeclarationState, error)
 	GetOrgSettings(ctx context.Context, family string) (models.SarOrgFormatSettings, []core.Issue, error)
 	PutOrgSettings(ctx context.Context, family string, values map[string]string) (models.SarOrgFormatSettings, []core.Issue, error)
+	SettingsReadiness(ctx context.Context, family string, values map[string]string) (sargen.SettingsReadiness, error)
 	Export(ctx context.Context, id uuid.UUID, version int) (models.SarDeclarationExport, error)
 	ListExports(ctx context.Context, declarationId uuid.UUID) ([]models.SarDeclarationExport, error)
 	DownloadExport(ctx context.Context, declarationId, exportId uuid.UUID) (models.Blob, error)
@@ -32,6 +33,13 @@ type sarGenerationUsecase interface {
 	Navigate(ctx context.Context, id uuid.UUID, from core.ObjectRef, link string, cursor *string, limit int) ([]sargen.Candidate, *string, error)
 	GetSelection(ctx context.Context, declarationId uuid.UUID) ([]models.SarSelectedObject, error)
 	UpdateSelection(ctx context.Context, id uuid.UUID, version int, add []sargen.SelectionAdd, remove []core.ObjectRef) (sargen.DeclarationState, error)
+	StartGeneration(ctx context.Context, id uuid.UUID) (models.SarGenerationJob, error)
+	GetJob(ctx context.Context, jobId uuid.UUID) (sargen.JobState, error)
+	ResumeJob(ctx context.Context, jobId uuid.UUID) (models.SarGenerationJob, error)
+	StartReview(ctx context.Context, id uuid.UUID) (models.SarGenerationJob, error)
+	ListQuestions(ctx context.Context, declarationId uuid.UUID) ([]sargen.Question, error)
+	DismissQuestion(ctx context.Context, questionId uuid.UUID) error
+	ChooseQuestionOption(ctx context.Context, questionId uuid.UUID, version int, optionIndex int) (sargen.DeclarationState, error)
 }
 
 var _ sarGenerationUsecase = (*sargen.Usecase)(nil)

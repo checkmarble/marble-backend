@@ -79,10 +79,15 @@ func AdaptSarIssueDto(i core.Issue) SarIssueDto {
 	return SarIssueDto{Path: string(i.Path), Code: i.Code, Message: i.Message, Severity: string(i.Severity), RuleId: i.RuleID, Params: i.Params}
 }
 
-// SarOrgSettingsDto: Issues are all the problems of the stored values.
+// SarOrgSettingsDto: Missing and Invalid are the required setting paths without
+// a value or with a blocked value; Complete is true when generation may start
+// for settings reasons. Issues are all the problems of the stored values.
 type SarOrgSettingsDto struct {
-	Values map[string]string `json:"values"`
-	Issues []SarIssueDto     `json:"issues"`
+	Values   map[string]string `json:"values"`
+	Issues   []SarIssueDto     `json:"issues"`
+	Missing  []string          `json:"missing"`
+	Invalid  []string          `json:"invalid"`
+	Complete bool              `json:"complete"`
 }
 
 // ---- declaration state ----
@@ -125,26 +130,43 @@ type SarDocumentDto struct {
 }
 
 type SarTodoDto struct {
-	Kind     string     `json:"kind"`
-	Severity string     `json:"severity"`
-	Paths    []string   `json:"paths"`
-	Message  string     `json:"message"`
-	RefId    *uuid.UUID `json:"ref_id,omitempty"`
+	Kind     string            `json:"kind"`
+	Severity string            `json:"severity"`
+	Code     string            `json:"code,omitempty"`
+	Paths    []string          `json:"paths"`
+	Message  string            `json:"message"`
+	Params   map[string]string `json:"params,omitempty"`
+	RefId    *uuid.UUID        `json:"ref_id,omitempty"`
+}
+
+// SarGenerationStateDto: status is pending, running, done or failed; error is
+// the public (English) message of the job.
+type SarGenerationStateDto struct {
+	Status string    `json:"status"`
+	JobId  uuid.UUID `json:"job_id"`
+	Error  *string   `json:"error"` // null when the job has no public error
 }
 
 type SarDeclarationDto struct {
-	Id           uuid.UUID      `json:"id"`
-	CaseId       uuid.UUID      `json:"case_id"`
-	FormatKey    string         `json:"format_key"`
-	FormatStatus string         `json:"format_status"`
-	Version      int            `json:"version"`
-	Analysis     string         `json:"analysis"`
-	ExtraInfo    string         `json:"extra_info"`
-	ExportsCount int            `json:"exports_count"`
-	LastExportAt *time.Time     `json:"last_export_at"`
-	Document     SarDocumentDto `json:"document"`
-	Issues       []SarIssueDto  `json:"issues"`
-	Todo         []SarTodoDto   `json:"todo"`
+	Id           uuid.UUID  `json:"id"`
+	CaseId       uuid.UUID  `json:"case_id"`
+	FormatKey    string     `json:"format_key"`
+	FormatStatus string     `json:"format_status"`
+	Version      int        `json:"version"`
+	Analysis     string     `json:"analysis"`
+	ExtraInfo    string     `json:"extra_info"`
+	ExportsCount int        `json:"exports_count"`
+	LastExportAt *time.Time `json:"last_export_at"`
+	ActiveJobId  *uuid.UUID `json:"active_job_id"`
+	// SelectionFrozen: the selection can never change again (a generation is
+	// done, or wrote to the document); a new declaration is needed. While
+	// active_job_id is set, the selection is only locked until the job ends.
+	SelectionFrozen bool `json:"selection_frozen"`
+	// Generation is the last generate job, null when never generated.
+	Generation *SarGenerationStateDto `json:"generation"`
+	Document   SarDocumentDto         `json:"document"`
+	Issues     []SarIssueDto          `json:"issues"`
+	Todo       []SarTodoDto           `json:"todo"`
 	// Resolved maps provisional item prefixes to the real item paths; only set
 	// on the response of a field update.
 	Resolved map[string]string `json:"resolved,omitempty"`
@@ -272,6 +294,11 @@ type SarUpdateAnalysisInput struct {
 	ExtraInfo string `json:"extra_info" binding:"max=10000"`
 }
 
+type SarChooseOptionInput struct {
+	Version     int  `json:"version" binding:"required,min=1"`
+	OptionIndex *int `json:"option_index" binding:"required,min=0"`
+}
+
 // ---- exports ----
 
 type SarExportDto struct {
@@ -375,6 +402,75 @@ func AdaptSarSelectedObjectDto(o models.SarSelectedObject) SarSelectedObjectDto 
 		ReachedFrom: AdaptSarReachedFromDto(o.ReachedFrom), AutoAdded: o.AutoAdded, CreatedAt: o.CreatedAt,
 	}
 	return out
+}
+
+// ---- jobs ----
+
+type SarTaskDto struct {
+	Id         uuid.UUID  `json:"id"`
+	Kind       string     `json:"kind"`
+	TargetPath string     `json:"target_path"`
+	Status     string     `json:"status"`
+	Attempts   int        `json:"attempts"`
+	Error      string     `json:"error,omitempty"`
+	StartedAt  *time.Time `json:"started_at"`
+	FinishedAt *time.Time `json:"finished_at"`
+}
+
+// SarJobDto is a job summary: task input, output and trace are never exposed.
+type SarJobDto struct {
+	Id            uuid.UUID    `json:"id"`
+	DeclarationId uuid.UUID    `json:"declaration_id"`
+	Kind          string       `json:"kind"`
+	Status        string       `json:"status"`
+	Done          int          `json:"done"`
+	Total         int          `json:"total"`
+	LastError     string       `json:"last_error,omitempty"`
+	Attempt       int          `json:"attempt"`
+	MaxAttempts   int          `json:"max_attempts"`
+	Tasks         []SarTaskDto `json:"tasks"`
+	CreatedAt     time.Time    `json:"created_at"`
+	UpdatedAt     time.Time    `json:"updated_at"`
+}
+
+// AdaptSarJobDto is for start / resume / review responses (no task detail).
+func AdaptSarJobDto(j models.SarGenerationJob, maxAttempts int) SarJobDto {
+	return SarJobDto{
+		Id: j.Id, DeclarationId: j.DeclarationId, Kind: string(j.Kind), Status: string(j.Status),
+		LastError: j.Error, Attempt: j.Attempt, MaxAttempts: maxAttempts,
+		Tasks: []SarTaskDto{}, CreatedAt: j.CreatedAt, UpdatedAt: j.UpdatedAt,
+	}
+}
+
+// ---- questions ----
+
+// SarQuestionOptionFillDto is a fill of an option: path and value only.
+type SarQuestionOptionFillDto struct {
+	Path  string `json:"path"`
+	Value string `json:"value"`
+}
+
+type SarQuestionOptionDto struct {
+	Label string                     `json:"label"`
+	Fills []SarQuestionOptionFillDto `json:"fills"`
+}
+
+type SarQuestionDto struct {
+	Id            uuid.UUID `json:"id"`
+	DeclarationId uuid.UUID `json:"declaration_id"`
+	Kind          string    `json:"kind"`   // question | review_finding
+	Status        string    `json:"status"` // open | resolved | dismissed | replaced (a review finding replaced it)
+	// Severity: "major" | "minor" for a review finding; "blocking" for a
+	// question that must be answered before the export (omitted otherwise).
+	Severity  string                 `json:"severity,omitempty"`
+	Paths     []string               `json:"paths"`
+	Text      string                 `json:"text"`
+	Options   []SarQuestionOptionDto `json:"options"`
+	CreatedAt time.Time              `json:"created_at"`
+	ClosedAt  *time.Time             `json:"closed_at"`
+	// ClosedBy is the user who closed it; null while open or when the system
+	// closed it (selection changed, replaced by a review finding).
+	ClosedBy *uuid.UUID `json:"closed_by"`
 }
 
 // SarIssuesDetails is the details of a 400 that refuses values: the issues

@@ -69,6 +69,12 @@ type TransactionFactory interface {
 	Transaction(ctx context.Context, fn func(tx repositories.Transaction) error) error
 }
 
+// GenerationMaxAttempts is the number of River attempts of a generation job,
+// given to the River job when it is inserted (River fixes MaxAttempts then).
+// With River's default backoff it covers a provider outage of about a quarter
+// of an hour.
+const GenerationMaxAttempts = 5
+
 type Usecase struct {
 	executorFactory     ExecutorFactory
 	transactionFactory  TransactionFactory
@@ -83,6 +89,13 @@ type Usecase struct {
 	caseEntityObjects   CaseEntityObjectReader
 	ingestedReader      IngestedDataReader
 	dataModelReader     DataModelReader
+	generation          SarGenerationRepository
+	enqueuer            GenerationEnqueuer
+	aiAccess            AiAccessChecker
+	// jobTimeout is SAR_GENERATION_TIMEOUT: a running job without update for
+	// more than 2 x jobTimeout can be resumed.
+	jobTimeout time.Duration
+	now        func() time.Time
 	// bucketUrl is the case manager bucket (caseManagerBucketUrl).
 	bucketUrl string
 	// formatGetter resolves a format key; defaults to formats.Get. Tests inject
@@ -107,10 +120,30 @@ type Deps struct {
 	CaseEntityObjects CaseEntityObjectReader
 	IngestedReader    IngestedDataReader
 	DataModelReader   DataModelReader
+	// Generation, Enqueuer, AiAccess, JobTimeout serve StartGeneration,
+	// GetJob, ResumeJob, StartReview and the questions.
+	Generation SarGenerationRepository
+	Enqueuer   GenerationEnqueuer
+	AiAccess   AiAccessChecker
+	// JobTimeout is SAR_GENERATION_TIMEOUT (<=0 -> 30 minutes).
+	JobTimeout time.Duration
+	// Now is the clock (nil -> time.Now).
+	Now func() time.Time
 }
 
 func NewUsecase(d Deps) *Usecase {
+	if d.JobTimeout <= 0 {
+		d.JobTimeout = 30 * time.Minute
+	}
+	if d.Now == nil {
+		d.Now = time.Now
+	}
 	return &Usecase{
+		generation:          d.Generation,
+		enqueuer:            d.Enqueuer,
+		aiAccess:            d.AiAccess,
+		jobTimeout:          d.JobTimeout,
+		now:                 d.Now,
 		executorFactory:     d.ExecutorFactory,
 		transactionFactory:  d.TransactionFactory,
 		enforceCaseSecurity: d.EnforceCaseSecurity,
@@ -134,6 +167,12 @@ type TodoKind string
 const (
 	TodoIssue         TodoKind = "issue"
 	TodoLowConfidence TodoKind = "low_confidence"
+	// TodoQuestion is an open LLM question (RefId = question id); blocking when
+	// one of its paths is required, else warning.
+	TodoQuestion TodoKind = "question"
+	// TodoReviewFinding is an open review finding (RefId = question id),
+	// severity review, never blocking.
+	TodoReviewFinding TodoKind = "review_finding"
 )
 
 type TodoSeverity string
@@ -147,9 +186,24 @@ const (
 type TodoItem struct {
 	Kind     TodoKind
 	Severity TodoSeverity
-	Paths    []core.Path
-	Message  string
-	RefId    *uuid.UUID
+	// Code is a stable machine-readable identifier for items that need one
+	// (e.g. TodoCodeComputedToConfirm); empty otherwise.
+	Code    string
+	Paths   []core.Path
+	Message string
+	// Params are the parameters of the core issue the item comes from (the front
+	// end translates from Code and Params); nil otherwise.
+	Params map[string]string
+	RefId  *uuid.UUID
+}
+
+// GenerationState is the state of the last generate job: its status (a stale
+// active job reads failed, as in GetJob), its id and its public error.
+type GenerationState struct {
+	Status models.SarJobStatus `json:"status"`
+	JobId  uuid.UUID           `json:"job_id"`
+	// Error is the public message of the job, empty when none.
+	Error string `json:"error"`
 }
 
 type DeclarationState struct {
@@ -161,6 +215,17 @@ type DeclarationState struct {
 	// ExportsCount and LastExportAt come from GetSarDeclarationExportsSummary.
 	ExportsCount int
 	LastExportAt *time.Time
+	// ActiveJobId is the pending or running generation job, nil when none
+	// (set by buildState; exposed as active_job_id by the API).
+	ActiveJobId *uuid.UUID
+	// SelectionFrozen: the selection can never change again (a generate job is
+	// done, or wrote to the document); changing it needs a new declaration.
+	// While a job is active the selection is only locked for now (ActiveJobId).
+	// Set by buildState.
+	SelectionFrozen bool
+	// Generation is the last generate job of the declaration, nil when it was
+	// never generated (set by buildState).
+	Generation *GenerationState
 	// Resolved maps each provisional item prefix written in the fills of an
 	// UpdateFields call to the real item path it was given (core.ApplyResult.
 	// Resolved). Set by UpdateFields only. AddItem returns the created item path itself,
@@ -272,14 +337,38 @@ func (uc *Usecase) buildState(ctx context.Context, exec repositories.Executor, d
 	if err != nil {
 		return DeclarationState{}, err
 	}
+	open, err := uc.generation.ListSarQuestions(ctx, exec, d.Id, models.SarQuestionStatusOpen)
+	if err != nil {
+		return DeclarationState{}, err
+	}
+	jobs, err := uc.generation.ListSarGenerationJobs(ctx, exec, d.Id)
+	if err != nil {
+		return DeclarationState{}, err
+	}
+	var activeJobId *uuid.UUID
+	for _, j := range jobs {
+		// A stale active job reads failed (see lastGeneration): not active.
+		if isActiveJob(j.Status) && !uc.isStale(j) {
+			id := j.Id
+			activeJobId = &id
+			break
+		}
+	}
+	frozen, err := uc.selectionFrozen(ctx, exec, jobs)
+	if err != nil {
+		return DeclarationState{}, err
+	}
 	return DeclarationState{
-		Declaration:  d,
-		Format:       format,
-		Doc:          doc,
-		Issues:       issues,
-		Todo:         buildTodo(issues, doc),
-		ExportsCount: count,
-		LastExportAt: last,
+		Declaration:     d,
+		Format:          format,
+		Doc:             doc,
+		Issues:          issues,
+		Todo:            buildTodo(format.Spec(), issues, doc, open),
+		ExportsCount:    count,
+		LastExportAt:    last,
+		ActiveJobId:     activeJobId,
+		SelectionFrozen: frozen,
+		Generation:      uc.lastGeneration(jobs),
 	}, nil
 }
 
@@ -406,19 +495,24 @@ func (uc *Usecase) ListDeclarations(ctx context.Context, caseId uuid.UUID) ([]mo
 
 // declarationEdit is what an edit may change on one declaration row: the
 // document (its values) and the analysis and extra info columns. Format is
-// read only.
+// read only. AfterSave, when the edit sets it, runs in the same transaction
+// once the row is saved, or left as is when nothing changed (closing the
+// questions a value answers, for example).
 type declarationEdit struct {
 	Format    core.Format
 	Doc       *core.Document
 	Analysis  string
 	ExtraInfo string
+	AfterSave func(tx repositories.Transaction) error
 }
 
-// editDeclaration loads the declaration, checks access, locks the row and
-// checks the version (a stale one returns models.ErrSarVersionConflict), then
-// lets fn change the document and/or the texts. fn returns an error to abort:
-// nothing is written. A change is saved with version+1; an edit that changes
-// nothing writes nothing and keeps the version.
+// editDeclaration loads the declaration, checks access, locks the row, refuses
+// the edit while a generation job is active (ErrGenerationInProgress, checked
+// under the row lock) and checks the version (a stale one returns
+// models.ErrSarVersionConflict), then lets fn change the document and/or the
+// texts. fn returns an error to abort: nothing is written. A change is saved
+// with version+1; an edit that changes nothing writes nothing and keeps the
+// version. AfterSave runs in both cases.
 func (uc *Usecase) editDeclaration(ctx context.Context, id uuid.UUID, version int,
 	fn func(e *declarationEdit) error,
 ) (DeclarationState, error) {
@@ -434,6 +528,9 @@ func (uc *Usecase) editDeclaration(ctx context.Context, id uuid.UUID, version in
 			return err
 		}
 		if err := uc.checkDeclarationAccess(ctx, tx, d); err != nil {
+			return err
+		}
+		if err := uc.requireNoActiveJob(ctx, tx, id); err != nil {
 			return err
 		}
 		if d.Version != version {
@@ -460,16 +557,18 @@ func (uc *Usecase) editDeclaration(ctx context.Context, id uuid.UUID, version in
 			return errors.Wrap(err, "cannot encode declaration document")
 		}
 		saved = d
-		if bytes.Equal(raw, before) && e.Analysis == d.Analysis && e.ExtraInfo == d.ExtraInfo {
-			// Nothing changed: no write, no version bump (a bump would make a
-			// colleague's next write fail with a version conflict).
-			return nil
+		// Nothing changed: no write, no version bump (a bump would make a
+		// colleague's next write fail with a version conflict).
+		if !bytes.Equal(raw, before) || e.Analysis != d.Analysis || e.ExtraInfo != d.ExtraInfo {
+			newVersion, err := uc.repository.UpdateSarDeclarationDocument(ctx, tx, id, version, raw, e.Analysis, e.ExtraInfo)
+			if err != nil {
+				return err
+			}
+			saved.Document, saved.Analysis, saved.ExtraInfo, saved.Version = raw, e.Analysis, e.ExtraInfo, newVersion
 		}
-		newVersion, err := uc.repository.UpdateSarDeclarationDocument(ctx, tx, id, version, raw, e.Analysis, e.ExtraInfo)
-		if err != nil {
-			return err
+		if e.AfterSave != nil {
+			return e.AfterSave(tx)
 		}
-		saved.Document, saved.Analysis, saved.ExtraInfo, saved.Version = raw, e.Analysis, e.ExtraInfo, newVersion
 		return nil
 	})
 	if err != nil {
@@ -538,8 +637,15 @@ func issuesToError(issues []core.Issue) error {
 // UpdateFields applies fills with OriginManual and OverwriteAll, all-or-nothing.
 // Computed fields inside a repeatable item are rejected (computed_line).
 func (uc *Usecase) UpdateFields(ctx context.Context, id uuid.UUID, version int, fills []core.Fill) (DeclarationState, error) {
+	filled := make([]core.Path, 0, len(fills))
+	for _, f := range fills {
+		filled = append(filled, f.Path)
+	}
 	var resolved map[core.Path]core.Path
 	st, err := uc.editDeclaration(ctx, id, version, func(e *declarationEdit) error {
+		e.AfterSave = func(tx repositories.Transaction) error {
+			return uc.resolveAnsweredQuestions(ctx, tx, id, e.Doc, filled)
+		}
 		spec := e.Format.Spec()
 		var issues []core.Issue
 		prepared := make([]core.Fill, 0, len(fills))
@@ -757,4 +863,23 @@ func (uc *Usecase) GetSelection(ctx context.Context, declarationId uuid.UUID) ([
 		return nil, err
 	}
 	return uc.selectionRepo.ListSarSelection(ctx, exec, declarationId)
+}
+
+// lastGeneration returns the state of the most recent generate job (jobs are
+// newest first), nil when there is none.
+func (uc *Usecase) lastGeneration(jobs []models.SarGenerationJob) *GenerationState {
+	for _, j := range jobs {
+		if j.Kind != models.SarJobKindGenerate {
+			continue
+		}
+		g := &GenerationState{Status: j.Status, JobId: j.Id, Error: j.Error}
+		if uc.isStale(j) {
+			g.Status = models.SarJobStatusFailed
+			if g.Error == "" {
+				g.Error = "the generation stopped responding"
+			}
+		}
+		return g
+	}
+	return nil
 }
