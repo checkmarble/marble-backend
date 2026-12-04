@@ -1111,6 +1111,26 @@ def apply_precisions(gen, root):
             fail("precisions: %s matches no field (stale entry)" % entry["field"])
 
 
+def build_schema_code_lists(gen, root):
+    """Select the published choices shown for facts that share a broader list."""
+    out = {}
+    for fact, entry in gen.constraints.get("schema_code_lists", {}).items():
+        where = "schema_code_lists[%s]" % fact
+        require_source(entry, where)
+        if set(entry) != {"list", "codes", "source"} or fact in gen.code_lists:
+            fail("%s: expected list, codes and source for a new code list" % where)
+        list_name = entry["list"]
+        nodes = [n for n in walk(root) if n.get("fact") == fact and n["kind"] == "field"]
+        if not nodes or any(n.get("code_list") != list_name or n.get("other_precision") for n in nodes):
+            fail("%s: expected fields using %s without a precision field" % (where, list_name))
+        selected = set(entry["codes"])
+        codes = [c for c in gen.code_lists[list_name].get("codes", []) if c["value"] in selected]
+        if not codes or len(codes) != len(entry["codes"]):
+            fail("%s: codes must be known, distinct and nonempty" % where)
+        out[fact] = {"name": fact, "codes": codes, "source": entry["source"]}
+    return out
+
+
 def expand_rules(gen, index):
     rules = []
     seen = set()
@@ -1262,6 +1282,9 @@ def generate(version):
         "inputs": inputs,
         "defaults": defaults,
     }
+    schema_code_lists = build_schema_code_lists(gen, root)
+    if schema_code_lists:
+        spec["schema_code_lists"] = schema_code_lists
     nodes = [n for n in walk(root) if n["template"] != ""]
     stats = {
         "nodes": len(nodes),

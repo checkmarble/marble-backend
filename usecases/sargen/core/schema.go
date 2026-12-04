@@ -136,23 +136,15 @@ func BuildSchema(spec *Spec) Schema {
 	if spec.Root == nil {
 		return out
 	}
-	used := map[string]bool{}
 	for _, c := range spec.Root.Children {
-		if n, ok := schemaNode(c, used); ok {
+		if n, ok := schemaNode(c, spec, out.CodeLists); ok {
 			out.Sections = append(out.Sections, n)
 		}
-	}
-	for name := range used {
-		list, ok := spec.CodeLists[name]
-		if !ok {
-			continue
-		}
-		out.CodeLists[name] = schemaCodeList(list)
 	}
 	return out
 }
 
-func schemaNode(n *Node, used map[string]bool) (SchemaNode, bool) {
+func schemaNode(n *Node, spec *Spec, codeLists map[string]SchemaCodeList) (SchemaNode, bool) {
 	if n.ExportID {
 		return SchemaNode{}, false
 	}
@@ -176,25 +168,32 @@ func schemaNode(n *Node, used map[string]bool) (SchemaNode, bool) {
 			Children:      []SchemaNode{},
 		}
 		for _, c := range n.Children {
-			if child, ok := schemaNode(c, used); ok {
+			if child, ok := schemaNode(c, spec, codeLists); ok {
 				g.Children = append(g.Children, child)
 			}
 		}
 		return SchemaNode{Group: g}, true
+	}
+	codeList := n.CodeList
+	list, ok := spec.SchemaCodeLists[n.Fact]
+	if ok {
+		codeList = list.Name
+	} else {
+		list, ok = spec.CodeLists[codeList]
+	}
+	if _, exists := codeLists[codeList]; ok && !exists {
+		codeLists[codeList] = schemaCodeList(list)
 	}
 	f := &SchemaFact{
 		Kind: "fact", Key: n.Fact, Label: label, FieldName: n.Name, Description: n.Description,
 		Template: n.Template, Exported: n.Export, Repeatable: n.IsRepeatable(), Min: n.Min, Max: max,
 		Type: schemaType(n.Type), Required: n.Min >= 1, Editable: n.AcceptsManualValue(),
 		Source: schemaSource(n.EffectiveNature()), MinLength: n.MinLength, MaxLength: n.MaxLength,
-		Pattern: n.Pattern, FractionDigits: n.FractionDigits, CodeList: n.CodeList, CodeOrText: n.CodeOrText,
+		Pattern: n.Pattern, FractionDigits: n.FractionDigits, CodeList: codeList, CodeOrText: n.CodeOrText,
 		OtherPrecisionTemplate: n.OtherPrecision, RefTargets: slices.Clone(n.RefTargets), RefOrText: n.RefOrText,
 	}
 	if f.RefTargets == nil {
 		f.RefTargets = []string{}
-	}
-	if n.CodeList != "" {
-		used[n.CodeList] = true
 	}
 	return SchemaNode{Fact: f}, true
 }
