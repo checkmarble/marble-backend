@@ -1,0 +1,108 @@
+package models
+
+import (
+	"time"
+
+	"github.com/cockroachdb/errors"
+	"github.com/google/uuid"
+)
+
+// ErrSarJobAlreadyActive is returned when a generation job is already pending
+// or running for the declaration.
+var ErrSarJobAlreadyActive = errors.Wrap(ConflictError, "a generation is already running for this declaration")
+
+type SarJobKind string
+
+const (
+	SarJobKindGenerate SarJobKind = "generate"
+	SarJobKindReview   SarJobKind = "review"
+)
+
+// SarJobStatus is the status of both jobs and tasks.
+type SarJobStatus string
+
+const (
+	SarJobStatusPending SarJobStatus = "pending"
+	SarJobStatusRunning SarJobStatus = "running"
+	SarJobStatusDone    SarJobStatus = "done"
+	SarJobStatusFailed  SarJobStatus = "failed"
+)
+
+type SarGenerationJob struct {
+	Id            uuid.UUID
+	DeclarationId uuid.UUID
+	Kind          SarJobKind
+	Status        SarJobStatus
+	Input         []byte
+	Error         string
+	CreatedBy     *uuid.UUID
+	// Attempt is the River attempt currently (or last) running the job.
+	Attempt   int
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+type SarGenerationTask struct {
+	Id         uuid.UUID
+	JobId      uuid.UUID
+	Kind       string
+	TargetPath string
+	Input      []byte
+	InputHash  string
+	Status     SarJobStatus
+	Attempts   int
+	Output     []byte
+	Wrote      bool // applying the task changed the document (set when done)
+	Error      string
+	// Trace is not loaded by the task listing (it can be large): use
+	// GetSarGenerationTaskTrace.
+	Trace      []byte
+	StartedAt  *time.Time
+	FinishedAt *time.Time
+}
+
+// SarQuestionKind tells a question to the analyst from a final-review finding.
+type SarQuestionKind string
+
+const (
+	SarQuestionKindQuestion      SarQuestionKind = "question"
+	SarQuestionKindReviewFinding SarQuestionKind = "review_finding"
+)
+
+type SarQuestionStatus string
+
+const (
+	SarQuestionStatusOpen      SarQuestionStatus = "open"
+	SarQuestionStatusResolved  SarQuestionStatus = "resolved"
+	SarQuestionStatusDismissed SarQuestionStatus = "dismissed"
+)
+
+// SarQuestionSeverity grades a question or a finding; empty when not graded.
+type SarQuestionSeverity string
+
+const (
+	// SarQuestionSeverityMajor: a review finding where the declaration would be
+	// false or misleading.
+	SarQuestionSeverityMajor SarQuestionSeverity = "major"
+	// SarQuestionSeverityMinor: a review finding about an imprecision.
+	SarQuestionSeverityMinor SarQuestionSeverity = "minor"
+)
+
+type SarQuestion struct {
+	Id            uuid.UUID
+	DeclarationId uuid.UUID
+	TaskId        *uuid.UUID
+	Kind          SarQuestionKind
+	Severity      SarQuestionSeverity
+	Paths         []string
+	Text          string
+	// Options is the JSON of the proposed answers, decoded by the usecase
+	// (models does not import the sargen core package).
+	Options   []byte
+	Status    SarQuestionStatus
+	CreatedAt time.Time
+	ClosedAt  *time.Time
+	// ClosedBy is the user who closed the question; nil while open or when
+	// the system closed it.
+	ClosedBy *uuid.UUID
+}
