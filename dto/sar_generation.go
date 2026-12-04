@@ -116,6 +116,7 @@ type SarValueDto struct {
 	Computation   *SarComputationDto `json:"computation,omitempty"`
 	TaskId        *uuid.UUID         `json:"task_id,omitempty"`
 	Cleared       bool               `json:"cleared"`
+	HumanValue    bool               `json:"human_value"`
 }
 
 type SarObjectRefDto struct {
@@ -175,7 +176,8 @@ func adaptSarValueDto(v core.Value) SarValueDto {
 		Sources: pure_utils.Map(v.Sources, func(s core.SourceRef) SarSourceRefDto {
 			return SarSourceRefDto{Table: s.Object.Table, ObjectId: s.Object.ObjectID, Field: s.Field, RawValue: s.RawValue}
 		}),
-		Cleared: v.Value == "" && v.Origin == core.OriginManual,
+		Cleared:    v.Value == "" && v.Origin == core.OriginManual,
+		HumanValue: v.Origin == core.OriginManual || v.Reviewed,
 	}
 	if v.Computation != nil {
 		out.Computation = &SarComputationDto{

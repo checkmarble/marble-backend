@@ -365,6 +365,34 @@ class Generator:
                 fail("other_codes: list %s declared twice" % entry["list"])
             lst["other_codes"] = sorted(entry["codes"])
 
+    def apply_code_labels(self):
+        """Replace the labels of an enumeration whose values are bare codes by the
+        meanings the XSD documents (decision in constraints.json)."""
+        seen = set()
+        for entry in self.constraints.get("code_labels", []):
+            unexpected = sorted(set(entry) - {"list", "labels", "source"})
+            if unexpected:
+                fail("code_labels[%s]: unexpected keys %s" % (entry.get("list"), ", ".join(unexpected)))
+            require_source(entry, "code_labels[%s]" % entry.get("list"))
+            lst = self.code_lists.get(entry["list"])
+            if lst is None or lst.get("unavailable"):
+                fail("code_labels: list %s not found or not published" % entry["list"])
+            if entry["list"] in seen:
+                fail("code_labels: list %s declared twice" % entry["list"])
+            seen.add(entry["list"])
+            for name in self.code_lists:
+                if "+" in name and entry["list"] in name.split("+"):
+                    fail("code_labels: list %s is part of the union %s, built before the labels" % (entry["list"], name))
+            if not entry.get("labels"):
+                fail("code_labels: list %s has no label" % entry["list"])
+            published = {c["value"]: c for c in lst["codes"]}
+            for code, label in sorted(entry["labels"].items()):
+                if code not in published:
+                    fail("code_labels: code %r is not in %s (stale entry)" % (code, entry["list"]))
+                if not str(label).strip():
+                    fail("code_labels: empty label for %r in %s" % (code, entry["list"]))
+                published[code]["label"] = label
+
     def merged_list(self, refs):
         """Code list key for a type bound to several references (union, first wins)."""
         if len(refs) == 1:
@@ -992,6 +1020,117 @@ def apply_post(gen, root):
         node["description"] = entry["text"]
 
 
+FACT_KEY_RE = re.compile(r"^[a-z][a-z0-9_]*$")
+FACT_MATCH_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$")
+
+
+def walk_with_ancestors(node, ancestors=()):
+    yield node, ancestors
+    for child in node.get("children", []):
+        for sub in walk_with_ancestors(child, ancestors + (node,)):
+            yield sub
+
+
+def suffix_match(matches, template):
+    """The longest entry of matches that is the template (without its [] markers)
+    or a dot-aligned suffix of it; None when none is."""
+    key = template.replace("[]", "")
+    best = None
+    for match in matches:
+        if key == match or key.endswith("." + match):
+            if best is None or len(match) > len(best):
+                best = match
+    return best
+
+
+def apply_facts(gen, root):
+    """Give every node but the root and the export ids its fact key: the
+    format-agnostic name of what it holds (a group: what it describes; a
+    field: the piece of information). The longest matching suffix wins."""
+    spec = gen.constraints["facts"]
+    require_source(spec, "facts")
+    unexpected = sorted(set(spec) - {"source", "groups", "fields"})
+    if unexpected:
+        fail("facts: unexpected keys %s" % ", ".join(unexpected))
+    tables = {"group": spec["groups"], "field": spec["fields"]}
+    used = {}
+    for kind, table in tables.items():
+        for match, fact in table.items():
+            if not FACT_MATCH_RE.match(match):
+                fail("facts.%ss: invalid match %r (dot-separated names, no [])" % (kind, match))
+            if not FACT_KEY_RE.match(fact):
+                fail("facts.%ss[%s]: invalid fact key %r (snake_case)" % (kind, match, fact))
+            used[(kind, match)] = False
+    for node in walk(root):
+        if node["template"] == "" or node.get("export_id"):
+            continue
+        table = tables[node["kind"]]
+        match = suffix_match(table, node["template"])
+        if match is None:
+            fail("facts: no %s fact for %s" % (node["kind"], node["template"]))
+        node["fact"] = table[match]
+        used[(node["kind"], match)] = True
+    for (kind, match), was_used in sorted(used.items()):
+        if not was_used:
+            fail("facts.%ss: %s matches no node (stale entry)" % (kind, match))
+
+
+def apply_precisions(gen, root):
+    """Link each code field whose list has "other" codes to the free-text field
+    that takes the precision: the nearest field of that name among the
+    children of the field's ancestors, the parent first."""
+    for entry in gen.constraints.get("precisions", []):
+        unexpected = sorted(set(entry) - {"field", "precision", "source"})
+        if unexpected:
+            fail("precisions[%s]: unexpected keys %s" % (entry.get("field"), ", ".join(unexpected)))
+        require_source(entry, "precisions[%s]" % entry.get("field"))
+        matched = False
+        for node, ancestors in walk_with_ancestors(root):
+            if node["kind"] != "field" or suffix_match([entry["field"]], node["template"]) is None:
+                continue
+            matched = True
+            lst = gen.code_lists.get(node.get("code_list", ""))
+            if node.get("type") != "code" or lst is None or not lst.get("other_codes"):
+                fail("precisions: %s is not a code field whose list has other codes" % node["template"])
+            target = None
+            for ancestor in reversed(ancestors):
+                for child in ancestor.get("children", []):
+                    if child["name"] == entry["precision"] and child["kind"] == "field":
+                        target = child
+                        break
+                if target is not None:
+                    break
+            if target is None:
+                fail("precisions: no field %s near %s" % (entry["precision"], node["template"]))
+            if target.get("type") not in ("string", "code"):
+                fail("precisions: %s is not a text field" % target["template"])
+            if "other_precision" in node:
+                fail("precisions: %s declared twice" % node["template"])
+            node["other_precision"] = target["template"]
+        if not matched:
+            fail("precisions: %s matches no field (stale entry)" % entry["field"])
+
+
+def build_schema_code_lists(gen, root):
+    """Select the published choices shown for facts that share a broader list."""
+    out = {}
+    for fact, entry in gen.constraints.get("schema_code_lists", {}).items():
+        where = "schema_code_lists[%s]" % fact
+        require_source(entry, where)
+        if set(entry) != {"list", "codes", "source"} or fact in gen.code_lists:
+            fail("%s: expected list, codes and source for a new code list" % where)
+        list_name = entry["list"]
+        nodes = [n for n in walk(root) if n.get("fact") == fact and n["kind"] == "field"]
+        if not nodes or any(n.get("code_list") != list_name or n.get("other_precision") for n in nodes):
+            fail("%s: expected fields using %s without a precision field" % (where, list_name))
+        selected = set(entry["codes"])
+        codes = [c for c in gen.code_lists[list_name].get("codes", []) if c["value"] in selected]
+        if not codes or len(codes) != len(entry["codes"]):
+            fail("%s: codes must be known, distinct and nonempty" % where)
+        out[fact] = {"name": fact, "codes": codes, "source": entry["source"]}
+    return out
+
+
 def expand_rules(gen, index):
     rules = []
     seen = set()
@@ -1124,6 +1263,9 @@ def generate(version):
 
     gen.apply_unknown_codes()
     gen.apply_other_codes()
+    gen.apply_code_labels()
+    apply_facts(gen, root)
+    apply_precisions(gen, root)
 
     # every referenced code list must exist
     for node in walk(root):
@@ -1140,6 +1282,9 @@ def generate(version):
         "inputs": inputs,
         "defaults": defaults,
     }
+    schema_code_lists = build_schema_code_lists(gen, root)
+    if schema_code_lists:
+        spec["schema_code_lists"] = schema_code_lists
     nodes = [n for n in walk(root) if n["template"] != ""]
     stats = {
         "nodes": len(nodes),

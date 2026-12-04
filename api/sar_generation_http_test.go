@@ -170,6 +170,32 @@ func TestHandleGetSpec_OK(t *testing.T) {
 	assert.NotEmpty(t, codeLists)
 }
 
+func TestHandleGetSchema_OK(t *testing.T) {
+	f := &fakeSarGenerationUsecase{}
+	r := newSarTestRouter(t, f)
+
+	w := doSarRequest(r, http.MethodGet, "/sar-formats/"+sarHTTPFormatKey+"/schema", nil)
+
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	body := sarHTTPDecode(t, w)
+	assert.Equal(t, sarHTTPFormatKey, body["format_key"])
+	sections, ok := body["sections"].([]any)
+	require.True(t, ok, "sections must be an array, got %T", body["sections"])
+	assert.NotEmpty(t, sections)
+	codeLists, ok := body["code_lists"].(map[string]any)
+	require.True(t, ok, "code_lists must be an object, got %T", body["code_lists"])
+	assert.NotEmpty(t, codeLists)
+}
+
+func TestHandleGetSchema_UnknownFormat404(t *testing.T) {
+	f := &fakeSarGenerationUsecase{}
+	r := newSarTestRouter(t, f)
+
+	w := doSarRequest(r, http.MethodGet, "/sar-formats/tracfin:FR:9.9.9/schema", nil)
+
+	assert.Equal(t, http.StatusNotFound, w.Code, w.Body.String())
+}
+
 func TestHandleGetSpec_UnknownFormat404(t *testing.T) {
 	f := &fakeSarGenerationUsecase{}
 	r := newSarTestRouter(t, f)
@@ -344,4 +370,5 @@ func TestRoutes_NoGinConflict(t *testing.T) {
 	assert.True(t, hasRoute(router, http.MethodPost, "/sar-declarations/:id/exports"))
 	assert.True(t, hasRoute(router, http.MethodGet, "/sar-declarations/:id/exports/:export_id/download"))
 	assert.True(t, hasRoute(router, http.MethodGet, "/sar-formats/:format_key/spec"))
+	assert.True(t, hasRoute(router, http.MethodGet, "/sar-formats/:format_key/schema"))
 }
