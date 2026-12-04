@@ -72,6 +72,7 @@ Every node of `root` in `spec.gen.json` (Go: `Node` in `usecases/sargen/core/spe
 | `code_lists.<name>.source` | Where the list comes from | constraints.json `code_list_bindings` (`file ; source`), `inline_code_lists`, `code_exclusions` (appends the excluded codes); union lists: generator |
 | `code_lists.<name>.unknown_code` | Code meaning "unknown", taken when the data say nothing | constraints.json `unknown_codes` |
 | `code_lists.<name>.other_codes` | Codes meaning "other", for which a free-text precision applies (sorted) | constraints.json `other_codes` |
+| `schema_code_lists.<fact>` | Choices shown for a fact that uses a broader format list | constraints.json `schema_code_lists` selects codes from the published list in its original order |
 | `key` | Format key `family`, `country`, `version` | `format` of `manifest.json` (`tracfin:FR:<version>`) |
 | `report_types` | Report types handled | constraints.json `report_types` |
 | `rules` | Expanded form rules | constraints.json `rules` (`for_each_scope` expanded by the generator); `hand_rules` are not in the spec |

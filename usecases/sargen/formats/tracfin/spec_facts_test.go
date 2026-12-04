@@ -93,14 +93,40 @@ func TestSchema_Tracfin(t *testing.T) {
 	assert.False(t, tx.Exported)
 	assert.Nil(t, tx.Max, "unbounded")
 
-	sub := byTemplate["personnes.pm[].lienAutrePp[].typeRelation[].sousCategorieRelation"].Fact
-	assert.Equal(t, "personnes.pm[].lienAutrePp[].typeRelation[].sousCategorieRelationAutre", sub.OtherPrecisionTemplate)
+	categories := 0
+	for _, n := range byTemplate {
+		if n.Fact == nil || n.Fact.Key != "relationship_category" {
+			continue
+		}
+		categories++
+		category := n.Fact
+		prefix := strings.TrimSuffix(category.Template, "categorieRelation")
+		sub := byTemplate[prefix+"sousCategorieRelation"].Fact
+		require.NotNil(t, sub)
+		assert.NotEqual(t, category.CodeList, sub.CodeList)
+		assert.Empty(t, category.OtherPrecisionTemplate)
+		assert.Equal(t, prefix+"sousCategorieRelationAutre", sub.OtherPrecisionTemplate)
+		assert.Empty(t, schema.CodeLists[category.CodeList].OtherCodes)
+		assert.Contains(t, schema.CodeLists[sub.CodeList].OtherCodes, "TLP11")
+		require.Len(t, schema.CodeLists[category.CodeList].Codes, 6)
+		assert.Equal(t, []core.SchemaCode{
+			{Code: "TLP54", Label: "Lien familial"},
+			{Code: "TLP53", Label: "Lien personnel"},
+			{Code: "TLP57", Label: "Economique ou financier"},
+			{Code: "TLP52", Label: "Hiérarchique - capitalistique - statutaire - organisationnel"},
+			{Code: "TLP55", Label: "Technique"},
+			{Code: "TLP56", Label: "Autres"},
+		}, schema.CodeLists[category.CodeList].Codes)
+	}
+	assert.Equal(t, 9, categories)
 
 	sex := schema.CodeLists["liste_ref_sexe.csv"]
 	require.NotNil(t, sex.UnknownCode)
 	assert.Equal(t, "SEX3", *sex.UnknownCode)
 	for name := range schema.CodeLists {
-		assert.Contains(t, s.CodeLists, name)
+		if _, ok := s.SchemaCodeLists[name]; !ok {
+			assert.Contains(t, s.CodeLists, name)
+		}
 	}
 	for _, n := range byTemplate {
 		if n.Fact != nil && n.Fact.CodeList != "" {

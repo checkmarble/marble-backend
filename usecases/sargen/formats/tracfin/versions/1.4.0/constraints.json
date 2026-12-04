@@ -159,6 +159,13 @@
    "source": "financier-v1.4.0.xsd:561-572: RN6 = étranger, RN7 = autre; the register name nomAutreTypeRegistre is required for both (financier-v1.4.0.xsd:1024, 1031, 1323, 1330)"
   }
  ],
+ "schema_code_lists": {
+  "relationship_category": {
+   "list": "liste_ref_relations.csv",
+   "codes": ["TLP54", "TLP53", "TLP57", "TLP52", "TLP55", "TLP56"],
+   "source": "financier-v1.4.0.xsd:647-669 distinguishes categorieRelation from sousCategorieRelation; inputs/referentiels/relationsentrepersonnes.csv lists the six category labels and the detailed subcategory labels together. The schema limits category choices to the six category codes. TLP56 is the category Autres, and only the subcategory has a precision field."
+  }
+ },
  "code_labels": [
   {
    "list": "t_registre",
