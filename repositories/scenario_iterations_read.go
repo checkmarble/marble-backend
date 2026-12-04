@@ -3,6 +3,7 @@ package repositories
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,18 +15,27 @@ import (
 	"github.com/Masterminds/squirrel"
 )
 
-var scenarioIterationCache = expirable.NewLRU[string, models.ScenarioIteration](50, nil, 24*time.Hour)
+// Entries in this cache have a TTL of 5 minutes.
+// Inside a scenario iteration, there are fields that can be mutated even after the scenario iteration
+// has been committed (i.e. is no longer draft, i.e. has a non-nil Version field):
+//   - the scenario's Archived state
+//   - and in each one of the Rules:
+//   - its AiDescription
+//   - its SnoozeGroupId
+//
+// In our current use cases, it's ok if these fields are mutated while cached and if we miss the
+// modifications that happened on them in the past few minutes
+var scenarioIterationCache = expirable.NewLRU[string, models.ScenarioIteration](500, nil, 5*time.Minute)
 
 func (repo *MarbleDbRepository) GetScenarioIteration(
 	ctx context.Context,
 	exec Executor,
 	scenarioIterationId string,
-	useCache bool,
 ) (models.ScenarioIteration, error) {
-	if useCache && repo.withCache {
-		if iteration, ok := scenarioIterationCache.Get(scenarioIterationId); ok {
-			return iteration, nil
-		}
+	_, isTransaction := exec.(Transaction)
+
+	if iteration, ok := scenarioIterationCache.Get(scenarioIterationId); ok {
+		return withClonedRules(iteration), nil
 	}
 
 	if err := validateMarbleDbExecutor(exec); err != nil {
@@ -42,9 +52,27 @@ func (repo *MarbleDbRepository) GetScenarioIteration(
 		return models.ScenarioIteration{}, err
 	}
 
-	scenarioIterationCache.Add(scenarioIterationId, iteration)
+	// If this iteration is not a draft and if we are not in a transaction, we cache the iteration in local LRU:
+	if iteration.Version != nil && !isTransaction {
+		scenarioIterationCache.Add(scenarioIterationId, withClonedRules(iteration))
+	}
 
 	return iteration, nil
+}
+
+// InvalidateScenarioIterationCache drops an iteration from the local cache. To be called once a transaction
+// mutating one of the cached-but-mutable fields (see above) has committed, so that this process stops serving stale data.
+func (repo *MarbleDbRepository) InvalidateScenarioIterationCache(scenarioIterationId string) {
+	scenarioIterationCache.Remove(scenarioIterationId)
+}
+
+// withClonedRules gives the iteration its own Rules backing array. Cached iterations are shared between
+// goroutines, and some callers set fields on Rules elements (e.g. SnoozeGroupId when snoozing a decision)
+// before their transaction commits: without a copy, those writes would race with other readers and survive a rollback.
+// A shallow clone is enough since callers replace fields rather than mutating through the pointers they hold.
+func withClonedRules(iteration models.ScenarioIteration) models.ScenarioIteration {
+	iteration.Rules = slices.Clone(iteration.Rules)
+	return iteration
 }
 
 func (repo *MarbleDbRepository) ListScenarioIterations(

@@ -12,18 +12,16 @@ type SecretKeeper interface {
 }
 
 type MarbleDbRepository struct {
-	withCache           bool
 	similarityThreshold float64
 	oidcSecretsKeeper   SecretKeeper
 }
 
-func NewMarbleDbRepository(withCache bool, similarityThreshold float64, oidcSecretsKeeper ...SecretKeeper) *MarbleDbRepository {
+func NewMarbleDbRepository(similarityThreshold float64, oidcSecretsKeeper ...SecretKeeper) *MarbleDbRepository {
 	if similarityThreshold == 0 {
 		similarityThreshold = models.DEFAULT_SIMILARITY_THRESHOLD
 	}
 
 	repository := &MarbleDbRepository{
-		withCache:           withCache,
 		similarityThreshold: similarityThreshold,
 	}
 	if len(oidcSecretsKeeper) > 0 {
