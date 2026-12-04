@@ -164,6 +164,9 @@ type Spec struct {
 	CodeLists   map[string]CodeList `json:"code_lists,omitempty"`
 	Rules       []Rule              `json:"rules,omitempty"`
 	Inputs      []InputPin          `json:"inputs,omitempty"`
+	// SchemaCodeLists overrides the choices presented for a fact in the schema.
+	// CodeLists still defines the values accepted by the format.
+	SchemaCodeLists map[string]CodeList `json:"schema_code_lists,omitempty"`
 	// Defaults maps a template to the raw value set when a declaration is created.
 	Defaults map[string]string `json:"defaults,omitempty"`
 }
