@@ -15,6 +15,7 @@ import (
 	"github.com/checkmarble/marble-backend/models"
 	"github.com/checkmarble/marble-backend/pure_utils"
 	"github.com/checkmarble/marble-backend/usecases"
+	"github.com/checkmarble/marble-backend/usecases/sargen"
 	"github.com/checkmarble/marble-backend/usecases/sargen/core"
 	"github.com/checkmarble/marble-backend/usecases/sargen/formats"
 	"github.com/checkmarble/marble-backend/utils"
@@ -151,7 +152,11 @@ func handleGetSarOrgSettings(uc usecases.Usecases) gin.HandlerFunc {
 		if presentSarError(c, err) {
 			return
 		}
-		c.JSON(http.StatusOK, dto.AdaptSarOrgSettingsDto(s, issues))
+		ready, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().SettingsReadiness(c.Request.Context(), c.Param("family"), s.Values)
+		if presentSarError(c, err) {
+			return
+		}
+		c.JSON(http.StatusOK, dto.AdaptSarOrgSettingsDto(s, issues, ready))
 	}
 }
 
@@ -165,7 +170,11 @@ func handlePutSarOrgSettings(uc usecases.Usecases) gin.HandlerFunc {
 		if presentSarError(c, err) {
 			return
 		}
-		c.JSON(http.StatusOK, dto.AdaptSarOrgSettingsDto(s, issues))
+		ready, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().SettingsReadiness(c.Request.Context(), c.Param("family"), s.Values)
+		if presentSarError(c, err) {
+			return
+		}
+		c.JSON(http.StatusOK, dto.AdaptSarOrgSettingsDto(s, issues, ready))
 	}
 }
 
@@ -420,5 +429,110 @@ func handleUpdateSarSelection(uc usecases.Usecases) gin.HandlerFunc {
 		st, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().UpdateSelection(c.Request.Context(), id, in.Version,
 			dto.AdaptSarSelectionAdds(in.Add), dto.AdaptSarSelectionRemovals(in.Remove))
 		sarState(c, http.StatusOK, st, err)
+	}
+}
+
+func sarJob(c *gin.Context, j models.SarGenerationJob, err error) {
+	if presentSarError(c, err) {
+		return
+	}
+	c.JSON(http.StatusAccepted, dto.AdaptSarJobDto(j, sargen.GenerationMaxAttempts))
+}
+
+func handleGenerateSar(uc usecases.Usecases) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, ok := sarUuidParam(c, "id")
+		if !ok {
+			return
+		}
+		j, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().StartGeneration(c.Request.Context(), id)
+		sarJob(c, j, err)
+	}
+}
+
+func handleGetSarJob(uc usecases.Usecases) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, ok := sarUuidParam(c, "job_id")
+		if !ok {
+			return
+		}
+		s, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().GetJob(c.Request.Context(), id)
+		if presentSarError(c, err) {
+			return
+		}
+		c.JSON(http.StatusOK, dto.AdaptSarJobStateDto(s))
+	}
+}
+
+func handleResumeSarJob(uc usecases.Usecases) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, ok := sarUuidParam(c, "job_id")
+		if !ok {
+			return
+		}
+		j, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().ResumeJob(c.Request.Context(), id)
+		sarJob(c, j, err)
+	}
+}
+
+func handleStartSarReview(uc usecases.Usecases) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, ok := sarUuidParam(c, "id")
+		if !ok {
+			return
+		}
+		j, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().StartReview(c.Request.Context(), id)
+		sarJob(c, j, err)
+	}
+}
+
+func handleListSarQuestions(uc usecases.Usecases) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, ok := sarUuidParam(c, "id")
+		if !ok {
+			return
+		}
+		qs, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().ListQuestions(c.Request.Context(), id)
+		if presentSarError(c, err) {
+			return
+		}
+		c.JSON(http.StatusOK, pure_utils.Map(qs, dto.AdaptSarQuestionDto))
+	}
+}
+
+// handleChooseSarQuestionOption applies an option of a question. Version
+// contract: choosing an option that writes (including one that adds a list item)
+// bumps the declaration version. Choosing the option that declines an addition,
+// or an addition whose value the list already holds, closes the question as
+// resolved without writing: the response is 200 and keeps the same version, so
+// the client must not expect it to grow. The client still sends the version it
+// saw: a stale one is a 409, like for any option. Unlike dismiss, which takes
+// no version.
+func handleChooseSarQuestionOption(uc usecases.Usecases) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, ok := sarUuidParam(c, "question_id")
+		if !ok {
+			return
+		}
+		var in dto.SarChooseOptionInput
+		if !sarBindJSON(c, &in) {
+			return
+		}
+		st, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().ChooseQuestionOption(c.Request.Context(), id, in.Version, *in.OptionIndex)
+		sarState(c, http.StatusOK, st, err)
+	}
+}
+
+func handleDismissSarQuestion(uc usecases.Usecases) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, ok := sarUuidParam(c, "question_id")
+		if !ok {
+			return
+		}
+		err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().DismissQuestion(c.Request.Context(), id)
+		if presentSarError(c, err) {
+			return
+		}
+		c.Status(http.StatusNoContent)
 	}
 }
