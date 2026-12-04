@@ -175,7 +175,7 @@ func TestResumeJob_GenerateAppliesStartPreconditions(t *testing.T) {
 		t.Helper()
 		require.ErrorIs(t, err, models.BadParameterError)
 		if contains != "" {
-			require.ErrorContains(t, err, contains)
+			require.Contains(t, errorAndIssuePaths(err), contains)
 		}
 		assert.Equal(t, models.SarJobStatusFailed, f.Gen.Jobs[jobId].Status, "the job stays failed")
 		assert.Empty(t, f.Enqueuer.Calls, "nothing is enqueued")
@@ -233,4 +233,51 @@ func TestUpdateSelection_DismissesTheQuestionsOfTheDroppedTasks(t *testing.T) {
 	assert.Equal(t, models.SarQuestionStatusDismissed, f.Gen.Questions[ofTask.Id].Status)
 	assert.Nil(t, f.Gen.Questions[ofTask.Id].ClosedBy, "closed by the system: a resumed job may ask it again")
 	assert.Equal(t, models.SarQuestionStatusOpen, f.Gen.Questions[foreign.Id].Status)
+}
+
+// GetDeclaration exposes the selection freeze with the rule of UpdateSelection:
+// frozen for good once a generate job is done or wrote to the document; an
+// active job only locks it for now, a failed one that wrote nothing does not.
+func TestGetDeclaration_SelectionFrozen(t *testing.T) {
+	frozen := func(t *testing.T, uc *Usecase, f *fakes, declId uuid.UUID) bool {
+		t.Helper()
+		st, err := uc.GetDeclaration(f.Ctx, declId)
+		require.NoError(t, err)
+		return st.SelectionFrozen
+	}
+
+	t.Run("never generated", func(t *testing.T) {
+		uc, f, declId := genReady(t, false)
+		assert.False(t, frozen(t, uc, f, declId))
+	})
+	t.Run("generation running", func(t *testing.T) {
+		uc, f, declId := genReady(t, false)
+		_, err := uc.StartGeneration(f.Ctx, declId)
+		require.NoError(t, err)
+		st, err := uc.GetDeclaration(f.Ctx, declId)
+		require.NoError(t, err)
+		assert.NotNil(t, st.ActiveJobId)
+		assert.False(t, st.SelectionFrozen, "only locked while the job runs")
+	})
+	t.Run("failed, nothing written", func(t *testing.T) {
+		uc, f, declId := genReady(t, false)
+		j, err := uc.StartGeneration(f.Ctx, declId)
+		require.NoError(t, err)
+		f.SeedReadOnlyDoneTask(j.Id, "understanding")
+		genMarkJob(t, f, j.Id, models.SarJobStatusFailed, "boom")
+		assert.False(t, frozen(t, uc, f, declId))
+	})
+	t.Run("failed after a write", func(t *testing.T) {
+		uc, f, declId := genReady(t, false)
+		j, err := uc.StartGeneration(f.Ctx, declId)
+		require.NoError(t, err)
+		f.SeedTask(j.Id, "placement", "personnes", models.SarJobStatusDone, 1, "")
+		genMarkJob(t, f, j.Id, models.SarJobStatusFailed, "boom")
+		assert.True(t, frozen(t, uc, f, declId))
+	})
+	t.Run("generation done", func(t *testing.T) {
+		uc, f, declId := genReady(t, false)
+		f.SeedJob(t, declId, models.SarJobKindGenerate, models.SarJobStatusDone)
+		assert.True(t, frozen(t, uc, f, declId))
+	})
 }
