@@ -31,7 +31,9 @@ func TestBuildTodo_OrdersAndIncludesUnreviewedLowConfidence(t *testing.T) {
 	require.Equal(t, TodoBlocking, todo[0].Severity, "blocking entries come first")
 	require.Equal(t, core.Path("e.block"), todo[0].Paths[0])
 
+	require.Equal(t, "test_block", todo[0].Code)
 	require.Equal(t, TodoLowConfidence, todo[1].Kind)
+	require.Equal(t, TodoCodeLowConfidence, todo[1].Code)
 	require.Equal(t, TodoReview, todo[1].Severity, "unreviewed low-confidence values are review entries")
 	require.Contains(t, todo[1].Paths, core.Path("a.lowUnreviewed"))
 

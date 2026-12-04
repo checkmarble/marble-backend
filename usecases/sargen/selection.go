@@ -71,7 +71,7 @@ func (uc *Usecase) UpdateSelection(ctx context.Context, id uuid.UUID, version in
 	uniqueAdd := make([]SelectionAdd, 0, len(add))
 	for _, a := range add {
 		if removed[a.Ref] {
-			return DeclarationState{}, errors.Wrapf(models.BadParameterError,
+			return DeclarationState{}, models.NewSarErrorf(models.BadParameterError, models.SarCodeInvalidRequest,
 				"object %s/%s cannot be added and removed at the same time", a.Ref.Table, a.Ref.ObjectID)
 		}
 		if seenAdd[a.Ref] {
@@ -94,6 +94,13 @@ func (uc *Usecase) UpdateSelection(ctx context.Context, id uuid.UUID, version in
 
 	if len(add) == 0 && len(remove) == 0 {
 		return uc.buildState(ctx, exec, d) // nothing to change: no version bump
+	}
+
+	// A frozen selection refuses the change anyway: do not pay for the reads of
+	// the additions or of the parent traversal first (the transaction below
+	// checks again, under the lock).
+	if err := uc.refuseIfSelectionFrozen(ctx, exec, id); err != nil {
+		return DeclarationState{}, err
 	}
 
 	// Current selection (read from the database: the frozen copies are never
@@ -190,14 +197,11 @@ func (uc *Usecase) UpdateSelection(ctx context.Context, id uuid.UUID, version in
 		if hasActiveJob(jobs) {
 			return ErrGenerationInProgress
 		}
-		if hasDoneGenerate(jobs) {
-			return ErrSelectionFrozen
-		}
-		generated, err := uc.hasGeneratedTask(ctx, tx, jobs)
+		frozen, err := uc.selectionFrozen(ctx, tx, jobs)
 		if err != nil {
 			return err
 		}
-		if generated {
+		if frozen {
 			return ErrSelectionFrozen
 		}
 		// A failed generation that wrote nothing stays resumable: its tasks, the
@@ -231,6 +235,10 @@ func (uc *Usecase) UpdateSelection(ctx context.Context, id uuid.UUID, version in
 		}
 		if len(newRows) > 0 {
 			if err := uc.selectionRepo.AddSarSelection(ctx, tx, newRows); err != nil {
+				if errors.Is(err, models.ConflictError) {
+					return models.NewSarError(models.ConflictError, models.SarCodeAlreadySelected,
+						"object already selected for this declaration")
+				}
 				return err
 			}
 		}
@@ -302,18 +310,18 @@ func (uc *Usecase) snapshotFor(ctx context.Context, orgId uuid.UUID, c selection
 	}
 
 	if a.ReachedFrom == nil {
-		return row, errors.Wrapf(models.ForbiddenError,
+		return row, models.NewSarErrorf(models.ForbiddenError, models.SarCodeForbidden,
 			"object %s/%s is neither a candidate nor reachable from a selected object", a.Ref.Table, a.Ref.ObjectID)
 	}
 	from := core.ObjectRef{Table: a.ReachedFrom.TableName, ObjectID: a.ReachedFrom.ObjectId}
 	fromData, ok := c.dataOf(from)
 	if !ok {
-		return row, errors.Wrapf(models.ForbiddenError,
+		return row, models.NewSarErrorf(models.ForbiddenError, models.SarCodeForbidden,
 			"source object %s/%s is neither a candidate nor selected", from.Table, from.ObjectID)
 	}
 	link, ok := findLink(c.dataModel, from.Table, a.ReachedFrom.Link)
 	if !ok || link.TargetTable != a.Ref.Table {
-		return row, errors.Wrapf(models.ForbiddenError,
+		return row, models.NewSarErrorf(models.ForbiddenError, models.SarCodeForbidden,
 			"link %q does not lead from %s to %s", a.ReachedFrom.Link, from.Table, a.Ref.Table)
 	}
 	obj, err := uc.readIngested(ctx, orgId, c.dataModel, a.Ref)
@@ -321,7 +329,7 @@ func (uc *Usecase) snapshotFor(ctx context.Context, orgId uuid.UUID, c selection
 		return row, err
 	}
 	if !link.reaches(fromData, obj.Data) {
-		return row, errors.Wrapf(models.ForbiddenError,
+		return row, models.NewSarErrorf(models.ForbiddenError, models.SarCodeForbidden,
 			"object %s/%s is not reachable through link %q", a.Ref.Table, a.Ref.ObjectID, a.ReachedFrom.Link)
 	}
 	row.Snapshot, row.Origin = utcTimes(obj.Data), models.SarOriginKindIngested
@@ -377,7 +385,7 @@ func (uc *Usecase) readIngested(ctx context.Context, orgId uuid.UUID, dm models.
 		return models.ClientObjectDetail{}, err
 	}
 	if len(objs) == 0 {
-		return models.ClientObjectDetail{}, errors.Wrapf(models.NotFoundError,
+		return models.ClientObjectDetail{}, models.NewSarErrorf(models.NotFoundError, models.SarCodeNotFound,
 			"object not found: %s/%s", ref.Table, ref.ObjectID)
 	}
 	return objs[len(objs)-1], nil
