@@ -38,4 +38,5 @@ jobs:
             --ignore github.com/checkmarble \
             --ignore github.com/apache/arrow/go \
             --ignore github.com/jmespath/go-jmespath \
-            --ignore github.com/jackc/pgerrcode
+            --ignore github.com/jackc/pgerrcode \
+            --ignore github.com/segmentio/asm

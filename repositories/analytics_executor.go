@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/Masterminds/squirrel"
+	"github.com/checkmarble/marble-backend/models"
 	"github.com/cockroachdb/errors"
 	"github.com/duckdb/duckdb-go/v2"
 )
@@ -85,6 +86,25 @@ func AnalyticsRawScanStruct[T any](ctx context.Context, exec AnalyticsExecutor, 
 	}
 
 	return results, rows.Err()
+}
+
+// AnalyticsInputError returns a sanitized BadParameterError when the DuckDB error is caused by the query input,
+// nil otherwise. The original message is dropped on purpose: DuckDB errors can expose connection secrets.
+func AnalyticsInputError(err error) error {
+	derr := &duckdb.Error{}
+	if !errors.As(err, &derr) {
+		return nil
+	}
+
+	switch derr.Type {
+	case duckdb.ErrorTypeBinder:
+		return errors.Wrap(models.BadParameterError,
+			"a filter references an unknown field, call get_analytics_dimensions to list the available ones")
+	case duckdb.ErrorTypeConversion, duckdb.ErrorTypeMismatchType:
+		return errors.Wrap(models.BadParameterError, "a filter value does not match the type of its field")
+	}
+
+	return nil
 }
 
 func IsDuckDBNoFilesError(err error) bool {
