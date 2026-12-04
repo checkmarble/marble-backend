@@ -183,6 +183,12 @@ type TaskQueueRepository interface {
 		deliveryId uuid.UUID,
 		scheduledAt time.Time,
 	) error
+	EnqueueWebhookDeliveryReplay(
+		ctx context.Context,
+		tx Transaction,
+		organizationId uuid.UUID,
+		deliveryId uuid.UUID,
+	) error
 	EnqueueTriggerScoreComputation(
 		ctx context.Context,
 		tx Transaction,
@@ -957,6 +963,33 @@ func (r riverRepository) EnqueueWebhookDeliveryAt(
 		"delivery_id", deliveryId,
 		"scheduled_at", scheduledAt,
 		"job_id", res.Job.ID)
+	return nil
+}
+
+func (r riverRepository) EnqueueWebhookDeliveryReplay(
+	ctx context.Context,
+	tx Transaction,
+	organizationId uuid.UUID,
+	deliveryId uuid.UUID,
+) error {
+	res, err := r.client.InsertTx(
+		ctx,
+		tx.RawTx(),
+		models.WebhookDeliveryJobArgs{
+			DeliveryId:   deliveryId,
+			ManualReplay: true,
+		},
+		&river.InsertOpts{
+			Queue:    organizationId.String(),
+			Priority: 4, // Low priority
+		},
+	)
+	if err != nil {
+		return err
+	}
+
+	logger := utils.LoggerFromContext(ctx)
+	logger.DebugContext(ctx, "Enqueued webhook delivery replay task", "delivery_id", deliveryId, "job_id", res.Job.ID)
 	return nil
 }
 

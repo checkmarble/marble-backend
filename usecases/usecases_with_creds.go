@@ -668,6 +668,16 @@ func (usecases *UsecasesWithCreds) NewWebhooksUsecase() webhooks.WebhooksUsecase
 	)
 }
 
+func (usecases *UsecasesWithCreds) NewWebhookDeliveriesUsecase() webhooks.WebhookDeliveriesUsecase {
+	return webhooks.NewWebhookDeliveriesUsecase(
+		security.NewEnforceSecurity(usecases.Credentials),
+		usecases.NewExecutorFactory(),
+		usecases.NewTransactionFactory(),
+		usecases.Repositories.MarbleDbRepository,
+		usecases.Repositories.TaskQueueRepository,
+	)
+}
+
 func (usecases *UsecasesWithCreds) NewRuleSnoozeUsecase() RuleSnoozeUsecase {
 	return NewRuleSnoozeUsecase(
 		usecases.Repositories.MarbleDbRepository,

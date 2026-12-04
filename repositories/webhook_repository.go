@@ -276,6 +276,7 @@ func (repo *MarbleDbRepository) CreateWebhookDelivery(ctx context.Context, exec 
 			"webhook_id",
 			"status",
 			"attempts",
+			"url",
 		).
 		Values(
 			delivery.Id,
@@ -283,6 +284,7 @@ func (repo *MarbleDbRepository) CreateWebhookDelivery(ctx context.Context, exec 
 			delivery.WebhookId,
 			delivery.Status,
 			delivery.Attempts,
+			delivery.Url,
 		)
 
 	return ExecBuilder(ctx, exec, query)
@@ -321,46 +323,98 @@ func (repo *MarbleDbRepository) WebhookDeliveryExists(ctx context.Context, exec 
 	return true, nil
 }
 
-func (repo *MarbleDbRepository) UpdateWebhookDeliverySuccess(ctx context.Context, exec Executor, id uuid.UUID, responseStatus int) error {
+// UpdateWebhookDeliveryResult persists the outcome of a delivery attempt exactly as given (nil values are stored as NULL).
+func (repo *MarbleDbRepository) UpdateWebhookDeliveryResult(ctx context.Context, exec Executor, id uuid.UUID, result models.WebhookDeliveryResult) error {
 	query := NewQueryBuilder().
 		Update(dbmodels.TABLE_WEBHOOK_DELIVERIES).
-		Set("status", models.WebhookDeliveryStatusSuccess).
-		Set("last_response_status", responseStatus).
-		Set("updated_at", time.Now()).
+		Set("status", result.Status).
+		Set("attempts", result.Attempts).
+		Set("url", result.Url).
+		Set("last_error", result.LastError).
+		Set("last_response_status", result.LastResponseStatus).
+		Set("next_retry_at", result.NextRetryAt).
+		Set("updated_at", squirrel.Expr("NOW()")).
 		Where(squirrel.Eq{"id": id})
 
 	return ExecBuilder(ctx, exec, query)
 }
 
-func (repo *MarbleDbRepository) UpdateWebhookDeliveryFailed(ctx context.Context, exec Executor, id uuid.UUID, errMsg string, responseStatus *int) error {
-	builder := NewQueryBuilder().
-		Update(dbmodels.TABLE_WEBHOOK_DELIVERIES).
-		Set("status", models.WebhookDeliveryStatusFailed).
-		Set("last_error", errMsg).
-		Set("updated_at", time.Now()).
-		Where(squirrel.Eq{"id": id})
-
-	if responseStatus != nil {
-		builder = builder.Set("last_response_status", *responseStatus)
-	}
-
-	return ExecBuilder(ctx, exec, builder)
+func webhookDeliveriesJoinedQuery(columns ...string) squirrel.SelectBuilder {
+	return NewQueryBuilder().
+		Select(columns...).
+		From(dbmodels.TABLE_WEBHOOK_EVENTS_V2 + " e").
+		Join(dbmodels.TABLE_WEBHOOK_DELIVERIES + " d ON d.webhook_event_id = e.id")
 }
 
-func (repo *MarbleDbRepository) UpdateWebhookDeliveryAttempt(ctx context.Context, exec Executor, id uuid.UUID, errMsg string, responseStatus *int, attempts int, nextRetryAt time.Time) error {
-	builder := NewQueryBuilder().
-		Update(dbmodels.TABLE_WEBHOOK_DELIVERIES).
-		Set("attempts", attempts).
-		Set("last_error", errMsg).
-		Set("next_retry_at", nextRetryAt).
-		Set("updated_at", time.Now()).
-		Where(squirrel.Eq{"id": id})
+// ListWebhookDeliveries lists the deliveries of an organization, newest event first, without the event payloads.
+// The caller is expected to ask for limit+1 rows to detect a next page.
+func (repo *MarbleDbRepository) ListWebhookDeliveries(ctx context.Context, exec Executor, filters models.WebhookDeliveryFilters) ([]models.WebhookDeliveryWithEvent, error) {
+	query := webhookDeliveriesJoinedQuery(dbmodels.WebhookDeliveryWithEventFields(false)...).
+		Where(squirrel.Eq{"e.organization_id": filters.OrganizationId}).
+		Where(squirrel.GtOrEq{"e.created_at": filters.From}).
+		Where(squirrel.Lt{"e.created_at": filters.To}).
+		OrderBy("e.created_at DESC", "d.id DESC").
+		Limit(uint64(filters.Limit))
 
-	if responseStatus != nil {
-		builder = builder.Set("last_response_status", *responseStatus)
+	if filters.Status != nil {
+		query = query.Where(squirrel.Eq{"d.status": string(*filters.Status)})
+	}
+	if filters.WebhookId != nil {
+		query = query.Where(squirrel.Eq{"d.webhook_id": *filters.WebhookId})
+	}
+	if filters.EventType != nil {
+		query = query.Where(squirrel.Eq{"e.event_type": *filters.EventType})
 	}
 
-	return ExecBuilder(ctx, exec, builder)
+	if filters.After != nil {
+		cursorQuery := webhookDeliveriesJoinedQuery("e.created_at").
+			Where(squirrel.Eq{"d.id": *filters.After}).
+			Where(squirrel.Eq{"e.organization_id": filters.OrganizationId})
+		sql, args, err := cursorQuery.ToSql()
+		if err != nil {
+			return nil, errors.Wrap(err, "error building cursor query")
+		}
+		var cursorEventCreatedAt time.Time
+		if err := exec.QueryRow(ctx, sql, args...).Scan(&cursorEventCreatedAt); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil, errors.Wrap(models.BadParameterError, "invalid cursor")
+			}
+			return nil, errors.Wrap(err, "error reading delivery cursor")
+		}
+		query = query.Where("(e.created_at, d.id) < (?, ?)", cursorEventCreatedAt, *filters.After)
+	}
+
+	return SqlToListOfModels(ctx, exec, query, dbmodels.AdaptWebhookDeliveryWithEvent)
+}
+
+// GetWebhookDeliveryWithEvent returns a delivery with its event, payload included.
+// It does not check the organization: the caller must compare Event.OrganizationId.
+func (repo *MarbleDbRepository) GetWebhookDeliveryWithEvent(ctx context.Context, exec Executor, id uuid.UUID) (models.WebhookDeliveryWithEvent, error) {
+	query := webhookDeliveriesJoinedQuery(dbmodels.WebhookDeliveryWithEventFields(true)...).Where(squirrel.Eq{"d.id": id})
+
+	return SqlToModel(ctx, exec, query, dbmodels.AdaptWebhookDeliveryWithEvent)
+}
+
+// ResetWebhookDeliveryForReplay puts a non-pending delivery back to pending so the worker picks it up again.
+// It returns false when the delivery does not exist or is already pending.
+func (repo *MarbleDbRepository) ResetWebhookDeliveryForReplay(ctx context.Context, exec Executor, id uuid.UUID) (bool, error) {
+	sql, args, err := NewQueryBuilder().
+		Update(dbmodels.TABLE_WEBHOOK_DELIVERIES).
+		Set("status", string(models.WebhookDeliveryStatusPending)).
+		Set("next_retry_at", nil).
+		Set("updated_at", squirrel.Expr("NOW()")).
+		Where(squirrel.Eq{"id": id}).
+		Where(squirrel.NotEq{"status": string(models.WebhookDeliveryStatusPending)}).
+		ToSql()
+	if err != nil {
+		return false, errors.Wrap(err, "error building query")
+	}
+
+	tag, err := exec.Exec(ctx, sql, args...)
+	if err != nil {
+		return false, errors.Wrap(err, "error resetting webhook delivery")
+	}
+	return tag.RowsAffected() > 0, nil
 }
 
 // Cleanup methods

@@ -118,6 +118,7 @@ type DBWebhookDelivery struct {
 	WebhookId          uuid.UUID          `db:"webhook_id"`
 	Status             string             `db:"status"`
 	Attempts           int                `db:"attempts"`
+	Url                pgtype.Text        `db:"url"`
 	NextRetryAt        pgtype.Timestamptz `db:"next_retry_at"`
 	LastError          pgtype.Text        `db:"last_error"`
 	LastResponseStatus pgtype.Int4        `db:"last_response_status"`
@@ -140,6 +141,9 @@ func AdaptWebhookDelivery(db DBWebhookDelivery) (models.WebhookDelivery, error) 
 		UpdatedAt:      db.UpdatedAt,
 	}
 
+	if db.Url.Valid {
+		delivery.Url = &db.Url.String
+	}
 	if db.NextRetryAt.Valid {
 		delivery.NextRetryAt = &db.NextRetryAt.Time
 	}
@@ -151,4 +155,50 @@ func AdaptWebhookDelivery(db DBWebhookDelivery) (models.WebhookDelivery, error) 
 	}
 
 	return delivery, nil
+}
+
+// DBWebhookDeliveryWithEvent is a delivery row joined with the columns of its event (aliased "e" in queries).
+// The delivery columns are selected with the "d." prefix. EventData is NULL when the query does not select the payload.
+type DBWebhookDeliveryWithEvent struct {
+	DBWebhookDelivery
+	EventOrganizationId uuid.UUID `db:"organization_id"`
+	EventType           string    `db:"event_type"`
+	EventApiVersion     string    `db:"api_version"`
+	EventCreatedAt      time.Time `db:"event_created_at"`
+	EventData           []byte    `db:"event_data"`
+}
+
+// WebhookDeliveryWithEventFields returns the select columns for a delivery joined to its event ("d" and "e" aliases).
+// The event payload is only selected when withPayload is true, otherwise event_data is NULL.
+func WebhookDeliveryWithEventFields(withPayload bool) []string {
+	eventData := "NULL::bytea AS event_data"
+	if withPayload {
+		eventData = "e.event_data"
+	}
+	return append(
+		utils.ColumnList[DBWebhookDelivery]("d"),
+		"e.organization_id",
+		"e.event_type",
+		"e.api_version",
+		"e.created_at AS event_created_at",
+		eventData,
+	)
+}
+
+func AdaptWebhookDeliveryWithEvent(db DBWebhookDeliveryWithEvent) (models.WebhookDeliveryWithEvent, error) {
+	delivery, err := AdaptWebhookDelivery(db.DBWebhookDelivery)
+	if err != nil {
+		return models.WebhookDeliveryWithEvent{}, err
+	}
+	return models.WebhookDeliveryWithEvent{
+		Delivery: delivery,
+		Event: models.WebhookEventV2{
+			Id:             db.WebhookEventId,
+			OrganizationId: db.EventOrganizationId,
+			EventType:      db.EventType,
+			ApiVersion:     db.EventApiVersion,
+			EventData:      db.EventData,
+			CreatedAt:      db.EventCreatedAt,
+		},
+	}, nil
 }

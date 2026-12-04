@@ -271,7 +271,8 @@ func (WebhookDispatchJobArgs) Kind() string { return "webhook_dispatch" }
 
 // WebhookDeliveryJobArgs - Stage 2: Per-endpoint delivery
 type WebhookDeliveryJobArgs struct {
-	DeliveryId uuid.UUID `json:"delivery_id"`
+	DeliveryId   uuid.UUID `json:"delivery_id"`
+	ManualReplay bool      `json:"manual_replay,omitempty"`
 }
 
 func (WebhookDeliveryJobArgs) Kind() string { return "webhook_delivery" }

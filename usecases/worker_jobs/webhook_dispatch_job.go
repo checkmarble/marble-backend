@@ -116,6 +116,7 @@ func (w *WebhookDispatchWorker) Work(ctx context.Context, job *river.Job[models.
 				WebhookId:      webhook.Id,
 				Status:         models.WebhookDeliveryStatusPending,
 				Attempts:       0,
+				Url:            utils.Ptr(webhook.Url),
 			}
 
 			if err := w.webhookRepository.CreateWebhookDelivery(ctx, tx, delivery); err != nil {
