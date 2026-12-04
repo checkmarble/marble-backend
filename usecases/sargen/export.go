@@ -18,6 +18,9 @@ import (
 	"github.com/checkmarble/marble-backend/utils"
 )
 
+// CodeQuestionOpen is the issue code of a blocking question still open at export.
+const CodeQuestionOpen = "question_open"
+
 // Export refuses (BadParameterError) when a blocking issue remains or the
 // format version is retired; a deprecated version still exports. The
 // declaration row is locked (FOR UPDATE) so that the exported document is
@@ -63,6 +66,21 @@ func (uc *Usecase) Export(ctx context.Context, id uuid.UUID, version int) (model
 		for _, i := range issues {
 			if i.Blocks() {
 				blocking = append(blocking, i)
+			}
+		}
+		// A question the format marked blocking keeps the export closed until it is
+		// answered: it is reported like a blocking issue, on its first path.
+		open, err := uc.generation.ListSarQuestions(ctx, tx, id, models.SarQuestionStatusOpen)
+		if err != nil {
+			return err
+		}
+		for _, q := range open {
+			if q.Kind == models.SarQuestionKindQuestion && q.Severity == models.SarQuestionSeverityBlocking {
+				path := core.Path("")
+				if len(q.Paths) > 0 {
+					path = core.Path(q.Paths[0])
+				}
+				blocking = append(blocking, core.Issue{Path: path, Code: CodeQuestionOpen, Severity: core.SeverityBlocking, Message: q.Text})
 			}
 		}
 		if len(blocking) > 0 {
