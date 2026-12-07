@@ -2,6 +2,7 @@ package repositories
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/Masterminds/squirrel"
@@ -310,6 +311,10 @@ func (repo *MarbleDbRepository) GetWebhookDelivery(ctx context.Context, exec Exe
 func (repo *MarbleDbRepository) ListWebhookDeliveries(ctx context.Context, exec Executor, orgId uuid.UUID,
 	filters models.WebhookDeliveryFilters, offsetId *uuid.UUID, limit int,
 ) ([]models.WebhookDelivery, error) {
+	if limit <= 0 {
+		return nil, errors.Wrap(models.BadParameterError, "invalid limit")
+	}
+
 	builder := NewQueryBuilder().
 		Select(dbmodels.WebhookDeliveryFields...).
 		From(dbmodels.TABLE_WEBHOOK_DELIVERIES).
@@ -319,7 +324,15 @@ func (repo *MarbleDbRepository) ListWebhookDeliveries(ctx context.Context, exec 
 		Limit(uint64(limit))
 
 	if filters.Status != nil {
-		builder = builder.Where(squirrel.Eq{"status": *filters.Status})
+		switch *filters.Status {
+		case models.WebhookDeliveryStatusPending, models.WebhookDeliveryStatusSuccess, models.WebhookDeliveryStatusFailed:
+		default:
+			return nil, errors.Wrap(models.BadParameterError, "invalid status")
+		}
+		// Emitted as a literal, not a bind parameter: with prepared statements Postgres can pick a generic plan
+		// where "status = $n" cannot use the partial index on status IN ('pending','failed').
+		// The value is validated against the enum above, so this is injection-safe.
+		builder = builder.Where(squirrel.Expr(fmt.Sprintf("status = '%s'", *filters.Status)))
 	}
 	if filters.WebhookId != nil {
 		builder = builder.Where(squirrel.Eq{"webhook_id": *filters.WebhookId})
@@ -371,11 +384,7 @@ type dbWebhookDeliveryWithEvent struct {
 // GetWebhookDeliveryWithEvent returns a delivery and the payload of its event.
 func (repo *MarbleDbRepository) GetWebhookDeliveryWithEvent(ctx context.Context, exec Executor, id uuid.UUID,
 ) (models.WebhookDelivery, []byte, error) {
-	columns := make([]string, 0, len(dbmodels.WebhookDeliveryFields)+1)
-	for _, f := range dbmodels.WebhookDeliveryFields {
-		columns = append(columns, "d."+f)
-	}
-	columns = append(columns, "e.event_data")
+	columns := append(columnsNames("d", dbmodels.WebhookDeliveryFields), "e.event_data")
 
 	query := NewQueryBuilder().
 		Select(columns...).

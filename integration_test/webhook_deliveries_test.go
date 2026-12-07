@@ -310,6 +310,21 @@ func TestListWebhookDeliveries_Filters(t *testing.T) {
 		assert.Equal(t, []uuid.UUID{d2, d4, d5}, deliveryIds(deliveries))
 	})
 
+	t.Run("invalid status", func(t *testing.T) {
+		status := models.WebhookDeliveryStatus("x' OR '1'='1")
+		f := filters
+		f.Status = &status
+		_, err := repo.ListWebhookDeliveries(bg, exec, orgId, f, nil, 50)
+		require.Error(t, err)
+		assert.True(t, errors.Is(err, models.BadParameterError), "got: %v", err)
+	})
+
+	t.Run("invalid limit", func(t *testing.T) {
+		_, err := repo.ListWebhookDeliveries(bg, exec, orgId, filters, nil, 0)
+		require.Error(t, err)
+		assert.True(t, errors.Is(err, models.BadParameterError), "got: %v", err)
+	})
+
 	t.Run("webhook id", func(t *testing.T) {
 		f := filters
 		f.WebhookId = &webhookA
@@ -489,4 +504,52 @@ func TestGetWebhookDeliveryWithEvent_NotFound(t *testing.T) {
 	_, _, err := repo.GetWebhookDeliveryWithEvent(bg, exec, uuid.New())
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, models.NotFoundError), "got: %v", err)
+}
+
+func TestListWebhookDeliveries_PaginationWithStatusFilter(t *testing.T) {
+	bg := context.Background()
+	orgId, webhookId := seedWebhookOrg(t)
+	exec := testUsecases.NewExecutorFactory().NewExecutor()
+	repo := testUsecases.Repositories.MarbleDbRepository
+
+	base := time.Now().Add(-48 * time.Hour).Truncate(time.Second)
+	status := models.WebhookDeliveryStatusFailed
+	filters := models.WebhookDeliveryFilters{From: base.Add(-time.Hour), To: base.Add(time.Hour), Status: &status}
+
+	var failed []uuid.UUID
+	for i := 0; i < 5; i++ {
+		failed = append(failed, seedDelivery(t, orgId, webhookId, "failed", "decision.created", base.Add(-time.Duration(i)*time.Minute)))
+		seedDelivery(t, orgId, webhookId, "success", "decision.created", base.Add(-time.Duration(i)*time.Minute))
+	}
+
+	var walked []uuid.UUID
+	var offsetId *uuid.UUID
+	for pages := 0; pages < 10; pages++ {
+		page, err := repo.ListWebhookDeliveries(bg, exec, orgId, filters, offsetId, 2)
+		require.NoError(t, err)
+		walked = append(walked, deliveryIds(page)...)
+		if len(page) < 2 {
+			break
+		}
+		last := page[len(page)-1].Id
+		offsetId = &last
+	}
+	assert.Equal(t, failed, walked)
+}
+
+func TestListWebhookDeliveries_OffsetOlderThanFrom(t *testing.T) {
+	bg := context.Background()
+	orgId, webhookId := seedWebhookOrg(t)
+	exec := testUsecases.NewExecutorFactory().NewExecutor()
+	repo := testUsecases.Repositories.MarbleDbRepository
+
+	base := time.Now().Add(-48 * time.Hour).Truncate(time.Second)
+	filters := models.WebhookDeliveryFilters{From: base.Add(-time.Hour), To: base.Add(time.Hour)}
+
+	seedDelivery(t, orgId, webhookId, "success", "decision.created", base)
+	old := seedDelivery(t, orgId, webhookId, "success", "decision.created", base.Add(-3*time.Hour))
+
+	deliveries, err := repo.ListWebhookDeliveries(bg, exec, orgId, filters, &old, 50)
+	require.NoError(t, err)
+	assert.Empty(t, deliveries)
 }
