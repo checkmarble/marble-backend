@@ -113,7 +113,7 @@ func TestWebhookDeliveryRoutesDoNotConflictWithWebhookId(t *testing.T) {
 	marker := func(name string) gin.HandlerFunc {
 		return func(c *gin.Context) { c.String(http.StatusOK, name) }
 	}
-	// Same registration order as routes.go.
+	// Gin gives static segments precedence over params whatever the registration order.
 	router.GET("/webhooks/deliveries", marker("list"))
 	router.GET("/webhooks/deliveries/:delivery_id", marker("detail"))
 	router.GET("/webhooks/:webhook_id", marker("webhook"))
