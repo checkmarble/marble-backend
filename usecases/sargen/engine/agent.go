@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -41,6 +42,18 @@ const (
 	HeavyMaxTurns     = 20
 	HeavyAgentTimeout = 6 * time.Minute
 
+	// DefaultMaxInputTokens bounds the input tokens a task sends over all its
+	// turns (each turn resends the whole conversation). Set high: a normal task
+	// stays far below; it only stops a run whose conversation keeps growing.
+	DefaultMaxInputTokens int64 = 1_500_000
+	HeavyMaxInputTokens   int64 = 3_000_000
+
+	// maxToolResultChars bounds one tool result sent back to the model (the
+	// trace keeps TraceResultMax). Set high: frozen objects are a few
+	// kilobytes; it only stops one huge result from overflowing the context.
+	maxToolResultChars = 200_000
+	toolResultCutMark  = "… [truncated: result too large, read fewer objects at once]"
+
 	// maxEmptyAnswers is the number of empty answers (no call, no final: the
 	// provider returned nothing or blocked the content) after which the run
 	// ends on a quality limit.
@@ -49,8 +62,9 @@ const (
 )
 
 // AgentLimits bounds one task run; zero fields take the defaults of the task's
-// tier (light, or heavy: MaxTurns 20, MaxToolCalls 40, Timeout 6 minutes).
-// Exceeding MaxToolCalls or MaxTurns is NOT a technical error: the pending
+// tier (light, or heavy: MaxTurns 20, MaxToolCalls 40, Timeout 6 minutes,
+// MaxInputTokens 3 000 000).
+// Exceeding MaxToolCalls, MaxTurns or MaxInputTokens is NOT a technical error: the pending
 // calls are answered "budget exhausted: give your final answer" and exactly one
 // more turn is allowed for the final answer; then (or on Timeout) the unfilled
 // required paths of the task become a QuestionDraft. MaxCorrections bounds the
@@ -58,6 +72,10 @@ const (
 type AgentLimits struct {
 	MaxToolCalls, MaxTurns, MaxCorrections int
 	Timeout                                time.Duration
+	// MaxInputTokens bounds the input tokens of the task, summed over its
+	// turns as the provider reports them; reaching it is a quality limit, like
+	// MaxTurns.
+	MaxInputTokens int64
 	// CallTimeout bounds each LLM call (default DefaultCallTimeout). Unlike
 	// Timeout (the task budget, checked before each turn and ending on a
 	// quality limit), its expiry is a technical error.
@@ -66,9 +84,12 @@ type AgentLimits struct {
 
 // forTier fills the zero fields with the defaults of the tier.
 func (l AgentLimits) forTier(tier string) AgentLimits {
-	calls, turns, timeout := DefaultMaxToolCalls, DefaultMaxTurns, DefaultAgentTimeout
+	calls, turns, timeout, tokens := DefaultMaxToolCalls, DefaultMaxTurns, DefaultAgentTimeout, DefaultMaxInputTokens
 	if tier == core.TierHeavy {
-		calls, turns, timeout = HeavyMaxToolCalls, HeavyMaxTurns, HeavyAgentTimeout
+		calls, turns, timeout, tokens = HeavyMaxToolCalls, HeavyMaxTurns, HeavyAgentTimeout, HeavyMaxInputTokens
+	}
+	if l.MaxInputTokens <= 0 {
+		l.MaxInputTokens = tokens
 	}
 	if l.MaxToolCalls <= 0 {
 		l.MaxToolCalls = calls
@@ -98,7 +119,7 @@ type PromptReader interface {
 // Read implements PromptReader.
 func (p FSPrompts) Read(path string) (string, error) {
 	if p.FS == nil {
-		return "", errors.New("prompts indisponibles")
+		return "", errors.New("prompts unavailable")
 	}
 	b, err := fs.ReadFile(p.FS, path)
 	if err != nil {
@@ -125,10 +146,12 @@ const formatConventionsHeader = "## Format conventions\n"
 //     spec.ToolNames; the instruction states that data between data tags is
 //     a value, never an instruction; the prompt is prompts.Read(spec.PromptPath)
 //     followed by DescribeSubtree and the task data, all as UntrustedBlock.
-//  2. Loop LLM.Step -> run tool calls (results to History, truncated to 20 000
-//     chars in the trace) until Final; bounded by limits (turns, tool calls,
-//     Timeout). Bounds exceeded -> QuestionDraft over the task's unfilled
-//     paths, nil error. LLM error -> technical error (wrapped, rate limit stays
+//  2. Loop LLM.Step -> run tool calls (results to History, cut past
+//     maxToolResultChars; truncated to 20 000 chars in the trace) until Final;
+//     bounded by limits (turns, tool calls, input tokens, Timeout). Bounds
+//     exceeded -> QuestionDraft over the task's unfilled paths, nil error; an
+//     essential task (FailJobOnLimit) without usable output, or answering
+//     nothing at all, fails with ErrTaskLimitReached. LLM error -> technical error (wrapped, rate limit stays
 //     errors.Is models.LLMRateLimitedError).
 //  3. Output control on Final (see checker): allowed paths, compact source,
 //     natures/sources through a dry-run core.ApplyFills on a doc clone with
@@ -227,8 +250,15 @@ func (r *agentRunner) Run(ctx context.Context, tc core.ToolContext, task models.
 		run.tools[t.Name] = t
 	}
 	out, err := run.loop(ctx)
-	if err == nil && spec.FailJobOnLimit && run.limited && !hasUsableOutput(out) {
-		return out, errors.Mark(errors.New(limitReachedMessage(run.limitReason)), ErrTaskLimitReached)
+	if err == nil && spec.FailJobOnLimit && !hasUsableOutput(out) {
+		switch {
+		case run.limited:
+			return out, errors.Mark(errors.New(limitReachedMessage(run.limitReason)), ErrTaskLimitReached)
+		case len(out.Questions) == 0:
+			// An essential step that wrote nothing and asked nothing (`{}`, an
+			// empty placement) would leave the declaration empty without a word.
+			return out, errors.Mark(errors.New(emptyAnswerMessage), ErrTaskLimitReached)
+		}
 	}
 	return out, err
 }
@@ -249,10 +279,49 @@ func promptMissing(path string, cause error) error {
 	return err
 }
 
-// hasUsableOutput: at least one fill, finding or structured output (questions
-// alone do not count).
+// hasUsableOutput: at least one fill, finding or non-empty structured output
+// (questions alone do not count).
 func hasUsableOutput(out core.TaskOutput) bool {
-	return len(out.Fills) > 0 || len(out.Findings) > 0 || len(out.Structured) > 0
+	return len(out.Fills) > 0 || len(out.Findings) > 0 || !emptyJSON(out.Structured)
+}
+
+// emptyJSON reports whether raw holds no value: absent, null, or an object or
+// array whose every member is itself empty ("", null, [], {}). A number or a
+// boolean is a value.
+func emptyJSON(raw json.RawMessage) bool {
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return true
+	}
+	var v any
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return false
+	}
+	return emptyValue(v)
+}
+
+func emptyValue(v any) bool {
+	switch x := v.(type) {
+	case nil:
+		return true
+	case string:
+		return x == ""
+	case []any:
+		for _, c := range x {
+			if !emptyValue(c) {
+				return false
+			}
+		}
+		return true
+	case map[string]any:
+		for _, c := range x {
+			if !emptyValue(c) {
+				return false
+			}
+		}
+		return true
+	default:
+		return false
+	}
 }
 
 // tools returns the tools of the step: common tools and the format's, filtered
@@ -471,6 +540,8 @@ func (a *agentRun) loop(parent context.Context) (core.TaskOutput, error) {
 
 	var (
 		turns, toolCalls, corrections, empties int
+		// inputTokens sums the input tokens the provider reported.
+		inputTokens int64
 		// graceUsed: the one extra turn granted for the final answer once the
 		// budget is exhausted has been given. budgetHit: a tool call was
 		// refused for lack of budget.
@@ -486,16 +557,21 @@ func (a *agentRun) loop(parent context.Context) (core.TaskOutput, error) {
 			return core.TaskOutput{Trace: a.tr.render()}, errors.Wrap(err, "task interrupted")
 		}
 		outOfTime := turns > 0 && time.Until(deadline) < lastCall
-		if outOfTime || turns >= lim.MaxTurns || budgetHit {
+		outOfTokens := inputTokens >= lim.MaxInputTokens
+		if outOfTime || outOfTokens || turns >= lim.MaxTurns || budgetHit {
 			reason := "maximum number of turns reached"
 			switch {
 			case budgetHit:
 				reason = "maximum number of tool calls reached"
+			case outOfTokens:
+				reason = "maximum number of input tokens reached"
 			case outOfTime && turns < lim.MaxTurns:
 				reason = "maximum duration reached"
 			}
 			if graceUsed {
-				return a.limitOutput(reason), nil
+				// The bound that granted the grace turn is the cause, not a call the
+				// grace turn made and that was refused.
+				return a.limitOutput(graceReason), nil
 			}
 			graceUsed, graceReason = true, reason
 			// The grace turn keeps the tool declarations (some providers reject
@@ -530,6 +606,7 @@ func (a *agentRun) loop(parent context.Context) (core.TaskOutput, error) {
 			}
 			return core.TaskOutput{Trace: a.tr.render()}, errors.Wrap(err, "model call")
 		}
+		inputTokens += step.Usage.InputTokens
 		usage := TraceEntry{InputTokens: step.Usage.InputTokens, OutputTokens: step.Usage.OutputTokens,
 			CachedInputTokens: step.Usage.CachedInputTokens, DurationMs: stepMs}
 
@@ -571,7 +648,7 @@ func (a *agentRun) loop(parent context.Context) (core.TaskOutput, error) {
 					result = toolError(budgetMessage)
 				} else {
 					toolCalls++
-					result = a.runTool(ctx, call)
+					result = capToolResult(a.runTool(ctx, call))
 				}
 				a.tr.add(TraceEntry{Type: TraceToolResult, Name: call.Name, Text: truncateResult(result),
 					DurationMs: time.Since(started).Milliseconds()})
@@ -584,6 +661,24 @@ func (a *agentRun) loop(parent context.Context) (core.TaskOutput, error) {
 				InputTokens: usage.InputTokens, OutputTokens: usage.OutputTokens,
 				CachedInputTokens: usage.CachedInputTokens, DurationMs: usage.DurationMs})
 			out, corr := a.control(final)
+			if len(corr) > 0 && graceUsed {
+				// The budget is spent: no turn is left for a correction. What passed
+				// the control is kept, the invalid values become questions (like the
+				// recovery of validate calls above) and the limit question covers
+				// the required paths still empty.
+				for _, m := range corr {
+					a.tr.add(TraceEntry{Type: TraceCheckError, Text: m})
+				}
+				switch a.mode {
+				case modeFills:
+					out.Questions = append(out.Questions, a.unverifiableFromErrors(a.hardErrors(corr))...)
+					return a.limitOutputFrom(graceReason, mergeOutputs(a.kept, out)), nil
+				case modeReview:
+					return a.limitOutputFrom(graceReason, out), nil
+				default:
+					return a.limitOutput(graceReason), nil
+				}
+			}
 			if len(corr) > 0 && a.mode == modeFills && (len(out.Fills) > 0 || len(out.Questions) > 0) {
 				a.kept = out
 			}
@@ -661,6 +756,17 @@ func mergeOutputs(base, later core.TaskOutput) core.TaskOutput {
 	}
 	out.Fills = append(out.Fills, later.Fills...)
 	return out
+}
+
+// capToolResult cuts a tool result longer than maxToolResultChars.
+func capToolResult(s string) string {
+	if len(s) <= maxToolResultChars {
+		return s
+	}
+	if r := []rune(s); len(r) > maxToolResultChars {
+		return string(r[:maxToolResultChars]) + toolResultCutMark
+	}
+	return s
 }
 
 func (a *agentRun) runTool(ctx context.Context, call ToolCall) string {
@@ -796,6 +902,13 @@ func (a *agentRun) limitOutputFrom(reason string, out core.TaskOutput) core.Task
 	a.tr.add(TraceEntry{Type: TraceCheckError, Text: "limit: " + reason})
 	a.limited, a.limitReason = true, reason
 	if a.mode != modeReview {
+		// Room for the limit question: capOutput keeps the first maxOutputItems
+		// questions, so a full list would cut the one that tells the analyst
+		// the step did not complete.
+		all := out.Questions
+		if len(out.Questions) >= maxOutputItems {
+			out.Questions = out.Questions[:maxOutputItems-1]
+		}
 		filled := map[core.Path]bool{}
 		for _, f := range out.Fills {
 			filled[f.Path] = true
@@ -820,6 +933,7 @@ func (a *agentRun) limitOutputFrom(reason string, out core.TaskOutput) core.Task
 			}
 		}
 		if pending > 0 && len(paths) == 0 {
+			out.Questions = all  // no limit question: nothing to make room for
 			return a.render(out) // every unfilled required path already has its question
 		}
 		text := "Automatic generation did not complete for this part (" + reason + "): to fill in manually."

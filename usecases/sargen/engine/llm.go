@@ -183,7 +183,7 @@ func (l *llmberjackLLM) Step(ctx context.Context, req AgentRequest) (step AgentS
 	provider := ai_agent.ProviderForModel(model)
 	client, err := l.agent.GetClient(ctx)
 	if err != nil {
-		return AgentStep{}, unavailable(errors.Wrap(err, "client LLM indisponible"))
+		return AgentStep{}, unavailable(errors.Wrap(err, "LLM client unavailable"))
 	}
 
 	st := l.run(req.RunID)

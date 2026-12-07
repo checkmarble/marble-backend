@@ -56,8 +56,12 @@ const finalWriteTimeout = 10 * time.Second
 // advice (a relaunch without a change meets the same limit: the budget only
 // depends on the size of the selection).
 const (
-	limitMessagePrefix = "an essential generation step did not complete (limit reached"
+	limitMessagePrefix = "an essential generation step did not complete ("
 	limitMessageAdvice = ". Reduce the selection or restart the generation."
+	// emptyAnswerMessage: an essential step whose model answered nothing usable
+	// (no limit hit). A restart may get a real answer: no advice on the
+	// selection.
+	emptyAnswerMessage = limitMessagePrefix + "the model's answer was empty). Restart the generation."
 )
 
 // limitReachedMessage is the analyst-facing message of ErrTaskLimitReached for
@@ -66,7 +70,7 @@ func limitReachedMessage(reason string) string {
 	if reason == "" {
 		return ErrTaskLimitReached.Error()
 	}
-	return limitMessagePrefix + ": " + reason + ")" + limitMessageAdvice
+	return limitMessagePrefix + "limit reached: " + reason + ")" + limitMessageAdvice
 }
 
 var (
@@ -79,9 +83,10 @@ var (
 	ErrTooManyTasks = errors.New("too many generation tasks")
 
 	// ErrTaskLimitReached: a task flagged FailJobOnLimit ended on a limit with
-	// no usable output; the job is marked failed (resumable) and the River job
-	// cancelled, as a retry would meet the same limit.
-	ErrTaskLimitReached = errors.New(limitMessagePrefix + ")" + limitMessageAdvice)
+	// no usable output, or answered nothing at all; the job is marked failed
+	// (resumable) and the River job cancelled, as a retry would meet the same
+	// limit.
+	ErrTaskLimitReached = errors.New(limitMessagePrefix + "limit reached)" + limitMessageAdvice)
 	// ErrJobGone: the job or its declaration no longer exists; retrying is
 	// pointless (the worker cancels the River job).
 	ErrJobGone = errors.New("generation or declaration not found")
@@ -1044,6 +1049,8 @@ func (r *jobRun) applyOutput(ctx context.Context, tx repositories.Transaction, r
 				openQuestions[q.Id] = q
 			}
 		}
+		// The options of a finding get the controls of a question's options.
+		findingSources := AllowedSources(doc, r.selection, r.dataModel, rt.spec.Inputs)
 		for _, fd := range out.Findings {
 			// A finding on a computed field is brought back to the fields it is
 			// computed from, before it is compared to the open questions: the same
@@ -1070,9 +1077,11 @@ func (r *jobRun) applyOutput(ctx context.Context, tx repositories.Transaction, r
 			for i, p := range fd.Paths {
 				paths[i] = string(p)
 			}
+			opts, rejected := r.findingOptions(doc, fd, taskId, findingSources)
+			result.Rejected = append(result.Rejected, rejected...)
 			var rawOpts []byte
-			if len(fd.Options) > 0 {
-				if rawOpts, err = marshalOptions(fd.Options); err != nil {
+			if len(opts) > 0 {
+				if rawOpts, err = marshalOptions(opts); err != nil {
 					return false, err
 				}
 			}
@@ -1287,6 +1296,66 @@ func firstRejected(res core.ApplyResult) string {
 	return ""
 }
 
+// findingOptions applies to the options of a review finding the controls the
+// options of a question get, as the orchestrator never trusts a task output: a
+// value stays within the finding's paths, on a copied or judgment field that
+// the analyst has neither written nor reviewed, with its sources in the scope
+// allowed for the field; an item to remove is one of the finding's paths and
+// exists. A refused value is reported; an option left without any value is
+// dropped, and the finding itself is always kept.
+func (r *jobRun) findingOptions(doc *core.Document, fd core.ReviewFinding, taskId uuid.UUID,
+	allowedSources func(core.Path) []core.ObjectRef,
+) ([]core.QuestionOption, []rejectedView) {
+	spec := r.format.Spec()
+	var (
+		opts     []core.QuestionOption
+		rejected []rejectedView
+	)
+	reject := func(p core.Path, code, msg string) {
+		rejected = append(rejected, rejectedView{Path: p, Code: code, Message: "finding option: " + msg})
+	}
+	for _, op := range fd.Options {
+		if op.RemoveItem != "" && (!core.PathAllowed(op.RemoveItem, fd.Paths) || !doc.HasItem(op.RemoveItem)) {
+			reject(op.RemoveItem, core.CodeOutOfScope, "the item to remove is outside the paths of the finding")
+			continue
+		}
+		fills := make([]core.Fill, 0, len(op.Fills))
+		for _, f := range op.Fills {
+			var node *core.Node
+			if spec != nil {
+				node = spec.NodeAt(f.Path.Template())
+			}
+			cur, has := doc.Values[f.Path]
+			switch {
+			case (f.Path.HasProvisionalKey() && !newItemPathKnown(spec, f.Path)) || !core.PathAllowed(f.Path, fd.Paths):
+				reject(f.Path, core.CodeOutOfScope, "value outside the fields of the finding")
+			case node == nil || node.Kind != core.NodeField:
+				reject(f.Path, core.CodeNotAField, "not a field of the format")
+			case node.EffectiveNature() != core.NatureCopied && node.EffectiveNature() != core.NatureJudgment:
+				reject(f.Path, core.CodeNotWritableByLLM, "a setting, computed or analyst field is never proposed")
+			case has && (cur.Origin == core.OriginManual || cur.Reviewed):
+				reject(f.Path, core.CodeOriginNotAllowed, "a value written or reviewed by the analyst is never replaced")
+			case !sourcesAllowed(f, allowedSources(f.Path)):
+				reject(f.Path, core.CodeSourceOutOfScope, "source outside the scope allowed for this field")
+			default:
+				// Like a question's option: the model never picks the origin nor
+				// marks a value reviewed.
+				f.Origin, f.TaskID, f.Reviewed = core.OriginLLM, &taskId, false
+				fills = append(fills, f)
+			}
+		}
+		if len(op.Fills) > 0 && len(fills) == 0 {
+			continue // every value refused: never an option that writes nothing
+		}
+		if len(fills) == 0 && op.RemoveItem == "" {
+			continue // an option that writes nothing cannot be chosen
+		}
+		op.Fills = fills
+		opts = append(opts, op)
+	}
+	return opts, rejected
+}
+
 // marshalOptions encodes the options of a stored question.
 func marshalOptions(opts []core.QuestionOption) ([]byte, error) {
 	raw, err := json.Marshal(opts)
@@ -1404,8 +1473,10 @@ const maxReviewIssues = 200
 // maxReviewQuestions bounds the open questions given to the review task.
 const maxReviewQuestions = 100
 
-// coveredByQuestion tells whether every path of a finding is inside the paths of
-// one of the open questions (a finding without path is covered by none).
+// coveredByQuestion tells whether every path of a finding is one of the paths
+// of an open question (a finding without path is covered by none). The match is
+// exact: a question on a whole item (a person) does not cover a finding on one
+// of its fields, which says something the question does not ask.
 func coveredByQuestion(paths []core.Path, open map[uuid.UUID]models.SarQuestion) bool {
 	if len(paths) == 0 {
 		return false
@@ -1413,11 +1484,7 @@ func coveredByQuestion(paths []core.Path, open map[uuid.UUID]models.SarQuestion)
 	for _, p := range paths {
 		covered := false
 		for _, q := range open {
-			qp := make([]core.Path, len(q.Paths))
-			for i, s := range q.Paths {
-				qp[i] = core.Path(s)
-			}
-			if core.PathAllowed(p, qp) {
+			if slices.Contains(q.Paths, string(p)) {
 				covered = true
 				break
 			}
