@@ -940,6 +940,9 @@ func (r *jobRun) applyOutput(ctx context.Context, tx repositories.Transaction, r
 				case !core.PathAllowed(rp, allowed):
 					result.Rejected = append(result.Rejected, rejectedView{
 						Path: rp, Code: core.CodeOutOfScope, Message: "question: path outside the part assigned to this task"})
+				case !pathInSpec(r.format.Spec(), doc, rp):
+					result.Rejected = append(result.Rejected, rejectedView{
+						Path: rp, Code: core.CodeUnknownPath, Message: "question: path unknown to the format or to the document"})
 				default:
 					// A path still holding a provisional key designates an item
 					// the analyst creates by choosing an option: kept as is.
@@ -1056,6 +1059,14 @@ func (r *jobRun) applyOutput(ctx context.Context, tx repositories.Transaction, r
 			// computed from, before it is compared to the open questions: the same
 			// problem is not shown twice, and what stays is answerable.
 			fd.Paths = core.ResolveComputedPaths(r.format, doc, fd.Paths)
+			fd.Paths = slices.DeleteFunc(slices.Clone(fd.Paths), func(p core.Path) bool {
+				if pathInSpec(r.format.Spec(), doc, p) {
+					return false
+				}
+				result.Rejected = append(result.Rejected, rejectedView{
+					Path: p, Code: core.CodeUnknownPath, Message: "finding: path unknown to the format or to the document"})
+				return true
+			})
 			severity, contested := fd.Severity, false
 			if fd.ContestsQuestionID != nil {
 				// A question closed since the review started cannot be contested any

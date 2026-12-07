@@ -384,10 +384,14 @@ func (c *checker) checkQuestions(res *checkResult, qs []wireQuestion, afterFills
 	for qi, wq := range qs {
 		q := core.QuestionDraft{Text: string(wq.Text)}
 		for _, p := range wq.Paths {
-			if c.pathAllowed(core.Path(p)) {
-				q.Paths = append(q.Paths, core.Path(p))
-			} else {
+			switch {
+			case !c.pathAllowed(core.Path(p)):
 				res.Notes = append(res.Notes, fmt.Sprintf("questions[%d] : path outside the assigned part ignored: %s", qi, p))
+			case !pathInSpec(c.tc.Format.Spec(), afterFills, core.Path(p)):
+				// The analyst could neither answer nor fill it: only dismiss it.
+				res.Notes = append(res.Notes, fmt.Sprintf("questions[%d] : path unknown to the format or to the document ignored: %s", qi, p))
+			default:
+				q.Paths = append(q.Paths, core.Path(p))
 			}
 		}
 		createsItem := false
@@ -701,6 +705,11 @@ func (c *checker) checkReview(final json.RawMessage) ([]core.ReviewFinding, []st
 		for _, p := range w.Paths {
 			if _, err := core.ParsePath(string(p)); err != nil {
 				errs = append(errs, fmt.Sprintf("findings[%d] : %s", i, err.Error()))
+				bad = true
+				continue
+			}
+			if !pathInSpec(c.tc.Format.Spec(), c.tc.Doc, core.Path(p)) {
+				errs = append(errs, fmt.Sprintf("findings[%d] : %s is not a field, group or existing element of the declaration (see the declaration above for its paths)", i, p))
 				bad = true
 				continue
 			}

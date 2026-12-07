@@ -45,6 +45,32 @@ func AllowedSources(doc *core.Document, selection []models.SarSelectedObject, dm
 }
 
 // ancestorItems returns the item prefixes of p (segments ending with a key).
+// pathInSpec reports whether p names something of the declaration the analyst
+// can act on: a node of the format (field, group, item or list) and, for each
+// keyed element on the way, an existing element of doc (a provisional key, an
+// element created by the same answer, is not checked). Without a spec nothing
+// is refused.
+func pathInSpec(spec *core.Spec, doc *core.Document, p core.Path) bool {
+	if spec == nil {
+		return true
+	}
+	t := p.Template()
+	if spec.NodeAt(t) == nil && spec.NodeAt(t+"[]") == nil {
+		return false
+	}
+	for _, item := range ancestorItems(p) {
+		if item.HasProvisionalKey() || doc == nil {
+			continue
+		}
+		// A repeated field instance is a value, not an element: its node is
+		// enough.
+		if n := spec.NodeAt(item.Template()); n != nil && n.Kind != core.NodeField && !doc.HasItem(item) {
+			return false
+		}
+	}
+	return true
+}
+
 func ancestorItems(p core.Path) []core.Path {
 	segs := strings.Split(string(p), ".")
 	var out []core.Path

@@ -415,7 +415,7 @@ func TestChecker_AnswerableIsTheSharedRule(t *testing.T) {
 const (
 	computedPath = "personnes.pp[pp-1].etatCivil.nomNaissance"
 	inputPath1   = "personnes.pp[pp-2].etatCivil.nomNaissance"
-	inputPath2   = "personnes.pp[pp-2].etatCivil.prenoms"
+	inputPath2   = "personnes.pp[pp-2].etatCivil.nomDusage"
 )
 
 func computedFindingJob(t *testing.T, inputs ...core.Path) (*Orchestrator, *fakes) {
