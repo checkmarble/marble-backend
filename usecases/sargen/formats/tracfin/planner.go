@@ -6,6 +6,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/cockroachdb/errors"
+	"github.com/invopop/jsonschema"
+
 	"github.com/checkmarble/marble-backend/models"
 	"github.com/checkmarble/marble-backend/usecases/sargen/core"
 )
@@ -85,6 +88,14 @@ func (f *format) Plan(st core.PlanState) []core.TaskSpec {
 			return nil
 		}
 		return []core.TaskSpec{f.reviewSpec(st)}
+	}
+
+	// Without an analysis, the Case Agent drafts the narrative first; the
+	// following steps read it as the analyst's text. A job that already
+	// understood or placed never plans it.
+	if st.Declaration.AnalystText() == "" && !done.kind(core.TaskKindNarrative) &&
+		!done.kind(StepUnderstanding) && !done.kind(StepPlacement) {
+		return []core.TaskSpec{f.narrativeSpec(st)}
 	}
 
 	// A job that already placed without a note (created before this step
@@ -227,6 +238,59 @@ func selectionRefs(sel []models.SarSelectedObject) []core.ObjectRef {
 		out = append(out, core.ObjectRef{Table: o.TableName, ObjectID: o.ObjectId})
 	}
 	return out
+}
+
+// narrativeSpec drafts the narrative of the SAR from the case context and the
+// selected objects (structured output, no fills).
+func (f *format) narrativeSpec(st core.PlanState) core.TaskSpec {
+	schema := narrativeSchema()
+	return core.TaskSpec{
+		Kind:         core.TaskKindNarrative,
+		Inputs:       selectionRefs(st.Selection),
+		PromptPath:   models.SarGenerationTracfinNarrativePromptPath,
+		Tier:         core.TierHeavy,
+		ToolNames:    slices.Clone(commonReadTools),
+		OutputSchema: &schema,
+		Payload:      map[string]any{"extra_info": strings.TrimSpace(st.Declaration.ExtraInfo)},
+		// Every later step reads the narrative: without it the generation stops.
+		FailJobOnLimit:   true,
+		Limits:           placementLimits(len(st.Selection)),
+		NeedsCaseContext: true,
+	}
+}
+
+// maxNarrativeLen bounds the drafted narrative (characters).
+const maxNarrativeLen = 20000
+
+func narrativeSchema() jsonschema.Schema {
+	const raw = `{"type":"object","additionalProperties":false,"required":["narrative"],"properties":{
+ "narrative":{"type":"string","minLength":1,"description":"The analyst's narrative of the suspicion, drafted from the case context and the selected objects"}}}`
+	var s jsonschema.Schema
+	if err := json.Unmarshal([]byte(raw), &s); err != nil {
+		panic("narrative schema: " + err.Error())
+	}
+	return s
+}
+
+// applyNarrative checks the narrative drafted by the Case Agent and writes it
+// in the analyst field of the document.
+func (f *format) applyNarrative(doc *core.Document, raw json.RawMessage) error {
+	narrative, ok := core.NarrativeOf(raw)
+	if !ok {
+		return errors.New("invalid structured output: the narrative is empty")
+	}
+	if len([]rune(narrative)) > maxNarrativeLen {
+		return errors.Newf("invalid structured output: the narrative exceeds %d characters", maxNarrativeLen)
+	}
+	leaf, err := f.spec.AnalystLeaf()
+	if err != nil {
+		return err
+	}
+	if leaf == "" {
+		return nil
+	}
+	doc.Values[leaf] = core.Value{Value: narrative, Origin: core.OriginLLM}
+	return nil
 }
 
 // understandingSpec is the first step: it reads the analysis, the case context
@@ -557,7 +621,7 @@ func understandingOf(done []models.SarGenerationTask, st core.PlanState) any {
 // information. Absent when empty.
 func analystPayload(st core.PlanState) map[string]any {
 	p := map[string]any{}
-	if a := strings.TrimSpace(st.Declaration.Analysis); a != "" {
+	if a := st.Declaration.AnalystText(); a != "" {
 		p["analysis"] = a
 	}
 	if e := strings.TrimSpace(st.Declaration.ExtraInfo); e != "" {

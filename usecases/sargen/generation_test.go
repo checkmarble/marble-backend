@@ -199,30 +199,29 @@ func TestStartGeneration_RefusedWithoutAiAccess(t *testing.T) {
 	assert.Empty(t, f.Enqueuer.Calls)
 }
 
-func TestStartGeneration_RefusedWithoutAnalysisOrSelection(t *testing.T) {
-	t.Run("empty analysis", func(t *testing.T) {
-		uc, f := newTestUsecase(t)
-		genSetSettings(f, genCompleteSettings())
-		declId := createFresh(t, uc, f).Declaration.Id
-		genSelect(t, uc, f, declId, "t1")
+// An empty analysis is not a precondition: the Case Agent drafts the narrative.
+func TestStartGeneration_StartsWithoutAnalysis(t *testing.T) {
+	uc, f := newTestUsecase(t)
+	genSetSettings(f, genCompleteSettings())
+	declId := createFresh(t, uc, f).Declaration.Id
+	genSelect(t, uc, f, declId, "t1")
 
-		_, err := uc.StartGeneration(f.Ctx, declId)
-		require.ErrorIs(t, err, models.BadParameterError)
-		assert.Zero(t, f.Gen.JobCreates)
-		assert.Empty(t, f.Enqueuer.Calls)
-	})
+	job, err := uc.StartGeneration(f.Ctx, declId)
+	require.NoError(t, err)
+	assert.Equal(t, models.SarJobKindGenerate, job.Kind)
+	assert.NotEmpty(t, f.Enqueuer.Calls)
+}
 
-	t.Run("empty selection", func(t *testing.T) {
-		uc, f := newTestUsecase(t)
-		genSetSettings(f, genCompleteSettings())
-		declId := createFresh(t, uc, f).Declaration.Id
-		genAnalyse(t, uc, f, declId)
+func TestStartGeneration_RefusedWithoutSelection(t *testing.T) {
+	uc, f := newTestUsecase(t)
+	genSetSettings(f, genCompleteSettings())
+	declId := createFresh(t, uc, f).Declaration.Id
+	genAnalyse(t, uc, f, declId)
 
-		_, err := uc.StartGeneration(f.Ctx, declId)
-		require.ErrorIs(t, err, models.BadParameterError)
-		assert.Zero(t, f.Gen.JobCreates)
-		assert.Empty(t, f.Enqueuer.Calls)
-	})
+	_, err := uc.StartGeneration(f.Ctx, declId)
+	require.ErrorIs(t, err, models.BadParameterError)
+	assert.Zero(t, f.Gen.JobCreates)
+	assert.Empty(t, f.Enqueuer.Calls)
 }
 
 func TestStartGeneration_RefusedWhenOrgSettingsIncomplete(t *testing.T) {
@@ -556,4 +555,31 @@ func TestAiAccessFromCaseReview_RefusesUnusableConfiguration(t *testing.T) {
 	require.ErrorIs(t, err, models.ForbiddenError, "access is checked before configuration")
 
 	require.NoError(t, AiAccessFromCaseReview(fakeCaseReviewAccess{enabled: true}).CheckAiAccess(context.Background(), uuid.New()))
+}
+
+// The drafted narrative stays in the analyst field while the analysis is empty,
+// and the analyst's own text replaces it as soon as there is one.
+func TestUpdateAnalysis_KeepsTheDraftedNarrative(t *testing.T) {
+	uc, f := newTestUsecase(t)
+	declId := createFresh(t, uc, f).Declaration.Id
+
+	d := f.Repo.Declarations[declId]
+	now := time.Now()
+	d.NarrativeDraft, d.NarrativeDraftedAt = "Récit rédigé.", &now
+	f.Repo.Declarations[declId] = d
+	st, err := uc.UpdateAnalysis(f.Ctx, declId, d.Version, "", "info")
+	require.NoError(t, err)
+	leaf, err := st.Format.Spec().AnalystLeaf()
+	require.NoError(t, err)
+	assert.Equal(t, "Récit rédigé.", st.Doc.Values[leaf].Value, "saving the extra info keeps the draft")
+	assert.Equal(t, "Récit rédigé.", st.Declaration.NarrativeDraft)
+
+	st, err = uc.UpdateAnalysis(f.Ctx, declId, st.Declaration.Version, "Mon analyse.", "info")
+	require.NoError(t, err)
+	assert.Equal(t, "Mon analyse.", st.Doc.Values[leaf].Value)
+	assert.Equal(t, "Récit rédigé.", st.Declaration.NarrativeDraft, "the draft is kept on the declaration")
+
+	st, err = uc.UpdateAnalysis(f.Ctx, declId, st.Declaration.Version, "", "info")
+	require.NoError(t, err)
+	assert.Equal(t, "Récit rédigé.", st.Doc.Values[leaf].Value, "clearing the analysis gives the draft back")
 }

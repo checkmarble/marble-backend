@@ -304,7 +304,9 @@ func protected(v Value, f Fill, policy OverwritePolicy, computedField bool) bool
 		if f.Origin == OriginComputed && (v.Origin == OriginComputed || computedField) {
 			return false
 		}
-		return v.Reviewed || v.Origin == OriginManual
+		// A value copied by a mapping is what the data hold: the Case Agent does
+		// not replace it (a different value is a conflict the analyst sees).
+		return v.Reviewed || v.Origin == OriginManual || (v.Origin == OriginMapping && f.Origin == OriginLLM)
 	default:
 		return true
 	}
@@ -555,7 +557,7 @@ func checkFillMeta(f Fill) *Issue {
 		return blocking(f.Path, CodeMissingOrigin, "the origin of the value is required")
 	}
 	switch f.Origin {
-	case OriginLLM, OriginOrgSetting, OriginComputed, OriginManual:
+	case OriginLLM, OriginOrgSetting, OriginComputed, OriginManual, OriginMapping:
 	default:
 		return blocking(f.Path, CodeUnknownOrigin, "unknown origin of the value", "origin", string(f.Origin))
 	}
@@ -610,10 +612,22 @@ func resolveRef(spec *Spec, doc *Document, f Fill, resolved map[string]Path) (st
 
 // checkNature checks which origins may write which fields: organization
 // settings only through OriginOrgSetting or by the analyst, OriginOrgSetting
-// only on settings, and the LLM output rules.
+// only on settings, OriginMapping only on copied fields with a source, and the
+// LLM output rules.
 func checkNature(spec *Spec, f Fill) *Issue {
 	node := spec.NodeAt(f.Path.Template())
 	nature := node.EffectiveNature()
+	if f.Origin == OriginMapping {
+		// A mapping copies what the data hold: only a copied field, and it
+		// cites where the value comes from.
+		if nature != NatureCopied {
+			return blocking(f.Path, CodeOriginNotAllowed, "this origin cannot write this field", "origin", string(f.Origin))
+		}
+		if len(f.Sources) == 0 {
+			return blocking(f.Path, CodeMissingSource, "a copied value must cite at least one source")
+		}
+		return nil
+	}
 	if f.Origin != OriginLLM {
 		settingOrigin := f.Origin == OriginOrgSetting || f.Origin == OriginManual
 		if (nature == NatureSetting && !settingOrigin) || (f.Origin == OriginOrgSetting && nature != NatureSetting) {

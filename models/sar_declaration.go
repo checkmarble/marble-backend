@@ -2,6 +2,7 @@ package models
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -72,9 +73,22 @@ type SarDeclaration struct {
 	Version        int
 	Analysis       string
 	ExtraInfo      string
-	CreatedBy      *uuid.UUID
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
+	// NarrativeDraft is the narrative the Case Agent drafted from the case when
+	// the analyst wrote no analysis; NarrativeDraftedAt when it did.
+	NarrativeDraft     string
+	NarrativeDraftedAt *time.Time
+	CreatedBy          *uuid.UUID
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
+}
+
+// AnalystText is the text the generation reads as the analyst's analysis: what
+// the analyst wrote, else the narrative the Case Agent drafted.
+func (d SarDeclaration) AnalystText() string {
+	if a := strings.TrimSpace(d.Analysis); a != "" {
+		return a
+	}
+	return strings.TrimSpace(d.NarrativeDraft)
 }
 
 type SarOrgFormatSettings struct {
@@ -93,4 +107,23 @@ type SarDeclarationExport struct {
 	Sha256             string
 	CreatedBy          *uuid.UUID
 	CreatedAt          time.Time
+}
+
+// SarFieldMapping maps a field of a data-model table to a fact of a SAR: the
+// kind of item the fact belongs to and the chain of fact keys below it.
+type SarFieldMapping struct {
+	FieldName string
+	ItemKind  string
+	FactPath  string
+}
+
+// SarTableMapping is an organization's mapping of one data-model table: the
+// kind of item its objects are declared as (empty: context only), whether it
+// was stored by the organization (false: default from semantic types), and the
+// facts its fields feed.
+type SarTableMapping struct {
+	TableName  string
+	ItemKind   string
+	Customized bool
+	Fields     []SarFieldMapping
 }

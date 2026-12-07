@@ -152,16 +152,20 @@ type SarGenerationStateDto struct {
 }
 
 type SarDeclarationDto struct {
-	Id           uuid.UUID  `json:"id"`
-	CaseId       uuid.UUID  `json:"case_id"`
-	FormatKey    string     `json:"format_key"`
-	FormatStatus string     `json:"format_status"`
-	Version      int        `json:"version"`
-	Analysis     string     `json:"analysis"`
-	ExtraInfo    string     `json:"extra_info"`
-	ExportsCount int        `json:"exports_count"`
-	LastExportAt *time.Time `json:"last_export_at"`
-	ActiveJobId  *uuid.UUID `json:"active_job_id"`
+	Id           uuid.UUID `json:"id"`
+	CaseId       uuid.UUID `json:"case_id"`
+	FormatKey    string    `json:"format_key"`
+	FormatStatus string    `json:"format_status"`
+	Version      int       `json:"version"`
+	Analysis     string    `json:"analysis"`
+	// NarrativeDraft is the narrative the Case Agent drafted when the analysis
+	// was empty at generation ("" when none); NarrativeDraftedAt is null then.
+	NarrativeDraft     string     `json:"narrative_draft"`
+	NarrativeDraftedAt *time.Time `json:"narrative_drafted_at"`
+	ExtraInfo          string     `json:"extra_info"`
+	ExportsCount       int        `json:"exports_count"`
+	LastExportAt       *time.Time `json:"last_export_at"`
+	ActiveJobId        *uuid.UUID `json:"active_job_id"`
 	// SelectionFrozen: the selection can never change again (a generation is
 	// done, or wrote to the document); a new declaration is needed. While
 	// active_job_id is set, the selection is only locked until the job ends.
@@ -174,6 +178,10 @@ type SarDeclarationDto struct {
 	// Resolved maps provisional item prefixes to the real item paths; only set
 	// on the response of a field update.
 	Resolved map[string]string `json:"resolved,omitempty"`
+	// ContextTruncated is true on the response of a selection update when the
+	// context-only objects stopped growing at the cap (50): some objects within
+	// reach were left out. Absent otherwise.
+	ContextTruncated bool `json:"context_truncated,omitempty"`
 }
 
 func adaptSarValueDto(v core.Value) SarValueDto {
@@ -346,11 +354,12 @@ type SarCandidateDto struct {
 	Data     map[string]any     `json:"data"`
 	Links    []SarLinkOptionDto `json:"links"`
 	Selected bool               `json:"selected"`
-	// AutoAdded: selected by the system as a direct parent of another selected
-	// object (the analyst can remove it, or select it to have it declared). It
-	// is context for the generation, never declared on its own. ReachedFrom is
-	// the object and link it was reached through.
-	AutoAdded   bool               `json:"auto_added"`
+	// ContextOnly: selected by the system as context of the selected objects
+	// (within three links, in both directions). The analyst can remove it, or
+	// move it into the report (select it) to have it declared. It is context for
+	// the generation, never declared on its own. ReachedFrom is the object and
+	// link it was reached through.
+	ContextOnly bool               `json:"context_only"`
 	ReachedFrom *SarReachedFromDto `json:"reached_from"`
 }
 
@@ -397,11 +406,11 @@ type SarSelectedObjectDto struct {
 	// "decision"); null for an object read from the ingested data.
 	SourceDecisionId *uuid.UUID         `json:"source_decision_id"`
 	ReachedFrom      *SarReachedFromDto `json:"reached_from"`
-	// AutoAdded: selected by the system as a direct parent of another selected
-	// object (not an analyst choice): context to read and cite, never declared
-	// on its own. ReachedFrom tells which object and link led to it.
-	AutoAdded bool      `json:"auto_added"`
-	CreatedAt time.Time `json:"created_at"`
+	// ContextOnly: selected by the system as context of the selected objects
+	// (not an analyst choice): to read and cite, never declared on its own.
+	// ReachedFrom tells which object and link led to it.
+	ContextOnly bool      `json:"context_only"`
+	CreatedAt   time.Time `json:"created_at"`
 }
 
 // AdaptSarReachedFromDto adapts the path an auto-added or navigated object was
@@ -417,7 +426,7 @@ func AdaptSarSelectedObjectDto(o models.SarSelectedObject) SarSelectedObjectDto 
 	out := SarSelectedObjectDto{
 		Table: o.TableName, ObjectId: o.ObjectId, Snapshot: o.Snapshot, Origin: string(o.Origin),
 		SourceDecisionId: o.SourceDecisionId,
-		ReachedFrom:      AdaptSarReachedFromDto(o.ReachedFrom), AutoAdded: o.AutoAdded, CreatedAt: o.CreatedAt,
+		ReachedFrom:      AdaptSarReachedFromDto(o.ReachedFrom), ContextOnly: o.AutoAdded, CreatedAt: o.CreatedAt,
 	}
 	return out
 }
@@ -515,7 +524,9 @@ func AdaptSarDeclarationDto(st core.DeclarationState) SarDeclarationDto {
 	out := SarDeclarationDto{
 		Id: d.Id, CaseId: d.CaseId, FormatKey: d.FormatKey,
 		Version: d.Version, Analysis: d.Analysis, ExtraInfo: d.ExtraInfo,
-		ExportsCount: st.ExportsCount, LastExportAt: st.LastExportAt, ActiveJobId: st.ActiveJobId,
+		NarrativeDraft: d.NarrativeDraft, NarrativeDraftedAt: d.NarrativeDraftedAt,
+		ContextTruncated: st.ContextTruncated,
+		ExportsCount:     st.ExportsCount, LastExportAt: st.LastExportAt, ActiveJobId: st.ActiveJobId,
 		SelectionFrozen: st.SelectionFrozen,
 		Document:        AdaptSarDocumentDto(st.Doc),
 		Issues:          pure_utils.Map(st.Issues, AdaptSarIssueDto),
@@ -547,7 +558,7 @@ func AdaptSarDeclarationDto(st core.DeclarationState) SarDeclarationDto {
 func AdaptSarCandidateDto(c core.Candidate) SarCandidateDto {
 	return SarCandidateDto{
 		Table: c.Ref.Table, ObjectId: c.Ref.ObjectID, Reason: c.Reason, Data: c.Data, Selected: c.Selected,
-		AutoAdded: c.AutoAdded, ReachedFrom: AdaptSarReachedFromDto(c.ReachedFrom),
+		ContextOnly: c.AutoAdded, ReachedFrom: AdaptSarReachedFromDto(c.ReachedFrom),
 		Links: pure_utils.Map(c.Links, func(l core.LinkOption) SarLinkOptionDto {
 			return SarLinkOptionDto{Name: l.Name, Kind: l.Kind, TargetTable: l.TargetTable}
 		}),
@@ -565,6 +576,59 @@ func AdaptSarSelectionAdds(in []SarSelectionAddInput) []core.SelectionAdd {
 			out.ReachedFrom = &models.SarReachedFrom{
 				TableName: a.ReachedFrom.Table, ObjectId: a.ReachedFrom.ObjectId, Link: a.ReachedFrom.Link,
 			}
+		}
+		return out
+	})
+}
+
+// ---- Data-model mappings (organization settings) ----
+
+type SarMappingFieldDto struct {
+	Field    string `json:"field" binding:"required"`
+	ItemKind string `json:"item_kind" binding:"required"`
+	FactPath string `json:"fact_path" binding:"required"`
+}
+
+// SarMappingTableDto: item_kind is the kind of item the table's objects are
+// declared as (null or empty: context only); customized is false for a default
+// derived from the semantic types of the data model.
+type SarMappingTableDto struct {
+	Table      string               `json:"table" binding:"required"`
+	ItemKind   *string              `json:"item_kind"`
+	Customized bool                 `json:"customized"`
+	Fields     []SarMappingFieldDto `json:"fields" binding:"max=500,dive"`
+}
+
+type SarMappingsDto struct {
+	Tables []SarMappingTableDto `json:"tables" binding:"max=500,dive"`
+}
+
+func AdaptSarMappingsDto(in []models.SarTableMapping) SarMappingsDto {
+	return SarMappingsDto{Tables: pure_utils.Map(in, func(t models.SarTableMapping) SarMappingTableDto {
+		out := SarMappingTableDto{
+			Table: t.TableName, Customized: t.Customized,
+			Fields: pure_utils.Map(t.Fields, func(f models.SarFieldMapping) SarMappingFieldDto {
+				return SarMappingFieldDto{Field: f.FieldName, ItemKind: f.ItemKind, FactPath: f.FactPath}
+			}),
+		}
+		if t.ItemKind != "" {
+			kind := t.ItemKind
+			out.ItemKind = &kind
+		}
+		return out
+	})}
+}
+
+func AdaptSarMappingsInput(in SarMappingsDto) []models.SarTableMapping {
+	return pure_utils.Map(in.Tables, func(t SarMappingTableDto) models.SarTableMapping {
+		out := models.SarTableMapping{
+			TableName: t.Table,
+			Fields: pure_utils.Map(t.Fields, func(f SarMappingFieldDto) models.SarFieldMapping {
+				return models.SarFieldMapping{FieldName: f.Field, ItemKind: f.ItemKind, FactPath: f.FactPath}
+			}),
+		}
+		if t.ItemKind != nil {
+			out.ItemKind = *t.ItemKind
 		}
 		return out
 	})

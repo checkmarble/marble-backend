@@ -80,6 +80,10 @@ type DeclarationState struct {
 	// Resolved). Set by UpdateFields only. AddItem returns the created item path itself,
 	// so it needs no mapping.
 	Resolved map[Path]Path
+	// ContextTruncated: the context-only objects of the declaration stopped
+	// growing because the cap (or the read budget) was reached, so some objects
+	// within reach were left out. Set by UpdateSelection only.
+	ContextTruncated bool
 }
 
 // Candidate is an object the analyst may select.

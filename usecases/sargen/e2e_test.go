@@ -50,6 +50,10 @@ func (r *e2eRepo) UpdateSarDeclarationDocument(ctx context.Context, e repositori
 	return r.f.Repo.UpdateSarDeclarationDocument(ctx, e, id, version, doc, analysis, extra)
 }
 
+func (r *e2eRepo) UpdateSarDeclarationNarrative(ctx context.Context, e repositories.Executor, id uuid.UUID, narrative string) error {
+	return r.f.Repo.UpdateSarDeclarationNarrative(ctx, e, id, narrative)
+}
+
 func (r *e2eRepo) ListSarSelection(ctx context.Context, e repositories.Executor, id uuid.UUID) ([]models.SarSelectedObject, error) {
 	return r.f.Selection.ListSarSelection(ctx, e, id)
 }

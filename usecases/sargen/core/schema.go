@@ -66,8 +66,13 @@ type SchemaGroup struct {
 	Max *int `json:"max"`
 	// ItemsEditable: the analyst may add and remove items (false for a group
 	// that is not repeatable, and for one the backend computes).
-	ItemsEditable bool         `json:"items_editable"`
-	Children      []SchemaNode `json:"children"`
+	ItemsEditable bool `json:"items_editable"`
+	// ObjectBacked: the items of the group are built from selected ingested
+	// objects (a person, a financial reference, a transaction); the
+	// organization maps the fields of those objects to the facts of the group
+	// (see Mappable on the facts), and the group's Key is the item kind.
+	ObjectBacked bool         `json:"object_backed"`
+	Children     []SchemaNode `json:"children"`
 }
 
 // SchemaFact is one piece of information, filled in one field of the format.
@@ -107,6 +112,13 @@ type SchemaFact struct {
 	RefTargets []string `json:"ref_targets"`
 	// RefOrText: the value is a reference to an item of RefTargets or free text.
 	RefOrText bool `json:"ref_or_text"`
+	// Mappable: the organization may map a field of its data model to this fact.
+	// Then ItemKind is the Key of the enclosing object-backed group and FactPath
+	// the keys of the groups below it down to this fact, joined by dots; both
+	// are what the mapping stores, whatever the format.
+	Mappable bool   `json:"mappable"`
+	ItemKind string `json:"item_kind,omitempty"`
+	FactPath string `json:"fact_path,omitempty"`
 }
 
 // SchemaCodeList is a code list as the regulator publishes it: exact codes and
@@ -136,15 +148,21 @@ func BuildSchema(spec *Spec) Schema {
 	if spec.Root == nil {
 		return out
 	}
+	mappable := map[*Node]FactTarget{}
+	spec.eachObjectItem(func(item *Node) {
+		for _, f := range item.FactNodes() {
+			mappable[f.Node] = f.Target
+		}
+	})
 	for _, c := range spec.Root.Children {
-		if n, ok := schemaNode(c, spec, out.CodeLists); ok {
+		if n, ok := schemaNode(c, spec, mappable, out.CodeLists); ok {
 			out.Sections = append(out.Sections, n)
 		}
 	}
 	return out
 }
 
-func schemaNode(n *Node, spec *Spec, codeLists map[string]SchemaCodeList) (SchemaNode, bool) {
+func schemaNode(n *Node, spec *Spec, mappable map[*Node]FactTarget, codeLists map[string]SchemaCodeList) (SchemaNode, bool) {
 	if n.ExportID {
 		return SchemaNode{}, false
 	}
@@ -164,11 +182,11 @@ func schemaNode(n *Node, spec *Spec, codeLists map[string]SchemaCodeList) (Schem
 		g := &SchemaGroup{
 			Kind: "group", Key: n.Fact, Label: label, FieldName: n.Name, Description: n.Description,
 			Template: n.Template, Exported: n.Export, Repeatable: n.IsRepeatable(), Min: n.Min, Max: max,
-			ItemsEditable: n.IsRepeatable() && !n.OnlyComputed(),
-			Children:      []SchemaNode{},
+			ItemsEditable: n.IsRepeatable() && !n.OnlyComputed(), ObjectBacked: n.ObjectItem,
+			Children: []SchemaNode{},
 		}
 		for _, c := range n.Children {
-			if child, ok := schemaNode(c, spec, codeLists); ok {
+			if child, ok := schemaNode(c, spec, mappable, codeLists); ok {
 				g.Children = append(g.Children, child)
 			}
 		}
@@ -194,6 +212,9 @@ func schemaNode(n *Node, spec *Spec, codeLists map[string]SchemaCodeList) (Schem
 	}
 	if f.RefTargets == nil {
 		f.RefTargets = []string{}
+	}
+	if t, ok := mappable[n]; ok {
+		f.Mappable, f.ItemKind, f.FactPath = true, t.ItemKind, t.FactPath
 	}
 	return SchemaNode{Fact: f}, true
 }

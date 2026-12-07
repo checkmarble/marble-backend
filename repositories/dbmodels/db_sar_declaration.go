@@ -14,6 +14,8 @@ const (
 	TABLE_SAR_DECLARATIONS        = "sar_declarations"
 	TABLE_SAR_ORG_FORMAT_SETTINGS = "sar_org_format_settings"
 	TABLE_SAR_DECLARATION_EXPORTS = "sar_declaration_exports"
+	TABLE_SAR_TABLE_MAPPINGS      = "sar_table_mappings"
+	TABLE_SAR_FIELD_MAPPINGS      = "sar_field_mappings"
 )
 
 type DBSarDeclaration struct {
@@ -25,9 +27,12 @@ type DBSarDeclaration struct {
 	Version        int             `db:"version"`
 	Analysis       string          `db:"analysis"`
 	ExtraInfo      string          `db:"extra_info"`
-	CreatedBy      *uuid.UUID      `db:"created_by"`
-	CreatedAt      time.Time       `db:"created_at"`
-	UpdatedAt      time.Time       `db:"updated_at"`
+	NarrativeDraft string          `db:"narrative_draft"`
+	// NarrativeDraftedAt is null until the Case Agent drafted a narrative.
+	NarrativeDraftedAt *time.Time `db:"narrative_drafted_at"`
+	CreatedBy          *uuid.UUID `db:"created_by"`
+	CreatedAt          time.Time  `db:"created_at"`
+	UpdatedAt          time.Time  `db:"updated_at"`
 }
 
 var SarDeclarationColumns = utils.ColumnList[DBSarDeclaration]()
@@ -42,9 +47,10 @@ func AdaptSarDeclaration(db DBSarDeclaration) (models.SarDeclaration, error) {
 		Version:        db.Version,
 		Analysis:       db.Analysis,
 		ExtraInfo:      db.ExtraInfo,
-		CreatedBy:      db.CreatedBy,
-		CreatedAt:      db.CreatedAt,
-		UpdatedAt:      db.UpdatedAt,
+		NarrativeDraft: db.NarrativeDraft, NarrativeDraftedAt: db.NarrativeDraftedAt,
+		CreatedBy: db.CreatedBy,
+		CreatedAt: db.CreatedAt,
+		UpdatedAt: db.UpdatedAt,
 	}, nil
 }
 
@@ -96,3 +102,22 @@ func AdaptSarDeclarationExport(db DBSarDeclarationExport) (models.SarDeclaration
 		CreatedAt:          db.CreatedAt,
 	}, nil
 }
+
+type DBSarTableMapping struct {
+	OrganizationId uuid.UUID `db:"organization_id"`
+	TableName      string    `db:"table_name"`
+	ItemKind       string    `db:"item_kind"`
+}
+
+type DBSarFieldMapping struct {
+	OrganizationId uuid.UUID `db:"organization_id"`
+	TableName      string    `db:"table_name"`
+	FieldName      string    `db:"field_name"`
+	ItemKind       string    `db:"item_kind"`
+	FactPath       string    `db:"fact_path"`
+}
+
+var (
+	SarTableMappingColumns = utils.ColumnList[DBSarTableMapping]()
+	SarFieldMappingColumns = utils.ColumnList[DBSarFieldMapping]()
+)

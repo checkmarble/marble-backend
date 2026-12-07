@@ -130,35 +130,30 @@ func handleListSarFormats(_ usecases.Usecases) gin.HandlerFunc {
 	}
 }
 
+func sarFormatParam(c *gin.Context) (core.Format, bool) {
+	key, err := core.ParseFormatKey(c.Param("format_key"))
+	if err == nil {
+		if f, ok := formats.Get(key); ok {
+			return f, true
+		}
+	}
+	presentSarError(c, models.NewSarError(models.NotFoundError, models.SarCodeUnknownFormat, "unknown format"))
+	return nil, false
+}
+
 func handleGetSarFormatSpec(_ usecases.Usecases) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		key, err := core.ParseFormatKey(c.Param("format_key"))
-		var f core.Format
-		ok := false
-		if err == nil {
-			f, ok = formats.Get(key)
+		if f, ok := sarFormatParam(c); ok {
+			c.JSON(http.StatusOK, dto.AdaptSarSpecDto(f))
 		}
-		if !ok {
-			presentSarError(c, models.NewSarError(models.NotFoundError, models.SarCodeUnknownFormat, "unknown format"))
-			return
-		}
-		c.JSON(http.StatusOK, dto.AdaptSarSpecDto(f))
 	}
 }
 
 func handleGetSarFormatSchema(_ usecases.Usecases) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		key, err := core.ParseFormatKey(c.Param("format_key"))
-		var f core.Format
-		ok := false
-		if err == nil {
-			f, ok = formats.Get(key)
+		if f, ok := sarFormatParam(c); ok {
+			c.JSON(http.StatusOK, core.BuildSchema(f.Spec()))
 		}
-		if !ok {
-			presentSarError(c, models.NewSarError(models.NotFoundError, models.SarCodeUnknownFormat, "unknown format"))
-			return
-		}
-		c.JSON(http.StatusOK, core.BuildSchema(f.Spec()))
 	}
 }
 
@@ -445,6 +440,40 @@ func handleUpdateSarSelection(uc usecases.Usecases) gin.HandlerFunc {
 		st, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().UpdateSelection(c.Request.Context(), id, in.Version,
 			dto.AdaptSarSelectionAdds(in.Add), dto.AdaptSarSelectionRemovals(in.Remove))
 		sarState(c, http.StatusOK, st, err)
+	}
+}
+
+func handleGetSarDataModelMappings(uc usecases.Usecases) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		tables, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().GetDataModelMappings(c.Request.Context())
+		if presentSarError(c, err) {
+			return
+		}
+		c.JSON(http.StatusOK, dto.AdaptSarMappingsDto(tables))
+	}
+}
+
+func handlePutSarDataModelMappings(uc usecases.Usecases) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var body dto.SarMappingsDto
+		if !sarBindJSON(c, &body) {
+			return
+		}
+		tables, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().PutDataModelMappings(c.Request.Context(), dto.AdaptSarMappingsInput(body))
+		if presentSarError(c, err) {
+			return
+		}
+		c.JSON(http.StatusOK, dto.AdaptSarMappingsDto(tables))
+	}
+}
+
+func handleDeleteSarDataModelMapping(uc usecases.Usecases) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		tables, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().DeleteDataModelMapping(c.Request.Context(), c.Param("table"))
+		if presentSarError(c, err) {
+			return
+		}
+		c.JSON(http.StatusOK, dto.AdaptSarMappingsDto(tables))
 	}
 }
 

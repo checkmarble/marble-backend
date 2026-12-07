@@ -968,6 +968,21 @@ def apply_post(gen, root):
                 fail("export_ids: %s is not a field" % node["template"])
             node["export_id"] = True
 
+    # object items: repeatable groups whose items are built from selected objects
+    for entry in c.get("object_items", []):
+        unexpected = sorted(set(entry) - {"template", "source"})
+        if unexpected:
+            fail("object_items[%s]: unexpected keys %s" % (entry.get("template"), ", ".join(unexpected)))
+        require_source(entry, "object_items[%s]" % entry.get("template"))
+        pattern = glob_to_regex(entry["template"])
+        matched = [n for n in walk(root) if pattern.match(n["template"])]
+        if not matched:
+            fail("object_items: %s matches no node (stale entry)" % entry["template"])
+        for node in matched:
+            if node["kind"] != "group" or node["max"] == 1:
+                fail("object_items: %s is not a repeatable group" % node["template"])
+            node["object_item"] = True
+
     # natures: the nearest entry (longest template) applies to the whole subtree
     natures = c["natures"]
     for entry in natures:

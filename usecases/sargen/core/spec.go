@@ -66,6 +66,11 @@ type Node struct {
 	TextAttribute *XMLAttribute `json:"text_attribute,omitempty"`
 	Label         string        `json:"label,omitempty"`
 	Description   string        `json:"description,omitempty"`
+	// ObjectItem marks a repeatable group whose items are built from selected
+	// ingested objects (a person, a financial reference, a transaction): its
+	// items carry those objects as Sources, and the organization maps the
+	// fields of an object to the facts of such a group.
+	ObjectItem bool `json:"object_item,omitempty"`
 	// Fact is the format-agnostic key of what the node holds (a group: what it
 	// describes; a field: the piece of information), from the catalogue of
 	// facts.go. Empty on the root and on export ids.
@@ -195,6 +200,34 @@ func findNode(n *Node, template string) *Node {
 		}
 	}
 	return nil
+}
+
+// AnalystLeaf returns the path of the field of the spec whose nature is
+// NatureAnalyst outside any repeatable container (the narrative of the SAR), ""
+// if there is none, an error if several.
+func (s *Spec) AnalystLeaf() (Path, error) {
+	var found []string
+	var walk func(n *Node)
+	walk = func(n *Node) {
+		if n == nil {
+			return
+		}
+		if n.Kind == NodeField && n.EffectiveNature() == NatureAnalyst && !strings.Contains(n.Template, "[]") {
+			found = append(found, n.Template)
+		}
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	walk(s.Root)
+	switch len(found) {
+	case 0:
+		return "", nil
+	case 1:
+		return Path(found[0]), nil
+	default:
+		return "", errors.Newf("the format declares several analysis fields: %s", strings.Join(found, ", "))
+	}
 }
 
 // IsRepeatable reports whether the node may occur more than once (its
