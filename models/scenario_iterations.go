@@ -28,6 +28,13 @@ type ScenarioIteration struct {
 	Archived                      bool
 }
 
+// A shallow clone is enough since callers replace fields rather than mutating through the pointers they hold.
+func (si ScenarioIteration) Copy() ScenarioIteration {
+	si.Rules = slices.Clone(si.Rules)
+	si.ScreeningConfigs = slices.Clone(si.ScreeningConfigs)
+	return si
+}
+
 func (si ScenarioIteration) ToMetadata() ScenarioIterationMetadata {
 	return ScenarioIterationMetadata{
 		Id:             si.Id,
