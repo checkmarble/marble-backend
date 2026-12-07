@@ -553,3 +553,43 @@ func TestListWebhookDeliveries_OffsetOlderThanFrom(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, deliveries)
 }
+
+func TestGetDelivery_OtherOrgForbidden(t *testing.T) {
+	bg := context.Background()
+	orgA, _ := seedWebhookOrg(t)
+	orgB, webhookB := seedWebhookOrg(t)
+	deliveryB := seedDelivery(t, orgB, webhookB, "failed", "decision.created", time.Now().Add(-time.Hour))
+
+	creds := models.Credentials{
+		ActorIdentity:  models.Identity{UserId: "webhook-delivery-test-user"},
+		OrganizationId: orgA,
+		RoleBindings:   models.NativeRoleBindings([]models.Role{models.ADMIN}),
+	}
+	uc := generateUsecaseWithCreds(testUsecases, creds)
+	usecase := uc.NewWebhooksUsecase()
+
+	// The caller belongs to orgA and asks for a delivery of orgB: the delivery must not be returned.
+	_, err := usecase.GetDelivery(bg, orgA, deliveryB)
+	assert.ErrorIs(t, err, models.ForbiddenError)
+}
+
+func TestGetDelivery_NullOrgNotFound(t *testing.T) {
+	bg := context.Background()
+	orgA, webhookA := seedWebhookOrg(t)
+
+	// A delivery created before the log columns existed: organization_id is NULL.
+	now := time.Now()
+	eventId := insertEvent(t, orgA, "decision.created", []byte(`{}`), now)
+	legacyDeliveryId := insertDelivery(t, nil, webhookA, eventId, "success", "decision.created", now)
+
+	creds := models.Credentials{
+		ActorIdentity:  models.Identity{UserId: "webhook-delivery-test-user"},
+		OrganizationId: orgA,
+		RoleBindings:   models.NativeRoleBindings([]models.Role{models.ADMIN}),
+	}
+	uc := generateUsecaseWithCreds(testUsecases, creds)
+	usecase := uc.NewWebhooksUsecase()
+
+	_, err := usecase.GetDelivery(bg, orgA, legacyDeliveryId)
+	assert.ErrorIs(t, err, models.NotFoundError)
+}

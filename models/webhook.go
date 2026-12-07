@@ -369,6 +369,12 @@ type WebhookDelivery struct {
 	LastAttemptAt  *time.Time
 }
 
+// WebhookDeliveryDetail is a delivery together with the payload of the event it carries.
+type WebhookDeliveryDetail struct {
+	Delivery  WebhookDelivery
+	EventData []byte
+}
+
 // WebhookDeliveryFilters filters the delivery log. The window is [From, To) on the delivery creation time.
 type WebhookDeliveryFilters struct {
 	From      time.Time

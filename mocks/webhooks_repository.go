@@ -73,3 +73,13 @@ func (m *WebhooksRepository) CountPermanentWebhookSecrets(ctx context.Context, e
 	args := m.Called(ctx, exec, webhookId)
 	return args.Int(0), args.Error(1)
 }
+
+func (m *WebhooksRepository) ListWebhookDeliveries(ctx context.Context, exec repositories.Executor, orgId uuid.UUID, filters models.WebhookDeliveryFilters, offsetId *uuid.UUID, limit int) ([]models.WebhookDelivery, error) {
+	args := m.Called(ctx, exec, orgId, filters, offsetId, limit)
+	return args.Get(0).([]models.WebhookDelivery), args.Error(1)
+}
+
+func (m *WebhooksRepository) GetWebhookDeliveryWithEvent(ctx context.Context, exec repositories.Executor, id uuid.UUID) (models.WebhookDelivery, []byte, error) {
+	args := m.Called(ctx, exec, id)
+	return args.Get(0).(models.WebhookDelivery), args.Get(1).([]byte), args.Error(2)
+}
