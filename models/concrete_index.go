@@ -212,8 +212,10 @@ func (i ConcreteIndex) Covers(f IndexFamily) bool {
 		if f.Size() > len(i.Indexed) || i.Indexed[f.Size()-1] != f.Last {
 			return false
 		}
-		// then, the included columns must be in the concrete index
-		if !set.From(i.Included).Subset(f.Included) {
+		// then, the included columns must be in the concrete index: either in the INCLUDE clause, or indexed after
+		// the family's last column (same rule as when the family has no last column, see below). Indexed columns
+		// are as available as included ones for an index-only scan.
+		if !set.From(i.Included).Union(set.From(i.Indexed[f.Size():])).Subset(f.Included) {
 			return false
 		}
 	}
