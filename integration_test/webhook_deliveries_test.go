@@ -139,12 +139,20 @@ func TestWebhookDeliveryUpdatesRecordAttempt(t *testing.T) {
 
 	t.Run("failed", func(t *testing.T) {
 		id := newDelivery()
+		status := 500
+		require.NoError(t, repo.UpdateWebhookDeliveryAttempt(bg, exec, id, "HTTP 500", &status, 11,
+			time.Now().Add(time.Minute), url))
 		require.NoError(t, repo.UpdateWebhookDeliveryFailed(bg, exec, id, "Request timed out", nil, 12, url))
 
 		stored, err := repo.GetWebhookDelivery(bg, exec, id)
 		require.NoError(t, err)
 		assert.Equal(t, models.WebhookDeliveryStatusFailed, stored.Status)
 		assert.Equal(t, 12, stored.Attempts)
+		require.NotNil(t, stored.Url)
+		assert.Equal(t, url, *stored.Url)
+		require.NotNil(t, stored.LastError)
+		assert.Equal(t, "Request timed out", *stored.LastError)
+		assert.Nil(t, stored.LastResponseStatus, "a failure without status must clear the previous status")
 		require.NotNil(t, stored.LastAttemptAt)
 		assert.Nil(t, stored.NextRetryAt)
 	})
@@ -157,9 +165,25 @@ func TestWebhookDeliveryUpdatesRecordAttempt(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, models.WebhookDeliveryStatusFailed, stored.Status)
 		assert.Equal(t, 0, stored.Attempts)
+		assert.Nil(t, stored.Url)
 		assert.Nil(t, stored.LastAttemptAt)
 		assert.Nil(t, stored.NextRetryAt)
 		require.NotNil(t, stored.LastError)
 		assert.Equal(t, "webhook endpoint no longer exists", *stored.LastError)
+	})
+
+	t.Run("attempt without status clears previous status", func(t *testing.T) {
+		id := newDelivery()
+		status := 500
+		require.NoError(t, repo.UpdateWebhookDeliveryAttempt(bg, exec, id, "HTTP 500", &status, 1,
+			time.Now().Add(time.Minute), url))
+		require.NoError(t, repo.UpdateWebhookDeliveryAttempt(bg, exec, id, "Request timed out", nil, 2,
+			time.Now().Add(time.Minute), url))
+
+		stored, err := repo.GetWebhookDelivery(bg, exec, id)
+		require.NoError(t, err)
+		assert.Nil(t, stored.LastResponseStatus)
+		require.NotNil(t, stored.LastError)
+		assert.Equal(t, "Request timed out", *stored.LastError)
 	})
 }

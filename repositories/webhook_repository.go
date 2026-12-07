@@ -363,8 +363,11 @@ func (repo *MarbleDbRepository) UpdateWebhookDeliveryFailed(ctx context.Context,
 		Set("updated_at", now).
 		Where(squirrel.Eq{"id": id})
 
+	// A nil status (timeout, network error) must not keep the previous attempt's status.
 	if responseStatus != nil {
 		builder = builder.Set("last_response_status", *responseStatus)
+	} else {
+		builder = builder.Set("last_response_status", nil)
 	}
 
 	return ExecBuilder(ctx, exec, builder)
@@ -384,8 +387,11 @@ func (repo *MarbleDbRepository) UpdateWebhookDeliveryAttempt(ctx context.Context
 		Set("updated_at", now).
 		Where(squirrel.Eq{"id": id})
 
+	// A nil status (timeout, network error) must not keep the previous attempt's status.
 	if responseStatus != nil {
 		builder = builder.Set("last_response_status", *responseStatus)
+	} else {
+		builder = builder.Set("last_response_status", nil)
 	}
 
 	return ExecBuilder(ctx, exec, builder)
