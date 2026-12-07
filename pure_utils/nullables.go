@@ -37,6 +37,14 @@ func (u *Null[T]) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// MarshalJSON writes the value, or null when it is not valid. Pair with omitzero to leave unset fields out.
+func (u Null[T]) MarshalJSON() ([]byte, error) {
+	if !u.Valid {
+		return []byte("null"), nil
+	}
+	return json.Marshal(u.value)
+}
+
 func (u Null[T]) Ptr() *T {
 	if !u.Valid {
 		return nil
