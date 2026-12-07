@@ -194,4 +194,29 @@ func TestCovers(t *testing.T) {
 
 		asserts.True(idx.Covers(family), "The index is an instance of the family")
 	})
+
+	t.Run("'Included' columns of a family with a last column can also just be indexed after it", func(t *testing.T) {
+		asserts := assert.New(t)
+		family := NewIndexFamily()
+		family.TableName = "table"
+		family.Fixed = []string{"a"}
+		family.Flex.Insert("b")
+		// the flex set is not empty, so "c" stays the last column of the family
+		family.SetLast("c")
+		family.Included.InsertSlice([]string{"d", "f"})
+
+		asserts.True(idx.Covers(family), "d is indexed after c, f is included")
+	})
+
+	t.Run("'Included' columns of a family with a last column must be indexed after it or included", func(t *testing.T) {
+		asserts := assert.New(t)
+		family := NewIndexFamily()
+		family.TableName = "table"
+		family.Fixed = []string{"a"}
+		family.Flex.Insert("b")
+		family.SetLast("c")
+		family.Included.InsertSlice([]string{"d", "z"})
+
+		asserts.False(idx.Covers(family), "z is neither indexed nor included")
+	})
 }

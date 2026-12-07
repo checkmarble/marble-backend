@@ -52,25 +52,29 @@ func TestExtractMinimalSetOfIdxFamilies(t *testing.T) {
 
 	t.Run("2 overlapping families", func(t *testing.T) {
 		asserts := assert.New(t)
-		expected := set.HashSetFrom([]models.IndexFamily{{
+		larger := models.IndexFamily{
 			Fixed:    []string{},
 			Flex:     set.From([]string{"a", "b"}),
 			Last:     "",
 			Included: set.New[string](0),
+		}
+		smaller := models.IndexFamily{
+			Fixed:    []string{},
+			Flex:     set.From([]string{"a"}),
+			Last:     "",
+			Included: set.New[string](0),
+		}
+		// "a" must come first for the index to serve the family on "a" alone, so it is pinned.
+		expected := set.HashSetFrom([]models.IndexFamily{{
+			Fixed:    []string{"a"},
+			Flex:     set.From([]string{"b"}),
+			Last:     "",
+			Included: set.New[string](0),
 		}})
-		idxFamilies := set.HashSetFrom([]models.IndexFamily{
-			{
-				Fixed:    []string{},
-				Flex:     set.From([]string{"a"}),
-				Last:     "",
-				Included: set.New[string](0),
-			},
-		})
 
-		minimalSet := extractMinimalSetOfIdxFamilies(
-			idxFamilies.Union(expected).(*set.HashSet[models.IndexFamily, string]))
+		minimalSet := extractMinimalSetOfIdxFamilies(set.HashSetFrom([]models.IndexFamily{smaller, larger}))
 		asserts.Equal(1, minimalSet.Size(), "Keep just one idx family")
-		asserts.True(minimalSet.EqualSet(expected), "Keep the second input idx families")
+		asserts.True(minimalSet.EqualSet(expected), "The merged family puts the columns of the smaller one first")
 	})
 }
 
@@ -116,8 +120,11 @@ func TestRefineIdxFamiliesShortHasNoFixed(t *testing.T) {
 		fam2.Flex.InsertSlice([]string{"a", "b"})
 
 		output, found := refineIdxFamilies(fam1, fam2)
-		asserts.True(found, "Expect identical output")
-		asserts.True(output.Equal(fam2), "Expect to keep the second one")
+		asserts.True(found, "Expect a solution")
+		expected := models.NewIndexFamily()
+		expected.Fixed = []string{"a"}
+		expected.Flex.Insert("b")
+		asserts.True(output.Equal(expected), "Expect the columns of the first one to come first")
 	})
 
 	t.Run("Simple case 2: simple overlap 3", func(t *testing.T) {
@@ -127,8 +134,11 @@ func TestRefineIdxFamiliesShortHasNoFixed(t *testing.T) {
 		fam2.Flex.InsertSlice([]string{"a", "b", "c"})
 
 		output, found := refineIdxFamilies(fam1, fam2)
-		asserts.True(found, "Expect identical output")
-		asserts.True(output.Equal(fam2), "Expect to keep the second one")
+		asserts.True(found, "Expect a solution")
+		expected := models.NewIndexFamily()
+		expected.Fixed = []string{"a", "c"}
+		expected.Flex.Insert("b")
+		asserts.True(output.Equal(expected), "Expect the columns of the first one to come first")
 	})
 
 	t.Run("Disjoint: no way to combine flex that are disjoint", func(t *testing.T) {
@@ -506,4 +516,56 @@ func TestRefineIdxFamiliesShortHasNoFixed(t *testing.T) {
 		fmt.Println(output)
 		asserts.False(found, "There is no solution to merge them")
 	})
+}
+
+func TestRefineIdxFamiliesNoSolutionWhenLastColumnIsNeededFirst(t *testing.T) {
+	family := func(flex []string, last string) models.IndexFamily {
+		f := models.NewIndexFamily()
+		f.Flex.InsertSlice(flex)
+		f.Last = last
+		return f
+	}
+
+	t.Run("last column of the longer family is in the flex of the shorter one", func(t *testing.T) {
+		// WHERE e = ? AND c > ?   and   WHERE c = ? AND d = ? AND f = ? AND e > ?
+		// c must be indexed right after e, but in the second family e must come last.
+		_, found := refineIdxFamilies(family([]string{"e"}, "c"), family([]string{"c", "d", "f"}, "e"))
+		assert.False(t, found)
+		_, found = refineIdxFamilies(family([]string{"c", "d", "f"}, "e"), family([]string{"e"}, "c"))
+		assert.False(t, found)
+	})
+
+	t.Run("last column of the shorter family is in the longer one", func(t *testing.T) {
+		// Would otherwise pin the last column twice
+		_, found := refineIdxFamilies(family([]string{"a"}, "d"), family([]string{"b", "d"}, "c"))
+		assert.False(t, found)
+	})
+
+	t.Run("columns before the last one of the shorter family are not the start of the fixed ones", func(t *testing.T) {
+		// A: x1 = ? AND x3 > ?, B: [x2, x3] then x4
+		short := family([]string{"x1"}, "x3")
+		long := models.NewIndexFamily()
+		long.Fixed = []string{"x2", "x3"}
+		long.Last = "x4"
+		_, found := refineIdxFamilies(short, long)
+		assert.False(t, found)
+	})
+}
+
+// The order of the columns in the index created for a merged family must not depend on map iteration order.
+func TestIndexesToCreateFromQueryFamiliesNestedEqualityQueries(t *testing.T) {
+	query := func(columns ...string) models.AggregateQueryFamily {
+		q := models.NewAggregateQueryFamily("t")
+		q.EqConditions.InsertSlice(columns)
+		return q
+	}
+
+	for range 200 {
+		// WHERE a = ?   and   WHERE a = ? AND b = ?
+		created := indexesToCreateFromQueryFamilies(
+			set.HashSetFrom([]models.AggregateQueryFamily{query("a"), query("a", "b")}), nil)
+		if assert.Len(t, created, 1) {
+			assert.Equal(t, []string{"a", "b"}, created[0].Indexed)
+		}
+	}
 }

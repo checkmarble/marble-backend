@@ -121,6 +121,15 @@ func refineIdxFamiliesFirstHasNoFixed(A, B models.IndexFamily) (models.IndexFami
 			return models.IndexFamily{}, false
 		}
 
+		// B's columns will be pinned in front of A's, so they must all be in A.Flex: A.Last cannot be moved
+		// to the front (and would end up twice in the index).
+		// A: {[] {x1, x2, x3} x4}
+		// B: {[] {x1, x4}}
+		//             ^^ x4 is A.Last and is also in B: no solution
+		if !A.Flex.Subset(B.AllIndexedValues()) {
+			return models.IndexFamily{}, false
+		}
+
 		// We know that B's values are included in A.Flex
 		out := B.Copy()
 		if B.Last != "" {
@@ -136,6 +145,13 @@ func refineIdxFamiliesFirstHasNoFixed(A, B models.IndexFamily) (models.IndexFami
 			// here we make an arbitrary choice (but deterministic) on the order of the fields
 			out.Fixed = append(out.Fixed, fixAppend...)
 			out.Fixed = append(out.Fixed, B.Last)
+		}
+		if B.Last == "" {
+			// B.Flex must stay in front of the rest of A's columns, so it has to be pinned too.
+			// Any order will do for B (and for A, since B.Flex is included in A.Flex).
+			fixAppend := B.Flex.Slice()
+			slices.Sort(fixAppend)
+			out.Fixed = append(out.Fixed, fixAppend...)
 		}
 		out.Flex = A.Flex.Difference(set.From(out.Fixed)).(*set.Set[string])
 		out.SetLast(A.Last)
@@ -232,6 +248,13 @@ func refineIdxFamiliesFirstHasNoFixed(A, B models.IndexFamily) (models.IndexFami
 		if B.Fixed[A.Size()-1] != A.Last {
 			return models.IndexFamily{}, false
 		}
+		// The columns before A.Last must be exactly A.Flex, in any order.
+		// A: {[], {x2} x3 }
+		// B: {[    x1, x2, x3], {}}
+		//           ^^ x1 is not in A.Flex: no solution
+		if !A.Flex.Equal(set.From(B.Fixed[:A.Size()-1])) {
+			return models.IndexFamily{}, false
+		}
 		out := B.Copy()
 		out = out.MergeIncluded(A)
 		return out, true
@@ -246,8 +269,23 @@ func refineIdxFamiliesFirstHasNoFixed(A, B models.IndexFamily) (models.IndexFami
 	// So B.Fixed is included in A.Flex
 	// A: {[], {x1,  x2, x3, x4} }
 	// B: {    [x1] {x2, x3, x4, x5} }
+
+	// B.Last is pinned at the end of B's index: it cannot be one of the columns that A needs first.
+	// A: {[] {x1, x2, x3}}
+	// B: {[x1] {x2, x4} x3}
+	//                   ^^ x3 is B.Last, but A needs it before the end: no solution
+	if B.Last != "" && A.Flex.Contains(B.Last) {
+		return models.IndexFamily{}, false
+	}
 	if A.Last == "" {
+		// A's columns that are not in B.Fixed come first, before the rest of B.Flex.
+		// A: {[] {x1, x2, x3}}
+		// B: {[x1] {x2, x3, x4}}  =>  {[x1, x2, x3] {x4}} (arbitrary, but deterministic, order)
 		out := B.Copy()
+		appendToFix := B.Flex.Intersect(A.Flex).(*set.Set[string]).Slice()
+		slices.Sort(appendToFix)
+		out.Fixed = append(out.Fixed, appendToFix...)
+		out.Flex = B.Flex.Difference(set.From(appendToFix)).(*set.Set[string])
 		out = out.MergeIncluded(A)
 		return out, true
 	}
