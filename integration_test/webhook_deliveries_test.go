@@ -1,0 +1,78 @@
+package integration
+
+import (
+	"context"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/checkmarble/marble-backend/models"
+)
+
+// seedWebhookOrg inserts a tenant, an organization and one webhook belonging to it.
+func seedWebhookOrg(t *testing.T) (orgId, webhookId uuid.UUID) {
+	t.Helper()
+	bg := context.Background()
+	tenantId := uuid.New()
+	orgId = uuid.New()
+	webhookId = uuid.New()
+
+	_, err := pgPool.Exec(bg, "INSERT INTO tenants (id, name) VALUES ($1, $2)", tenantId, tenantId.String())
+	require.NoError(t, err)
+	_, err = pgPool.Exec(bg, "INSERT INTO organizations (id, name, tenant_id) VALUES ($1, $2, $3)",
+		orgId, orgId.String(), tenantId)
+	require.NoError(t, err)
+	_, err = pgPool.Exec(bg, `
+		INSERT INTO webhooks (id, organization_id, url, event_types)
+		VALUES ($1, $2, 'https://example.com/hooks/marble', '{"decision.created"}')`,
+		webhookId, orgId)
+	require.NoError(t, err)
+
+	return orgId, webhookId
+}
+
+func TestCreateWebhookDeliveryPersistsLogColumns(t *testing.T) {
+	bg := context.Background()
+	orgId, webhookId := seedWebhookOrg(t)
+
+	exec := testUsecases.NewExecutorFactory().NewExecutor()
+	repo := testUsecases.Repositories.MarbleDbRepository
+
+	event := models.WebhookEventV2{
+		Id:             uuid.New(),
+		OrganizationId: orgId,
+		EventType:      "decision.created",
+		ApiVersion:     "v1",
+		EventData:      []byte(`{"id":"decision-1"}`),
+	}
+	require.NoError(t, repo.CreateWebhookEventV2(bg, exec, event))
+
+	deliveryId := uuid.New()
+	url := "https://example.com/hooks/marble"
+	eventType := "decision.created"
+	delivery := models.WebhookDelivery{
+		Id:             deliveryId,
+		WebhookEventId: event.Id,
+		WebhookId:      webhookId,
+		Status:         models.WebhookDeliveryStatusPending,
+		Attempts:       0,
+		OrganizationId: &orgId,
+		EventType:      &eventType,
+		Url:            &url,
+		LastAttemptAt:  nil,
+	}
+	require.NoError(t, repo.CreateWebhookDelivery(bg, exec, delivery))
+
+	stored, err := repo.GetWebhookDelivery(bg, exec, deliveryId)
+	require.NoError(t, err)
+
+	require.NotNil(t, stored.OrganizationId)
+	assert.Equal(t, orgId, *stored.OrganizationId)
+	require.NotNil(t, stored.EventType)
+	assert.Equal(t, eventType, *stored.EventType)
+	require.NotNil(t, stored.Url)
+	assert.Equal(t, url, *stored.Url)
+	assert.Nil(t, stored.LastAttemptAt)
+}

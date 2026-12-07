@@ -361,6 +361,12 @@ type WebhookDelivery struct {
 	LastResponseStatus *int
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
+
+	// Denormalized log columns, NULL on rows created before they were introduced.
+	OrganizationId *uuid.UUID
+	EventType      *string
+	Url            *string
+	LastAttemptAt  *time.Time
 }
 
 // NewWebhookCreate is the input for creating a new webhook

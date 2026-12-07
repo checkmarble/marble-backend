@@ -276,6 +276,10 @@ func (repo *MarbleDbRepository) CreateWebhookDelivery(ctx context.Context, exec 
 			"webhook_id",
 			"status",
 			"attempts",
+			"organization_id",
+			"event_type",
+			"url",
+			"last_attempt_at",
 		).
 		Values(
 			delivery.Id,
@@ -283,6 +287,10 @@ func (repo *MarbleDbRepository) CreateWebhookDelivery(ctx context.Context, exec 
 			delivery.WebhookId,
 			delivery.Status,
 			delivery.Attempts,
+			delivery.OrganizationId,
+			delivery.EventType,
+			delivery.Url,
+			delivery.LastAttemptAt,
 		)
 
 	return ExecBuilder(ctx, exec, query)
