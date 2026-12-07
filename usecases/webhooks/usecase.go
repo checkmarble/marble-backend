@@ -506,7 +506,7 @@ func (usecase WebhooksUsecase) ListDeliveries(
 	// Fetch one extra row to know whether there is a next page.
 	deliveries, err := usecase.webhookRepository.ListWebhookDeliveries(ctx, exec, organizationId, filters, offsetId, limit+1)
 	if err != nil {
-		return models.Paginated[models.WebhookDelivery]{}, err
+		return models.Paginated[models.WebhookDelivery]{}, errors.Wrap(err, "error listing webhook deliveries")
 	}
 
 	hasNextPage := len(deliveries) > limit
@@ -529,7 +529,7 @@ func (usecase WebhooksUsecase) GetDelivery(
 	exec := usecase.executorFactory.NewExecutor()
 	delivery, eventData, err := usecase.webhookRepository.GetWebhookDeliveryWithEvent(ctx, exec, id)
 	if err != nil {
-		return models.WebhookDeliveryDetail{}, err
+		return models.WebhookDeliveryDetail{}, errors.Wrap(err, "error getting webhook delivery")
 	}
 
 	// Deliveries created before the log columns existed have no organization and are not exposed.
