@@ -127,3 +127,16 @@ func TestNullObject_UnmarshalJSON(t *testing.T) {
 		})
 	}
 }
+
+func TestNull_MarshalJSON(t *testing.T) {
+	type body struct {
+		Unset Null[int] `json:"unset,omitzero"`
+		Null  Null[int] `json:"null,omitzero"`
+		Value Null[int] `json:"value,omitzero"`
+	}
+
+	out, err := json.Marshal(body{Null: NullFromPtr[int](nil), Value: NullFrom(42)})
+
+	assert.NoError(t, err)
+	assert.JSONEq(t, `{"null":null,"value":42}`, string(out))
+}

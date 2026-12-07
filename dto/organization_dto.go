@@ -78,7 +78,7 @@ type UpdateOrganizationBodyDto struct {
 	SentryReplayEnabled     *bool                               `json:"sentry_replay_enabled"`
 	Environment             *string                             `json:"environment"`
 
-	// omitzero keeps unset values out of org exports: Null has no MarshalJSON.
+	// omitzero leaves the field out when it was never set, so a partial PATCH or export stays partial.
 	SessionMaxAgeSeconds      pure_utils.Null[int] `json:"session_max_age_seconds,omitzero"`
 	SessionIdleTimeoutSeconds pure_utils.Null[int] `json:"session_idle_timeout_seconds,omitzero"`
 }

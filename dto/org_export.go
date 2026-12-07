@@ -22,6 +22,9 @@ func AdaptImportOrgDto(org models.Organization) ImportOrg {
 			SanctionsThreshold:      utils.Ptr(org.OpenSanctionsConfig.MatchThreshold),
 			SanctionsLimit:          utils.Ptr(org.OpenSanctionsConfig.MatchLimit),
 			ScreeningProviders:      screeningProviders,
+			// NULL is exported too, so an import resets a limit to the instance default.
+			SessionMaxAgeSeconds:      pure_utils.NullFromPtr(org.SessionMaxAgeSeconds),
+			SessionIdleTimeoutSeconds: pure_utils.NullFromPtr(org.SessionIdleTimeoutSeconds),
 		},
 	}
 }

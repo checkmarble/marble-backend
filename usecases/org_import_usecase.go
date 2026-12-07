@@ -310,6 +310,15 @@ func (uc *OrgImportUsecase) createOrganization(ctx context.Context, tx repositor
 
 	*uc = uc.transactionWrapper(tx, org, admin).NewOrgImportUsecase()
 
+	if err := checkSessionDuration("session max age", spec.Org.SessionMaxAgeSeconds,
+		models.MinSessionMaxAgeSeconds); err != nil {
+		return uuid.Nil, err
+	}
+	if err := checkSessionDuration("session idle timeout", spec.Org.SessionIdleTimeoutSeconds,
+		models.MinSessionIdleTimeoutSeconds); err != nil {
+		return uuid.Nil, err
+	}
+
 	err = uc.orgRepository.UpdateOrganization(ctx, tx, orgId, models.UpdateOrganizationInput{
 		DefaultScenarioTimezone: spec.Org.UpdateOrganizationBodyDto.DefaultScenarioTimezone,
 		ScreeningConfig: models.OrganizationOpenSanctionsConfigUpdateInput{
@@ -317,6 +326,8 @@ func (uc *OrgImportUsecase) createOrganization(ctx context.Context, tx repositor
 			MatchLimit:     spec.Org.SanctionsLimit,
 			Providers:      spec.Org.ScreeningProviders,
 		},
+		SessionMaxAgeSeconds:      spec.Org.SessionMaxAgeSeconds,
+		SessionIdleTimeoutSeconds: spec.Org.SessionIdleTimeoutSeconds,
 	})
 	if err != nil {
 		return uuid.Nil, err
