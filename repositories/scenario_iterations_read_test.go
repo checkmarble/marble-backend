@@ -47,7 +47,7 @@ func TestGetScenarioIterationCacheHitDoesNotShareRules(t *testing.T) {
 func TestWithClonedRulesGivesAnIndependentBackingArray(t *testing.T) {
 	original := models.ScenarioIteration{Rules: []models.Rule{{Id: "rule-1"}}}
 
-	clone := withClonedRules(original)
+	clone := original.Copy()
 
 	groupId := "group"
 	clone.Rules[0].SnoozeGroupId = &groupId
