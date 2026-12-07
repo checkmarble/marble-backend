@@ -20,14 +20,18 @@ import (
 func parseWebhookDeliveryQuery(c *gin.Context) (models.WebhookDeliveryFilters, *uuid.UUID, int, error) {
 	var filters models.WebhookDeliveryFilters
 
-	for param, target := range map[string]*time.Time{"from": &filters.From, "to": &filters.To} {
-		if raw := c.Query(param); raw != "" {
+	timeParams := []struct {
+		name   string
+		target *time.Time
+	}{{"from", &filters.From}, {"to", &filters.To}}
+	for _, p := range timeParams {
+		if raw := c.Query(p.name); raw != "" {
 			t, err := time.Parse(time.RFC3339, raw)
 			if err != nil {
 				return filters, nil, 0, errors.Wrapf(models.BadParameterError,
-					"invalid %s: expected an RFC3339 timestamp", param)
+					"invalid %s: expected an RFC3339 timestamp", p.name)
 			}
-			*target = t
+			*p.target = t
 		}
 	}
 

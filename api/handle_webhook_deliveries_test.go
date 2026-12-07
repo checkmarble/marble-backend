@@ -98,3 +98,34 @@ func TestParseWebhookDeliveryQuery_InvalidValues(t *testing.T) {
 		})
 	}
 }
+
+func TestParseWebhookDeliveryQuery_FromErrorReportedFirst(t *testing.T) {
+	c := newWebhookDeliveryQueryContext(t, url.Values{"from": {"bad"}, "to": {"worse"}})
+
+	_, _, _, err := parseWebhookDeliveryQuery(c)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "invalid from")
+}
+
+func TestWebhookDeliveryRoutesDoNotConflictWithWebhookId(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	marker := func(name string) gin.HandlerFunc {
+		return func(c *gin.Context) { c.String(http.StatusOK, name) }
+	}
+	// Same registration order as routes.go.
+	router.GET("/webhooks/deliveries", marker("list"))
+	router.GET("/webhooks/deliveries/:delivery_id", marker("detail"))
+	router.GET("/webhooks/:webhook_id", marker("webhook"))
+
+	cases := map[string]string{
+		"/webhooks/deliveries":                     "list",
+		"/webhooks/deliveries/" + uuid.NewString(): "detail",
+		"/webhooks/" + uuid.NewString():            "webhook",
+	}
+	for path, want := range cases {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		assert.Equal(t, want, w.Body.String(), path)
+	}
+}
