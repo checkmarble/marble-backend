@@ -52,14 +52,15 @@ func rowRef(o models.SarSelectedObject) core.ObjectRef {
 // already selected object is a no-op, except that adding an auto-added object
 // turns it into an analyst choice.
 //
-// The direct parents of the analyst's objects (one to-single link away) are
-// added automatically (see recomputeAutoParents); going further is the
-// analyst's choice, by navigating and selecting. Removing an auto-added object
-// records an exclusion so that it does not come back; adding it explicitly
-// clears the exclusion. Removing an analyst choice records an exclusion too, so
-// that it does not come back as an auto-added parent of another selected
-// object. Auto-added objects no analyst object leads to any more are removed
-// with their last child.
+// The objects within three links of the analyst's objects, in both directions,
+// are added automatically as context-only objects, at most 50 per declaration
+// (see recomputeContext); DeclarationState.ContextTruncated tells when the cap
+// left some out. Removing a context-only object records an exclusion so that it
+// does not come back; adding it explicitly (moving it into the report) turns it
+// into an analyst choice and clears the exclusion. Removing an analyst choice
+// records an exclusion too, so that it does not come back as context of another
+// selected object. Context-only objects no analyst object leads to any more are
+// removed with their last analyst object.
 func (uc *Usecase) UpdateSelection(ctx context.Context, id uuid.UUID, version int,
 	add []SelectionAdd, remove []core.ObjectRef,
 ) (DeclarationState, error) {
@@ -168,7 +169,7 @@ func (uc *Usecase) UpdateSelection(ctx context.Context, id uuid.UUID, version in
 	// The auto-added set is recomputed from every analyst row left (not only the
 	// new ones): a parent that several rows lead to stays while one of them does,
 	// a parent nothing leads to any more leaves, a new one joins.
-	parents, err := uc.recomputeAutoParents(ctx, orgId, ctxData, id, remaining, excluded)
+	parents, err := uc.recomputeContext(ctx, orgId, ctxData, id, remaining, excluded)
 	if err != nil {
 		return DeclarationState{}, err
 	}
@@ -178,7 +179,9 @@ func (uc *Usecase) UpdateSelection(ctx context.Context, id uuid.UUID, version in
 	newRows = append(newRows, parents.added...)
 
 	if len(newRows) == 0 && len(removeRefs) == 0 && len(clearAuto) == 0 {
-		return uc.buildState(ctx, exec, d) // everything already selected: no version bump
+		st, err := uc.buildState(ctx, exec, d) // everything already selected: no version bump
+		st.ContextTruncated = parents.truncated
+		return st, err
 	}
 
 	var saved models.SarDeclaration
@@ -254,7 +257,9 @@ func (uc *Usecase) UpdateSelection(ctx context.Context, id uuid.UUID, version in
 	if err != nil {
 		return DeclarationState{}, err
 	}
-	return uc.buildState(ctx, exec, saved)
+	st, err := uc.buildState(ctx, exec, saved)
+	st.ContextTruncated = parents.truncated
+	return st, err
 }
 
 // dismissQuestionsOfTasks dismisses the open questions and review findings

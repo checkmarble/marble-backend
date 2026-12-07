@@ -84,6 +84,7 @@ type Usecase struct {
 	inboxReader         InboxReader
 	blobRepository      BlobStore
 	selectionRepo       SarSelectionRepository
+	mappingsRepo        SarMappingsRepository
 	decisionReader      DecisionReader
 	caseEntityLister    CaseEntityLister
 	caseEntityObjects   CaseEntityObjectReader
@@ -115,6 +116,7 @@ type Deps struct {
 	// BucketUrl is the case manager bucket (caseManagerBucketUrl).
 	BucketUrl         string
 	SelectionRepo     SarSelectionRepository
+	MappingsRepo      SarMappingsRepository
 	DecisionReader    DecisionReader
 	CaseEntityLister  CaseEntityLister
 	CaseEntityObjects CaseEntityObjectReader
@@ -153,6 +155,7 @@ func NewUsecase(d Deps) *Usecase {
 		blobRepository:      d.BlobRepository,
 		bucketUrl:           d.BucketUrl,
 		selectionRepo:       d.SelectionRepo,
+		mappingsRepo:        d.MappingsRepo,
 		decisionReader:      d.DecisionReader,
 		caseEntityLister:    d.CaseEntityLister,
 		caseEntityObjects:   d.CaseEntityObjects,
@@ -231,6 +234,10 @@ type DeclarationState struct {
 	// Resolved). Set by UpdateFields only. AddItem returns the created item path itself,
 	// so it needs no mapping.
 	Resolved map[core.Path]core.Path
+	// ContextTruncated: the context-only objects of the declaration stopped
+	// growing because the cap (or the read budget) was reached, so some objects
+	// within reach were left out. Set by UpdateSelection only.
+	ContextTruncated bool
 }
 
 // credsOrg returns the organization of the credentials in ctx.
@@ -503,7 +510,9 @@ type declarationEdit struct {
 	Doc       *core.Document
 	Analysis  string
 	ExtraInfo string
-	AfterSave func(tx repositories.Transaction) error
+	// NarrativeDraft is the stored draft of the Case Agent (read-only here).
+	NarrativeDraft string
+	AfterSave      func(tx repositories.Transaction) error
 }
 
 // editDeclaration loads the declaration, checks access, locks the row, refuses
@@ -548,7 +557,7 @@ func (uc *Usecase) editDeclaration(ctx context.Context, id uuid.UUID, version in
 		if err != nil {
 			return errors.Wrap(err, "cannot encode declaration document")
 		}
-		e := declarationEdit{Format: format, Doc: doc, Analysis: d.Analysis, ExtraInfo: d.ExtraInfo}
+		e := declarationEdit{Format: format, Doc: doc, Analysis: d.Analysis, ExtraInfo: d.ExtraInfo, NarrativeDraft: d.NarrativeDraft}
 		if err := fn(&e); err != nil {
 			return err
 		}
@@ -771,11 +780,13 @@ func (uc *Usecase) MarkReviewed(ctx context.Context, id uuid.UUID, version int, 
 }
 
 // UpdateAnalysis stores the analyst's analysis and extra info and writes the
-// `analyse` field (OriginManual, OverwriteAll).
+// `analyse` field (OriginManual, OverwriteAll). An empty analysis leaves the
+// drafted narrative, if any, in the field.
 func (uc *Usecase) UpdateAnalysis(ctx context.Context, id uuid.UUID, version int,
 	analysis, extraInfo string,
 ) (DeclarationState, error) {
 	return uc.editDeclaration(ctx, id, version, func(e *declarationEdit) error {
+		previous := e.Analysis
 		e.Analysis, e.ExtraInfo = analysis, extraInfo
 		path, err := analystLeaf(e.Format.Spec())
 		if err != nil {
@@ -783,6 +794,14 @@ func (uc *Usecase) UpdateAnalysis(ctx context.Context, id uuid.UUID, version int
 		}
 		if path == "" {
 			return nil // the format has no analyst field: texts only
+		}
+		// Without an analysis the field holds the drafted narrative: saving the
+		// extra info must not wipe it, and clearing the analysis gives it back.
+		if strings.TrimSpace(analysis) == "" && e.NarrativeDraft != "" {
+			if strings.TrimSpace(previous) != "" || e.Doc.Values[path].Value == "" {
+				e.Doc.Values[path] = core.Value{Value: e.NarrativeDraft, Origin: core.OriginLLM}
+			}
+			return nil
 		}
 		// An empty analysis clears the field (overwrite with an empty value).
 		res := core.ApplyFills(e.Format.Spec(), e.Doc, []core.Fill{{
@@ -801,30 +820,7 @@ func (uc *Usecase) UpdateAnalysis(ctx context.Context, id uuid.UUID, version int
 
 // analystLeaf returns the path of the single non-repeatable field of the spec
 // whose nature is NatureAnalyst, "" if there is none, an error if several.
-func analystLeaf(spec *core.Spec) (core.Path, error) {
-	var found []string
-	var walk func(n *core.Node)
-	walk = func(n *core.Node) {
-		if n == nil {
-			return
-		}
-		if n.Kind == core.NodeField && n.EffectiveNature() == core.NatureAnalyst && !strings.Contains(n.Template, "[]") {
-			found = append(found, n.Template)
-		}
-		for _, c := range n.Children {
-			walk(c)
-		}
-	}
-	walk(spec.Root)
-	switch len(found) {
-	case 0:
-		return "", nil
-	case 1:
-		return core.Path(found[0]), nil
-	default:
-		return "", errors.Newf("the format declares several analysis fields: %s", strings.Join(found, ", "))
-	}
-}
+func analystLeaf(spec *core.Spec) (core.Path, error) { return spec.AnalystLeaf() }
 
 // keyedAncestors lists every keyed item prefix of a path, outermost first:
 // `a[x].b[y].c` -> `a[x]`, `a[x].b[y]`.

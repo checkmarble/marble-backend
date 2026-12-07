@@ -782,6 +782,20 @@
    "source": "Design decision; financier-v1.4.0.xsd:1467-1469, 1499-1501, 1520"
   }
  ],
+ "object_items": [
+  {
+   "template": "personnes.*[]",
+   "source": "Design decision: a person item (pp, pm, pnc) is built from the selected objects it declares; the organization maps the fields of those objects to its facts (placement.go, ApplyStructured)"
+  },
+  {
+   "template": "personnes.*[].referencesFinancieres.*[]",
+   "source": "Design decision: a financial reference item is built from the selected objects it declares (placement.go, ApplyStructured)"
+  },
+  {
+   "template": "work.transactions[]",
+   "source": "Design decision: a transaction item is built from the selected objects it declares (placement.go, ApplyStructured)"
+  }
+ ],
  "facts": {
   "source": "Design decision: the format-agnostic name of what each node holds (core/facts.go is the catalogue of the keys and their labels). A match is a dot-aligned suffix of the template without its [] markers; the longest one wins. Element names and their XSD documentation: financier-v1.4.0.xsd.",
   "groups": {

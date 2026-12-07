@@ -149,16 +149,20 @@ type SarGenerationStateDto struct {
 }
 
 type SarDeclarationDto struct {
-	Id           uuid.UUID  `json:"id"`
-	CaseId       uuid.UUID  `json:"case_id"`
-	FormatKey    string     `json:"format_key"`
-	FormatStatus string     `json:"format_status"`
-	Version      int        `json:"version"`
-	Analysis     string     `json:"analysis"`
-	ExtraInfo    string     `json:"extra_info"`
-	ExportsCount int        `json:"exports_count"`
-	LastExportAt *time.Time `json:"last_export_at"`
-	ActiveJobId  *uuid.UUID `json:"active_job_id"`
+	Id           uuid.UUID `json:"id"`
+	CaseId       uuid.UUID `json:"case_id"`
+	FormatKey    string    `json:"format_key"`
+	FormatStatus string    `json:"format_status"`
+	Version      int       `json:"version"`
+	Analysis     string    `json:"analysis"`
+	// NarrativeDraft is the narrative the Case Agent drafted when the analysis
+	// was empty at generation ("" when none); NarrativeDraftedAt is null then.
+	NarrativeDraft     string     `json:"narrative_draft"`
+	NarrativeDraftedAt *time.Time `json:"narrative_drafted_at"`
+	ExtraInfo          string     `json:"extra_info"`
+	ExportsCount       int        `json:"exports_count"`
+	LastExportAt       *time.Time `json:"last_export_at"`
+	ActiveJobId        *uuid.UUID `json:"active_job_id"`
 	// SelectionFrozen: the selection can never change again (a generation is
 	// done, or wrote to the document); a new declaration is needed. While
 	// active_job_id is set, the selection is only locked until the job ends.
@@ -171,6 +175,10 @@ type SarDeclarationDto struct {
 	// Resolved maps provisional item prefixes to the real item paths; only set
 	// on the response of a field update.
 	Resolved map[string]string `json:"resolved,omitempty"`
+	// ContextTruncated is true on the response of a selection update when the
+	// context-only objects stopped growing at the cap (50): some objects within
+	// reach were left out. Absent otherwise.
+	ContextTruncated bool `json:"context_truncated,omitempty"`
 }
 
 func adaptSarValueDto(v core.Value) SarValueDto {
@@ -342,11 +350,12 @@ type SarCandidateDto struct {
 	Data     map[string]any     `json:"data"`
 	Links    []SarLinkOptionDto `json:"links"`
 	Selected bool               `json:"selected"`
-	// AutoAdded: selected by the system as a direct parent of another selected
-	// object (the analyst can remove it, or select it to have it declared). It
-	// is context for the generation, never declared on its own. ReachedFrom is
-	// the object and link it was reached through.
-	AutoAdded   bool               `json:"auto_added"`
+	// ContextOnly: selected by the system as context of the selected objects
+	// (within three links, in both directions). The analyst can remove it, or
+	// move it into the report (select it) to have it declared. It is context for
+	// the generation, never declared on its own. ReachedFrom is the object and
+	// link it was reached through.
+	ContextOnly bool               `json:"context_only"`
 	ReachedFrom *SarReachedFromDto `json:"reached_from"`
 }
 
@@ -390,11 +399,11 @@ type SarSelectedObjectDto struct {
 	Snapshot    map[string]any     `json:"snapshot"`
 	Origin      string             `json:"origin"`
 	ReachedFrom *SarReachedFromDto `json:"reached_from"`
-	// AutoAdded: selected by the system as a direct parent of another selected
-	// object (not an analyst choice): context to read and cite, never declared
-	// on its own. ReachedFrom tells which object and link led to it.
-	AutoAdded bool      `json:"auto_added"`
-	CreatedAt time.Time `json:"created_at"`
+	// ContextOnly: selected by the system as context of the selected objects
+	// (not an analyst choice): to read and cite, never declared on its own.
+	// ReachedFrom tells which object and link led to it.
+	ContextOnly bool      `json:"context_only"`
+	CreatedAt   time.Time `json:"created_at"`
 }
 
 // AdaptSarReachedFromDto adapts the path an auto-added or navigated object was
@@ -409,7 +418,7 @@ func AdaptSarReachedFromDto(r *models.SarReachedFrom) *SarReachedFromDto {
 func AdaptSarSelectedObjectDto(o models.SarSelectedObject) SarSelectedObjectDto {
 	out := SarSelectedObjectDto{
 		Table: o.TableName, ObjectId: o.ObjectId, Snapshot: o.Snapshot, Origin: string(o.Origin),
-		ReachedFrom: AdaptSarReachedFromDto(o.ReachedFrom), AutoAdded: o.AutoAdded, CreatedAt: o.CreatedAt,
+		ReachedFrom: AdaptSarReachedFromDto(o.ReachedFrom), ContextOnly: o.AutoAdded, CreatedAt: o.CreatedAt,
 	}
 	return out
 }

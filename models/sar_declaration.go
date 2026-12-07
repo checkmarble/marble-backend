@@ -2,6 +2,7 @@ package models
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -74,9 +75,22 @@ type SarDeclaration struct {
 	Version        int
 	Analysis       string
 	ExtraInfo      string
-	CreatedBy      *uuid.UUID
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
+	// NarrativeDraft is the narrative the Case Agent drafted from the case when
+	// the analyst wrote no analysis; NarrativeDraftedAt when it did.
+	NarrativeDraft     string
+	NarrativeDraftedAt *time.Time
+	CreatedBy          *uuid.UUID
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
+}
+
+// AnalystText is the text the generation reads as the analyst's analysis: what
+// the analyst wrote, else the narrative the Case Agent drafted.
+func (d SarDeclaration) AnalystText() string {
+	if a := strings.TrimSpace(d.Analysis); a != "" {
+		return a
+	}
+	return strings.TrimSpace(d.NarrativeDraft)
 }
 
 type SarOrgFormatSettings struct {

@@ -21,7 +21,7 @@ func TestChoiceBehind(t *testing.T) {
 	assert.Equal(t, tx, got)
 
 	_, ok = sc.ChoiceBehind(holder)
-	assert.False(t, ok, "reached from an auto-added object: never followed further")
+	assert.False(t, ok, "reached from an auto-added object: not a direct neighbour of the analyst choice")
 	_, ok = sc.ChoiceBehind(tx)
 	assert.False(t, ok, "an analyst object has no choice behind it")
 	_, ok = sc.ChoiceBehind(loose)

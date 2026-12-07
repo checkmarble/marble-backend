@@ -12,10 +12,11 @@ import (
 )
 
 // Every failed precondition is reported at once, as issues with a code and a
-// path the front maps: analysis, selection and each missing setting.
+// path the front maps: selection and each missing setting. An empty analysis
+// is not one (the Case Agent drafts the narrative).
 func TestStartGeneration_AllFailedPreconditionsAreIssues(t *testing.T) {
 	uc, f := newTestUsecase(t)
-	declId := createFresh(t, uc, f).Declaration.Id // no analysis, no selection, no settings
+	declId := createFresh(t, uc, f).Declaration.Id // no selection, no settings
 
 	_, err := uc.StartGeneration(f.Ctx, declId)
 
@@ -29,7 +30,6 @@ func TestStartGeneration_AllFailedPreconditionsAreIssues(t *testing.T) {
 		assert.NotEmpty(t, i.Message)
 		codes[i.Code] = append(codes[i.Code], i.Path)
 	}
-	assert.Equal(t, []core.Path{PreconditionAnalysisPath}, codes[CodePreconditionAnalysisEmpty])
 	assert.Equal(t, []core.Path{PreconditionSelectionPath}, codes[CodePreconditionSelectionEmpty])
 	assert.Contains(t, codes[CodePreconditionSettingMissing], core.Path("organisme.libelle"))
 	assert.Empty(t, f.JobsOf(declId), "no job must be created")
@@ -58,7 +58,7 @@ func TestStartGeneration_PreconditionMessageHasNoTechnicalPath(t *testing.T) {
 
 	var ie *IssuesError
 	require.True(t, errors.As(err, &ie), "%v", err)
-	assert.Regexp(t, `^generation is impossible: the analysis is empty; the selection is empty; \d+ missing or invalid settings$`, ie.Error())
+	assert.Regexp(t, `^generation is impossible: the selection is empty; \d+ missing or invalid settings$`, ie.Error())
 	assert.NotContains(t, ie.Error(), "organisme")
 	assert.Contains(t, ie.SarIssues()[len(ie.SarIssues())-1].Path, "organisme")
 }

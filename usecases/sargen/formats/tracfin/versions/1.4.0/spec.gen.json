@@ -6193,6 +6193,7 @@
           "max": 20,
           "min": 0,
           "name": "referenceFinanciereIban",
+          "object_item": true,
           "template": "personnes.pp[].referencesFinancieres.referenceFinanciereIban[]"
          },
          {
@@ -6281,6 +6282,7 @@
           "max": 20,
           "min": 0,
           "name": "referenceFinanciereIdentifiantCompte",
+          "object_item": true,
           "template": "personnes.pp[].referencesFinancieres.referenceFinanciereIdentifiantCompte[]"
          },
          {
@@ -6333,6 +6335,7 @@
           "max": 20,
           "min": 0,
           "name": "referenceFinanciereNumeroCarteBancaire",
+          "object_item": true,
           "template": "personnes.pp[].referencesFinancieres.referenceFinanciereNumeroCarteBancaire[]"
          },
          {
@@ -6385,6 +6388,7 @@
           "max": 20,
           "min": 0,
           "name": "referenceFinanciereNumeroCartePrepayee",
+          "object_item": true,
           "template": "personnes.pp[].referencesFinancieres.referenceFinanciereNumeroCartePrepayee[]"
          },
          {
@@ -6437,6 +6441,7 @@
           "max": 20,
           "min": 0,
           "name": "referenceFinanciereNumeroCheque",
+          "object_item": true,
           "template": "personnes.pp[].referencesFinancieres.referenceFinanciereNumeroCheque[]"
          },
          {
@@ -6489,6 +6494,7 @@
           "max": 20,
           "min": 0,
           "name": "referenceFinanciereNumeroContrat",
+          "object_item": true,
           "template": "personnes.pp[].referencesFinancieres.referenceFinanciereNumeroContrat[]"
          },
          {
@@ -6541,6 +6547,7 @@
           "max": 20,
           "min": 0,
           "name": "referenceFinanciereCryptoActif",
+          "object_item": true,
           "template": "personnes.pp[].referencesFinancieres.referenceFinanciereCryptoActif[]"
          },
          {
@@ -6593,6 +6600,7 @@
           "max": 20,
           "min": 0,
           "name": "referenceFinanciereCagnotteEnLigne",
+          "object_item": true,
           "template": "personnes.pp[].referencesFinancieres.referenceFinanciereCagnotteEnLigne[]"
          },
          {
@@ -6645,6 +6653,7 @@
           "max": 20,
           "min": 0,
           "name": "referenceFinancierePortefeuilleElectronique",
+          "object_item": true,
           "template": "personnes.pp[].referencesFinancieres.referenceFinancierePortefeuilleElectronique[]"
          },
          {
@@ -6684,6 +6693,7 @@
           "max": 20,
           "min": 0,
           "name": "referenceFinanciereEspeces",
+          "object_item": true,
           "template": "personnes.pp[].referencesFinancieres.referenceFinanciereEspeces[]"
          },
          {
@@ -6723,6 +6733,7 @@
           "max": 20,
           "min": 0,
           "name": "referenceFinanciereInconnue",
+          "object_item": true,
           "template": "personnes.pp[].referencesFinancieres.referenceFinanciereInconnue[]"
          },
          {
@@ -6788,6 +6799,7 @@
           "max": 20,
           "min": 0,
           "name": "referenceFinanciereAutre",
+          "object_item": true,
           "template": "personnes.pp[].referencesFinancieres.referenceFinanciereAutre[]"
          }
         ],
@@ -7289,6 +7301,7 @@
       "max": 30,
       "min": 0,
       "name": "pp",
+      "object_item": true,
       "template": "personnes.pp[]"
      },
      {
@@ -8732,6 +8745,7 @@
           "max": 20,
           "min": 0,
           "name": "referenceFinanciereIban",
+          "object_item": true,
           "template": "personnes.pm[].referencesFinancieres.referenceFinanciereIban[]"
          },
          {
@@ -8820,6 +8834,7 @@
           "max": 20,
           "min": 0,
           "name": "referenceFinanciereIdentifiantCompte",
+          "object_item": true,
           "template": "personnes.pm[].referencesFinancieres.referenceFinanciereIdentifiantCompte[]"
          },
          {
@@ -8872,6 +8887,7 @@
           "max": 20,
           "min": 0,
           "name": "referenceFinanciereNumeroCarteBancaire",
+          "object_item": true,
           "template": "personnes.pm[].referencesFinancieres.referenceFinanciereNumeroCarteBancaire[]"
          },
          {
@@ -8924,6 +8940,7 @@
           "max": 20,
           "min": 0,
           "name": "referenceFinanciereNumeroCartePrepayee",
+          "object_item": true,
           "template": "personnes.pm[].referencesFinancieres.referenceFinanciereNumeroCartePrepayee[]"
          },
          {
@@ -8976,6 +8993,7 @@
           "max": 20,
           "min": 0,
           "name": "referenceFinanciereNumeroCheque",
+          "object_item": true,
           "template": "personnes.pm[].referencesFinancieres.referenceFinanciereNumeroCheque[]"
          },
          {
@@ -9028,6 +9046,7 @@
           "max": 20,
           "min": 0,
           "name": "referenceFinanciereNumeroContrat",
+          "object_item": true,
           "template": "personnes.pm[].referencesFinancieres.referenceFinanciereNumeroContrat[]"
          },
          {
@@ -9080,6 +9099,7 @@
           "max": 20,
           "min": 0,
           "name": "referenceFinanciereCryptoActif",
+          "object_item": true,
           "template": "personnes.pm[].referencesFinancieres.referenceFinanciereCryptoActif[]"
          },
          {
@@ -9132,6 +9152,7 @@
           "max": 20,
           "min": 0,
           "name": "referenceFinanciereCagnotteEnLigne",
+          "object_item": true,
           "template": "personnes.pm[].referencesFinancieres.referenceFinanciereCagnotteEnLigne[]"
          },
          {
@@ -9184,6 +9205,7 @@
           "max": 20,
           "min": 0,
           "name": "referenceFinancierePortefeuilleElectronique",
+          "object_item": true,
           "template": "personnes.pm[].referencesFinancieres.referenceFinancierePortefeuilleElectronique[]"
          },
          {
@@ -9223,6 +9245,7 @@
           "max": 20,
           "min": 0,
           "name": "referenceFinanciereEspeces",
+          "object_item": true,
           "template": "personnes.pm[].referencesFinancieres.referenceFinanciereEspeces[]"
          },
          {
@@ -9262,6 +9285,7 @@
           "max": 20,
           "min": 0,
           "name": "referenceFinanciereInconnue",
+          "object_item": true,
           "template": "personnes.pm[].referencesFinancieres.referenceFinanciereInconnue[]"
          },
          {
@@ -9327,6 +9351,7 @@
           "max": 20,
           "min": 0,
           "name": "referenceFinanciereAutre",
+          "object_item": true,
           "template": "personnes.pm[].referencesFinancieres.referenceFinanciereAutre[]"
          }
         ],
@@ -9792,6 +9817,7 @@
       "max": 30,
       "min": 0,
       "name": "pm",
+      "object_item": true,
       "template": "personnes.pm[]"
      },
      {
@@ -9901,6 +9927,7 @@
           "max": 20,
           "min": 0,
           "name": "referenceFinanciereIban",
+          "object_item": true,
           "template": "personnes.pnc[].referencesFinancieres.referenceFinanciereIban[]"
          },
          {
@@ -9989,6 +10016,7 @@
           "max": 20,
           "min": 0,
           "name": "referenceFinanciereIdentifiantCompte",
+          "object_item": true,
           "template": "personnes.pnc[].referencesFinancieres.referenceFinanciereIdentifiantCompte[]"
          },
          {
@@ -10041,6 +10069,7 @@
           "max": 20,
           "min": 0,
           "name": "referenceFinanciereNumeroCarteBancaire",
+          "object_item": true,
           "template": "personnes.pnc[].referencesFinancieres.referenceFinanciereNumeroCarteBancaire[]"
          },
          {
@@ -10093,6 +10122,7 @@
           "max": 20,
           "min": 0,
           "name": "referenceFinanciereNumeroCartePrepayee",
+          "object_item": true,
           "template": "personnes.pnc[].referencesFinancieres.referenceFinanciereNumeroCartePrepayee[]"
          },
          {
@@ -10145,6 +10175,7 @@
           "max": 20,
           "min": 0,
           "name": "referenceFinanciereNumeroCheque",
+          "object_item": true,
           "template": "personnes.pnc[].referencesFinancieres.referenceFinanciereNumeroCheque[]"
          },
          {
@@ -10197,6 +10228,7 @@
           "max": 20,
           "min": 0,
           "name": "referenceFinanciereNumeroContrat",
+          "object_item": true,
           "template": "personnes.pnc[].referencesFinancieres.referenceFinanciereNumeroContrat[]"
          },
          {
@@ -10249,6 +10281,7 @@
           "max": 20,
           "min": 0,
           "name": "referenceFinanciereCryptoActif",
+          "object_item": true,
           "template": "personnes.pnc[].referencesFinancieres.referenceFinanciereCryptoActif[]"
          },
          {
@@ -10301,6 +10334,7 @@
           "max": 20,
           "min": 0,
           "name": "referenceFinanciereCagnotteEnLigne",
+          "object_item": true,
           "template": "personnes.pnc[].referencesFinancieres.referenceFinanciereCagnotteEnLigne[]"
          },
          {
@@ -10353,6 +10387,7 @@
           "max": 20,
           "min": 0,
           "name": "referenceFinancierePortefeuilleElectronique",
+          "object_item": true,
           "template": "personnes.pnc[].referencesFinancieres.referenceFinancierePortefeuilleElectronique[]"
          },
          {
@@ -10392,6 +10427,7 @@
           "max": 20,
           "min": 0,
           "name": "referenceFinanciereEspeces",
+          "object_item": true,
           "template": "personnes.pnc[].referencesFinancieres.referenceFinanciereEspeces[]"
          },
          {
@@ -10431,6 +10467,7 @@
           "max": 20,
           "min": 0,
           "name": "referenceFinanciereInconnue",
+          "object_item": true,
           "template": "personnes.pnc[].referencesFinancieres.referenceFinanciereInconnue[]"
          },
          {
@@ -10496,6 +10533,7 @@
           "max": 20,
           "min": 0,
           "name": "referenceFinanciereAutre",
+          "object_item": true,
           "template": "personnes.pnc[].referencesFinancieres.referenceFinanciereAutre[]"
          }
         ],
@@ -10878,6 +10916,7 @@
       "max": 30,
       "min": 0,
       "name": "pnc",
+      "object_item": true,
       "template": "personnes.pnc[]"
      }
     ],
@@ -11551,6 +11590,7 @@
       "max": -1,
       "min": 0,
       "name": "transactions",
+      "object_item": true,
       "template": "work.transactions[]"
      }
     ],

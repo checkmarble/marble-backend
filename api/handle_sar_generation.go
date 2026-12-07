@@ -473,6 +473,40 @@ func handleUpdateSarSelection(uc usecases.Usecases) gin.HandlerFunc {
 	}
 }
 
+func handleGetSarDataModelMappings(uc usecases.Usecases) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		tables, err := newSarGenerationUsecase(c, uc).GetDataModelMappings(c.Request.Context())
+		if presentSarError(c, err) {
+			return
+		}
+		c.JSON(http.StatusOK, adaptSarMappingsDto(tables))
+	}
+}
+
+func handlePutSarDataModelMappings(uc usecases.Usecases) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var body dto.SarMappingsDto
+		if !sarBindJSON(c, &body) {
+			return
+		}
+		tables, err := newSarGenerationUsecase(c, uc).PutDataModelMappings(c.Request.Context(), adaptSarMappingsInput(body))
+		if presentSarError(c, err) {
+			return
+		}
+		c.JSON(http.StatusOK, adaptSarMappingsDto(tables))
+	}
+}
+
+func handleDeleteSarDataModelMapping(uc usecases.Usecases) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		tables, err := newSarGenerationUsecase(c, uc).DeleteDataModelMapping(c.Request.Context(), c.Param("table"))
+		if presentSarError(c, err) {
+			return
+		}
+		c.JSON(http.StatusOK, adaptSarMappingsDto(tables))
+	}
+}
+
 func sarJob(c *gin.Context, j models.SarGenerationJob, err error) {
 	if presentSarError(c, err) {
 		return

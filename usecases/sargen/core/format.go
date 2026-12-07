@@ -68,7 +68,8 @@ type StructuredContext struct {
 	// cited field exists. Nil: not known, the check is skipped.
 	Snapshots map[ObjectRef]map[string]any
 	// AutoAdded holds the selected objects the server added on its own as
-	// direct parents of the analyst's choices. They are context: readable and
+	// context of the analyst's choices (up to three links away, in both
+	// directions; the API calls them context-only). They are context: readable and
 	// citable like any selected object, but a format must not declare an entity
 	// from one alone (it asks the analyst instead). Nil: none.
 	AutoAdded map[ObjectRef]bool
@@ -93,10 +94,11 @@ func (sc StructuredContext) CanCarryEntity(ref ObjectRef) bool {
 	return false
 }
 
-// ChoiceBehind returns the analyst choice an auto-added object was added as a
-// direct parent of (its reached-from): auto-added objects never bring their own
-// parents, so there is no longer chain. ok is false when ref is not auto-added,
-// or when its reached-from is unknown, auto-added or not selected.
+// ChoiceBehind returns the analyst choice an auto-added object is a direct
+// neighbour of (its reached-from): only an object reached straight from an
+// analyst choice qualifies, one reached through another auto-added object is
+// further away. ok is false when ref is not auto-added, or when its
+// reached-from is unknown, auto-added or not selected.
 func (sc StructuredContext) ChoiceBehind(ref ObjectRef) (choice ObjectRef, ok bool) {
 	if !sc.IsAutoAdded(ref) {
 		return ObjectRef{}, false

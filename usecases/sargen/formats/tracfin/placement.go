@@ -126,7 +126,7 @@ const maxContextPersons = 5
 //     renumbered;
 //   - a person made only of context-only objects is still kept when it is
 //     directly involved in a declared operation: one of its objects was added
-//     as a direct parent of an object chosen by the analyst and carried by a
+//     as a direct neighbour of an object chosen by the analyst and carried by a
 //     declared item (a declared person, a transaction or a financial reference
 //     of the output). At most maxContextPersons are kept per output: those
 //     whose first object comes first by table then object id, whatever the
@@ -300,7 +300,7 @@ func declaredObjects(out placementOutput, carriedPerson []bool, sc core.Structur
 // directlyInvolved tells whether a person made only of context-only objects is
 // directly involved in a declared operation: one of its objects, that can carry
 // an entity (person-, company- or partner-like table, or unknown; not an object
-// the output uses as a financial reference), was added as a direct parent of an
+// the output uses as a financial reference), is a direct neighbour of an
 // object chosen by the analyst that a declared item carries.
 func directlyInvolved(objs []core.ObjectRef, usedAsReference, declared map[core.ObjectRef]bool, sc core.StructuredContext) bool {
 	return slices.ContainsFunc(objs, func(o core.ObjectRef) bool {
@@ -510,6 +510,8 @@ func sameObjects(a, b []core.ObjectRef) bool {
 func (f *format) ApplyStructured(kind string, doc *core.Document, raw json.RawMessage, sc core.StructuredContext) error {
 	switch kind {
 	case StepPlacement:
+	case core.TaskKindNarrative:
+		return f.applyNarrative(doc, raw)
 	case StepUnderstanding:
 		// The note changes nothing in the document: it is only checked (the
 		// engine keeps its valid items, see CleanStructured).

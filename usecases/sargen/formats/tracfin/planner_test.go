@@ -210,13 +210,14 @@ func TestPlan_FirstStepIsPlacementAfterTheUnderstanding(t *testing.T) {
 	gen := string(models.SarJobKindGenerate)
 
 	// The first wave is exactly the understanding.
-	specs := f.Plan(core.PlanState{JobKind: gen, Doc: core.NewDocument()})
+	analysed := models.SarDeclaration{Analysis: "Analyse du soupçon."}
+	specs := f.Plan(core.PlanState{JobKind: gen, Doc: core.NewDocument(), Declaration: analysed})
 	require.Len(t, specs, 1)
 	assert.Equal(t, stepUnderstanding, specs[0].Kind)
 	assert.Equal(t, "sar_generation/tracfin/understanding.md", specs[0].PromptPath)
 
 	// Then the placement.
-	specs = f.Plan(core.PlanState{JobKind: gen, Doc: core.NewDocument(), Done: planDone(core.TaskSpec{Kind: stepUnderstanding})})
+	specs = f.Plan(core.PlanState{JobKind: gen, Doc: core.NewDocument(), Declaration: analysed, Done: planDone(specs[0])})
 	require.Len(t, specs, 1)
 	assert.Equal(t, stepPlacement, specs[0].Kind)
 	assert.Equal(t, "sar_generation/tracfin/placement.md", specs[0].PromptPath)
@@ -228,6 +229,48 @@ func TestPlan_FirstStepIsPlacementAfterTheUnderstanding(t *testing.T) {
 	assert.Equal(t, -1, waveIndexOf(waves, stepUnderstanding))
 	require.NotEmpty(t, waves)
 	assert.NotEmpty(t, planWaveOf(waves[0], stepFillPerson))
+}
+
+// Without an analysis the narrative is drafted first; the understanding then
+// reads the draft as the analyst's text.
+func TestPlan_NarrativeIsDraftedFirstWithoutAnalysis(t *testing.T) {
+	f := planFormat(t)
+	gen := string(models.SarJobKindGenerate)
+
+	specs := f.Plan(core.PlanState{JobKind: gen, Doc: core.NewDocument()})
+	require.Len(t, specs, 1)
+	assert.Equal(t, core.TaskKindNarrative, specs[0].Kind)
+	assert.Equal(t, models.SarGenerationTracfinNarrativePromptPath, specs[0].PromptPath)
+	assert.True(t, specs[0].FailJobOnLimit)
+	assert.True(t, specs[0].NeedsCaseContext)
+	require.NotNil(t, specs[0].OutputSchema)
+
+	draft := models.SarDeclaration{NarrativeDraft: "Le client a effectué des virements atypiques."}
+	specs = f.Plan(core.PlanState{JobKind: gen, Doc: core.NewDocument(), Declaration: draft,
+		Done: planDone(core.TaskSpec{Kind: core.TaskKindNarrative})})
+	require.Len(t, specs, 1)
+	assert.Equal(t, stepUnderstanding, specs[0].Kind)
+	assert.Equal(t, "Le client a effectué des virements atypiques.", specs[0].Payload["analysis"])
+
+	// A job that already understood or placed never drafts a narrative.
+	specs = f.Plan(core.PlanState{JobKind: gen, Doc: core.NewDocument(), Done: planDone(core.TaskSpec{Kind: stepUnderstanding})})
+	require.Len(t, specs, 1)
+	assert.Equal(t, stepPlacement, specs[0].Kind)
+}
+
+func TestApplyStructured_NarrativeWritesTheAnalystField(t *testing.T) {
+	f := planFormat(t)
+	leaf, err := f.Spec().AnalystLeaf()
+	require.NoError(t, err)
+	require.NotEmpty(t, leaf)
+
+	doc := core.NewDocument()
+	require.NoError(t, f.ApplyStructured(core.TaskKindNarrative, doc, json.RawMessage(`{"narrative":"  Un récit.  "}`), core.StructuredContext{}))
+	assert.Equal(t, core.Value{Value: "Un récit.", Origin: core.OriginLLM}, doc.Values[leaf])
+
+	for _, bad := range []string{`{"narrative":""}`, `{"narrative":"   "}`, `{}`, `nope`} {
+		require.Error(t, f.ApplyStructured(core.TaskKindNarrative, core.NewDocument(), json.RawMessage(bad), core.StructuredContext{}), bad)
+	}
 }
 
 func TestPlan_FillTasksAfterPlacement(t *testing.T) {

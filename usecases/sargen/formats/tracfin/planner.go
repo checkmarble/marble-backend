@@ -87,6 +87,14 @@ func (f *format) Plan(st core.PlanState) []core.TaskSpec {
 		return []core.TaskSpec{f.reviewSpec(st)}
 	}
 
+	// Without an analysis, the Case Agent drafts the narrative first; the
+	// following steps read it as the analyst's text. A job that already
+	// understood or placed never plans it.
+	if st.Declaration.AnalystText() == "" && !done.kind(core.TaskKindNarrative) &&
+		!done.kind(StepUnderstanding) && !done.kind(StepPlacement) {
+		return []core.TaskSpec{f.narrativeSpec(st)}
+	}
+
 	// A job that already placed without a note (created before this step
 	// existed) never plans it: the later steps then run without a note. A note
 	// written for another analysis (the analyst edited it between a failure and
@@ -227,6 +235,25 @@ func selectionRefs(sel []models.SarSelectedObject) []core.ObjectRef {
 		out = append(out, core.ObjectRef{Table: o.TableName, ObjectID: o.ObjectId})
 	}
 	return out
+}
+
+// narrativeSpec drafts the narrative of the SAR from the case context and the
+// selected objects (structured output, no fills).
+func (f *format) narrativeSpec(st core.PlanState) core.TaskSpec {
+	schema := narrativeSchema()
+	return core.TaskSpec{
+		Kind:         core.TaskKindNarrative,
+		Inputs:       selectionRefs(st.Selection),
+		PromptPath:   models.SarGenerationTracfinNarrativePromptPath,
+		Tier:         core.TierHeavy,
+		ToolNames:    slices.Clone(commonReadTools),
+		OutputSchema: &schema,
+		Payload:      map[string]any{"extra_info": strings.TrimSpace(st.Declaration.ExtraInfo)},
+		// Every later step reads the narrative: without it the generation stops.
+		FailJobOnLimit:   true,
+		Limits:           placementLimits(len(st.Selection)),
+		NeedsCaseContext: true,
+	}
 }
 
 // understandingSpec is the first step: it reads the analysis, the case context
@@ -557,7 +584,7 @@ func understandingOf(done []models.SarGenerationTask, st core.PlanState) any {
 // information. Absent when empty.
 func analystPayload(st core.PlanState) map[string]any {
 	p := map[string]any{}
-	if a := strings.TrimSpace(st.Declaration.Analysis); a != "" {
+	if a := st.Declaration.AnalystText(); a != "" {
 		p["analysis"] = a
 	}
 	if e := strings.TrimSpace(st.Declaration.ExtraInfo); e != "" {

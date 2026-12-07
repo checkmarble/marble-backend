@@ -125,10 +125,17 @@ type DeclarationRepository interface {
 	// UpdateSarDeclarationDocument returns the new version, or models.ErrSarVersionConflict.
 	UpdateSarDeclarationDocument(ctx context.Context, exec repositories.Executor, id uuid.UUID,
 		expectedVersion int, document []byte, analysis, extraInfo string) (int, error)
+	// UpdateSarDeclarationNarrative stores the narrative a narrative task drafted.
+	UpdateSarDeclarationNarrative(ctx context.Context, exec repositories.Executor, id uuid.UUID, narrative string) error
 }
 
 type SelectionRepository interface {
 	ListSarSelection(ctx context.Context, exec repositories.Executor, declarationId uuid.UUID) ([]models.SarSelectedObject, error)
+}
+
+// MappingsRepository reads the organization's data-model mappings.
+type MappingsRepository interface {
+	ListSarTableMappings(ctx context.Context, exec repositories.Executor, organizationId uuid.UUID) ([]models.SarTableMapping, error)
 }
 
 // GenerationRepository is the subset of the jobs/tasks/questions repository.
@@ -181,8 +188,11 @@ type Deps struct {
 	TransactionFactory TransactionFactory
 	Declarations       DeclarationRepository
 	Selection          SelectionRepository
-	Generation         GenerationRepository
-	DataModels         DataModelReader
+	// Mappings is optional: without it the mapped values are not written to the
+	// document.
+	Mappings   MappingsRepository
+	Generation GenerationRepository
+	DataModels DataModelReader
 	// CaseContext is optional: without it no task receives a case context.
 	CaseContext CaseContextReader
 	Runner      TaskRunner
@@ -201,6 +211,7 @@ type Orchestrator struct {
 	transactionFactory TransactionFactory
 	declarations       DeclarationRepository
 	selection          SelectionRepository
+	mappings           MappingsRepository
 	generation         GenerationRepository
 	dataModels         DataModelReader
 	caseContext        CaseContextReader
@@ -216,6 +227,7 @@ func NewOrchestrator(d Deps) *Orchestrator {
 		transactionFactory: d.TransactionFactory,
 		declarations:       d.Declarations,
 		selection:          d.Selection,
+		mappings:           d.Mappings,
 		generation:         d.Generation,
 		dataModels:         d.DataModels,
 		caseContext:        d.CaseContext,
@@ -300,6 +312,13 @@ func (o *Orchestrator) RunJob(ctx context.Context, jobId uuid.UUID) error {
 		o: o, job: job, declId: decl.Id, caseId: decl.CaseId, orgId: decl.OrganizationId, format: format,
 		selection: selection, dataModel: dataModel,
 	}
+	if o.mappings != nil {
+		stored, err := o.mappings.ListSarTableMappings(ctx, exec, decl.OrganizationId)
+		if err != nil {
+			return errors.Wrap(err, "cannot read data-model mappings")
+		}
+		run.mappings = core.MappingsOf(core.EffectiveTableMappings(dataModel, stored))
+	}
 	run.rateLimited.Store(job.RateLimitedSince != nil)
 	return run.loop(ctx)
 }
@@ -321,6 +340,8 @@ type jobRun struct {
 	selection []models.SarSelectedObject
 	dataModel models.DataModel
 	caseId    uuid.UUID
+	// mappings are the organization's data-model mappings, read once per job.
+	mappings core.Mappings
 	// caseCtx is the case context, built once per job on first need.
 	caseCtxMu   sync.Mutex
 	caseCtx     string
@@ -908,6 +929,9 @@ func (r *jobRun) applyOutput(ctx context.Context, tx repositories.Transaction, r
 					Path: rt.spec.TargetPath, Code: core.CodeSourceOutOfScope,
 					Message: "structured output rejected: " + outsideSelectionMessage(bad)})
 			} else {
+				// The fields of the objects the output built items from reach the
+				// document through the mappings.
+				core.ApplyMappings(r.format.Spec(), cand, sctx.Snapshots, r.mappings)
 				// A structured output that leaves the document identical (a
 				// note kept in the task output only) writes nothing and bumps
 				// no version.
@@ -1167,6 +1191,15 @@ func (r *jobRun) applyOutput(ctx context.Context, tx repositories.Transaction, r
 	if changed {
 		if err := r.saveDocument(ctx, tx, decl, doc); err != nil {
 			return false, err
+		}
+	}
+	if rt.spec.Kind == core.TaskKindNarrative && len(structuredRejected) == 0 {
+		narrative, ok := core.NarrativeOf(out.Structured)
+		if !ok {
+			return false, errors.New("invalid structured output: the narrative is empty")
+		}
+		if err := o.declarations.UpdateSarDeclarationNarrative(ctx, tx, r.declId, narrative); err != nil {
+			return false, errors.Wrap(err, "cannot save the narrative")
 		}
 	}
 	if err := o.generation.CloseSarQuestions(ctx, tx, closeQs, models.SarQuestionStatusDismissed, nil); err != nil {

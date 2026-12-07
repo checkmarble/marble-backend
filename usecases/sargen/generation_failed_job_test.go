@@ -187,14 +187,6 @@ func TestResumeJob_GenerateAppliesStartPreconditions(t *testing.T) {
 		_, err := uc.ResumeJob(f.Ctx, job.Id)
 		assertRefused(t, f, job.Id, err, "selection")
 	})
-	t.Run("empty analysis", func(t *testing.T) {
-		uc, f, declId, job := failedJob(t)
-		d := f.Repo.Declarations[declId]
-		d.Analysis = ""
-		f.Repo.Declarations[declId] = d
-		_, err := uc.ResumeJob(f.Ctx, job.Id)
-		assertRefused(t, f, job.Id, err, "analysis")
-	})
 	t.Run("incomplete settings", func(t *testing.T) {
 		uc, f, _, job := failedJob(t)
 		incomplete := genCompleteSettings()
