@@ -1,6 +1,8 @@
 package indexes
 
 import (
+	"slices"
+
 	"github.com/checkmarble/marble-backend/models"
 	"github.com/hashicorp/go-set/v2"
 )
@@ -14,9 +16,12 @@ func selectConcreteIndexesToCreate(
 	// this does the projection of index families on real indexes to create
 	toCreateIdx := make([]models.ConcreteIndex, 0, toCreateFamilies.Size())
 	toCreateFamilies.ForEach(func(family models.IndexFamily) bool {
-		indexed := family.Fixed
-		// Here is an arbitrary order
-		indexed = append(indexed, family.Flex.Slice()...)
+		indexed := slices.Clone(family.Fixed)
+		// Any order is valid for the flex columns, but we pick a deterministic one so that the same input always
+		// yields the same index.
+		flex := family.Flex.Slice()
+		slices.Sort(flex)
+		indexed = append(indexed, flex...)
 		if family.Last != "" {
 			indexed = append(indexed, family.Last)
 		}
