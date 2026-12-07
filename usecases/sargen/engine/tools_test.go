@@ -7,12 +7,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/google/uuid"
-	"github.com/stretchr/testify/require"
-
 	"github.com/checkmarble/marble-backend/models"
 	"github.com/checkmarble/marble-backend/usecases/sargen/core"
 	"github.com/checkmarble/marble-backend/usecases/sargen/formats/tracfin"
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 const (
@@ -632,4 +632,29 @@ func TestTools_PanicBecomesError(t *testing.T) {
 	call := guarded(func(context.Context, json.RawMessage) string { panic("boom") })
 	m := toolsParseObj(t, call(context.Background(), nil))
 	require.Equal(t, "internal tool error", m["error"])
+}
+
+func TestTools_NumericObjectIDAndOptionalParams(t *testing.T) {
+	tc := agentToolContext(t, agentSelection("persons", "42", map[string]any{"object_id": "42", "last_name": "Dupont"}))
+	tools := CommonTools(tc)
+
+	res := tools["read_object"].Call(context.Background(), []byte(`{"table":"persons","object_id":42}`))
+	assert.Contains(t, res, "Dupont", "a numeric object_id is read as its text")
+
+	// query and limit are optional; object_id and table stay required.
+	required := func(name string) []string {
+		var m struct {
+			Required []string `json:"required"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(mustJSON(t, tools[name].Params)), &m))
+		return m.Required
+	}
+	assert.ElementsMatch(t, []string{"list"}, required("search_code"))
+	assert.ElementsMatch(t, []string{"table", "object_id"}, required("read_object"))
+	assert.ElementsMatch(t, []string{"table", "object_id", "link"}, required("follow_link"))
+
+	// validate.value is a string in the schema, a number sent anyway is read.
+	assert.Contains(t, mustJSON(t, tools["validate"].Params), `"value":{"type":"string"`)
+	res = tools["validate"].Call(context.Background(), []byte(`{"fills":[{"path":"personnes.pp[pp-1].etatCivil.nomNaissance","value":12}]}`))
+	assert.Contains(t, res, "issues")
 }

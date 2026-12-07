@@ -11,43 +11,43 @@ import (
 )
 
 const (
-	e2Item      = core.Path("personnes.pm[pm-1]")
-	e2RegType   = "personnes.pm[pm-1].activiteCoordonnee.numeroIdentification.type"
-	e2Enseigne  = "personnes.pm[pm-1].activiteCoordonnee.enseigneSigle"
-	e2FillJSON  = `{"path":"` + e2Enseigne + `","value":"Dupont","source":{"field":"last_name","raw_value":"Dupont"}}`
-	e2RuleMsgIn = "SIREN"
+	ruleItem     = core.Path("personnes.pm[pm-1]")
+	ruleRegType  = "personnes.pm[pm-1].activiteCoordonnee.numeroIdentification.type"
+	ruleEnseigne = "personnes.pm[pm-1].activiteCoordonnee.enseigneSigle"
+	ruleFillJSON = `{"path":"` + ruleEnseigne + `","value":"Dupont","source":{"field":"last_name","raw_value":"Dupont"}}`
+	ruleMsgIn    = "SIREN"
 )
 
-// e2Checker is a checker on a legal entity item whose registry type is registryType;
+// ruleChecker is a checker on a legal entity item whose registry type is registryType;
 // an enseigneSigle value may already be present (an issue the task did not cause).
-func e2Checker(t *testing.T, registryType string, existingEnseigne bool) *checker {
+func ruleChecker(t *testing.T, registryType string, existingEnseigne bool) *checker {
 	t.Helper()
 	tc := agentToolContext(t)
 	pm := tc.Doc.AddItem("personnes.pm", "pm", core.ObjectRef{Table: "persons", ObjectID: "p1"})
-	require.Equal(t, e2Item, pm)
-	tc.Doc.Values[core.Path(e2RegType)] = core.Value{Value: registryType, Origin: core.OriginLLM}
+	require.Equal(t, ruleItem, pm)
+	tc.Doc.Values[core.Path(ruleRegType)] = core.Value{Value: registryType, Origin: core.OriginLLM}
 	if existingEnseigne {
-		tc.Doc.Values[core.Path(e2Enseigne)] = core.Value{Value: "Ancien", Origin: core.OriginLLM}
+		tc.Doc.Values[core.Path(ruleEnseigne)] = core.Value{Value: "Ancien", Origin: core.OriginLLM}
 	}
-	spec := agentSpec("fill", e2Item)
+	spec := agentSpec("fill", ruleItem)
 	spec.Inputs = []core.ObjectRef{{Table: "persons", ObjectID: "p1"}}
-	return newChecker(tc, spec, tc.TaskId, []core.Path{e2Item})
+	return newChecker(tc, spec, tc.TaskId, []core.Path{ruleItem})
 }
 
 // A fill that triggers a format rule (a warning too) is sent back, with the
 // message of the rule.
 func TestCheckFills_RuleIssueOfTheFillGoesBackForCorrection(t *testing.T) {
-	c := e2Checker(t, "SIREN", false)
-	res := c.checkFills(json.RawMessage(`{"fills":[` + e2FillJSON + `]}`))
+	c := ruleChecker(t, "SIREN", false)
+	res := c.checkFills(json.RawMessage(`{"fills":[` + ruleFillJSON + `]}`))
 	assert.Empty(t, res.Fills)
 	require.Len(t, res.Corrections, 1)
-	assert.Contains(t, res.Corrections[0], "fills[0] "+e2Enseigne)
-	assert.Contains(t, res.Corrections[0], e2RuleMsgIn)
+	assert.Contains(t, res.Corrections[0], "fills[0] "+ruleEnseigne)
+	assert.Contains(t, res.Corrections[0], ruleMsgIn)
 }
 
 func TestCheckFills_SameFillPassesWhenTheRegistryIsNotSiren(t *testing.T) {
-	c := e2Checker(t, "RN6", false)
-	res := c.checkFills(json.RawMessage(`{"fills":[` + e2FillJSON + `]}`))
+	c := ruleChecker(t, "RN6", false)
+	res := c.checkFills(json.RawMessage(`{"fills":[` + ruleFillJSON + `]}`))
 	assert.Empty(t, res.Corrections)
 	require.Len(t, res.Fills, 1)
 }
@@ -55,8 +55,8 @@ func TestCheckFills_SameFillPassesWhenTheRegistryIsNotSiren(t *testing.T) {
 // A rule issue that was already in the document, on a path this task writes
 // again, is not new: the fill stays (nothing is made worse by it).
 func TestCheckFills_ExistingRuleIssueDoesNotBlockTheFills(t *testing.T) {
-	c := e2Checker(t, "SIREN", true)
-	res := c.checkFills(json.RawMessage(`{"fills":[` + e2FillJSON + `]}`))
+	c := ruleChecker(t, "SIREN", true)
+	res := c.checkFills(json.RawMessage(`{"fills":[` + ruleFillJSON + `]}`))
 	assert.Empty(t, res.Corrections)
 	require.Len(t, res.Fills, 1)
 }
@@ -64,25 +64,25 @@ func TestCheckFills_ExistingRuleIssueDoesNotBlockTheFills(t *testing.T) {
 // An existing rule issue on a path the task does not write does not block the
 // task's other fills.
 func TestCheckFills_RuleIssueOnAnotherPathIsIgnored(t *testing.T) {
-	c := e2Checker(t, "SIREN", true)
+	c := ruleChecker(t, "SIREN", true)
 	other := `{"path":"personnes.pm[pm-1].activiteCoordonnee.enseigneSigle","value":"Dupont","source":{"field":"last_name","raw_value":"Dupont"}}`
 	res := c.checkFills(json.RawMessage(`{"fills":[` + other + `]}`))
 	for _, m := range res.Corrections {
-		assert.NotContains(t, m, e2Enseigne)
+		assert.NotContains(t, m, ruleEnseigne)
 	}
 }
 
 func TestDryRun_ReportsTheRuleIssue(t *testing.T) {
-	c := e2Checker(t, "SIREN", false)
-	out := c.dryRun(json.RawMessage(`{"fills":[` + e2FillJSON + `]}`))
-	assert.Contains(t, out, e2RuleMsgIn)
+	c := ruleChecker(t, "SIREN", false)
+	out := c.dryRun(json.RawMessage(`{"fills":[` + ruleFillJSON + `]}`))
+	assert.Contains(t, out, ruleMsgIn)
 	assert.Contains(t, out, `"accepted":0`)
 }
 
 // A rule raised on a group (the other address is forbidden outside SIREN) is
 // matched to the fill written under that group.
 func TestCheckFills_GroupRuleIssueGoesBackForTheFillUnderTheGroup(t *testing.T) {
-	c := e2Checker(t, "RN6", false)
+	c := ruleChecker(t, "RN6", false)
 	city := "personnes.pm[pm-1].activiteCoordonnee.autreAdresse.ville"
 	fill := `{"path":"` + city + `","value":"Dupont","source":{"field":"last_name","raw_value":"Dupont"}}`
 	res := c.checkFills(json.RawMessage(`{"fills":[` + fill + `]}`))
@@ -110,8 +110,8 @@ func TestCheckFills_ScopeLevelRuleGoesBackForTheFill(t *testing.T) {
 // Once the correction budget is spent on a warning-level rule, the fill is
 // dropped silently: no question.
 func TestAgent_WarningRuleAfterTheCorrectionBudgetDropsTheFillSilently(t *testing.T) {
-	c := e2Checker(t, "SIREN", false)
-	final := agFinal(e2FillJSON)
+	c := ruleChecker(t, "SIREN", false)
+	final := agFinal(ruleFillJSON)
 	llm := newScriptedLLM(FinalStep(final), FinalStep(final))
 	out, err := agRun(t, llm, fakeAgentPrompts{}, AgentLimits{MaxCorrections: 1}, c.tc, c.spec)
 	require.NoError(t, err)
@@ -140,7 +140,7 @@ func TestCheckFills_ScopeLevelRuleBlamesOnlyTheCulpritFill(t *testing.T) {
 // A group rule that two fills trigger together (each alone leaves the group
 // present) is blamed on both.
 func TestCheckFills_GroupRuleBlamesAllFillsWhenNoneIsAloneToBlame(t *testing.T) {
-	c := e2Checker(t, "RN6", false)
+	c := ruleChecker(t, "RN6", false)
 	g := "personnes.pm[pm-1].activiteCoordonnee.autreAdresse."
 	f1 := `{"path":"` + g + `ville","value":"Dupont","source":{"field":"last_name","raw_value":"Dupont"}}`
 	f2 := `{"path":"` + g + `nomVoie","value":"Dupont","source":{"field":"last_name","raw_value":"Dupont"}}`
@@ -152,7 +152,7 @@ func TestCheckFills_GroupRuleBlamesAllFillsWhenNoneIsAloneToBlame(t *testing.T) 
 // A group rule with a single fill under the group blames that fill, and the
 // sibling fill elsewhere in the item is kept.
 func TestCheckFills_GroupRuleKeepsTheSiblingOutsideTheGroup(t *testing.T) {
-	c := e2Checker(t, "RN6", false)
+	c := ruleChecker(t, "RN6", false)
 	city := `{"path":"personnes.pm[pm-1].activiteCoordonnee.autreAdresse.ville","value":"Dupont","source":{"field":"last_name","raw_value":"Dupont"}}`
 	denom := `{"path":"personnes.pm[pm-1].activiteCoordonnee.enseigneSigle","value":"Dupont","source":{"field":"last_name","raw_value":"Dupont"}}`
 	res := c.checkFills(json.RawMessage(`{"fills":[` + city + `,` + denom + `]}`))

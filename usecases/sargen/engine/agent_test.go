@@ -9,12 +9,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cockroachdb/errors"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
-
 	"github.com/checkmarble/marble-backend/models"
 	"github.com/checkmarble/marble-backend/usecases/sargen/core"
+	"github.com/cockroachdb/errors"
+	"github.com/google/uuid"
+	"github.com/invopop/jsonschema"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 const (
@@ -668,4 +669,103 @@ func TestAgent_OptionOnSettingOrComputedIsDropped(t *testing.T) {
 			assert.Empty(t, out.Questions[0].Options)
 		})
 	}
+}
+
+func TestAgent_DuplicatePathLastWins(t *testing.T) {
+	first := agFill(agNomPath, "Dupont", agSrc("last_name", "Durand")) // would be corrected
+	last := agNomFillValid
+	llm := newScriptedLLM(FinalStep(agFinal(first, last)))
+	out, err := agRun(t, llm, fakeAgentPrompts{}, AgentLimits{}, agentToolContext(t), agentSpec("fill", agentPersonPath))
+	require.NoError(t, err)
+	assert.Equal(t, 1, llm.Calls(), "the superseded duplicate is not an error")
+	require.Len(t, out.Fills, 1)
+	assert.Equal(t, "Dupont", out.Fills[0].Sources[0].RawValue)
+
+	// Reverse: the last duplicate is the bad one, it is the one corrected.
+	llm = newScriptedLLM(FinalStep(agFinal(last, first)), FinalStep(agFinal(last)))
+	_, err = agRun(t, llm, fakeAgentPrompts{}, AgentLimits{}, agentToolContext(t), agentSpec("fill", agentPersonPath))
+	require.NoError(t, err)
+	assert.Equal(t, 2, llm.Calls())
+}
+
+func TestAgent_UnknownRuleIDDropped(t *testing.T) {
+	llm := newScriptedLLM(FinalStep(agFinal(agFill(agNomPath, "Dupont", agSrc("last_name", "Dupont"), `"rule_id":"not-a-rule"`))))
+	out, err := agRun(t, llm, fakeAgentPrompts{}, AgentLimits{}, agentToolContext(t), agentSpec("fill", agentPersonPath))
+	require.NoError(t, err)
+	require.Len(t, out.Fills, 1)
+	assert.Empty(t, out.Fills[0].RuleIDs)
+
+	rule := uuid.New()
+	tc := agentToolContext(t)
+	tc.Rules = []core.MemoryRuleView{{Id: rule}}
+	llm = newScriptedLLM(FinalStep(agFinal(agFill(agNomPath, "Dupont", agSrc("last_name", "Dupont"), `"rule_id":"`+rule.String()+`"`))))
+	out, err = agRun(t, llm, fakeAgentPrompts{}, AgentLimits{}, tc, agentSpec("fill", agentPersonPath))
+	require.NoError(t, err)
+	require.Len(t, out.Fills, 1)
+	assert.Equal(t, []string{rule.String()}, out.Fills[0].RuleIDs)
+}
+
+// structuredFormat wraps a format with a scripted structured application: it
+// creates a person item citing the given objects as item sources.
+type structuredFormat struct {
+	core.Format
+	cite []core.ObjectRef
+}
+
+func (f *structuredFormat) ApplyStructured(_ string, doc *core.Document, _ json.RawMessage) error {
+	doc.AddItem("personnes.pp", "pp", f.cite...)
+	return nil
+}
+
+func structuredSpec() core.TaskSpec {
+	spec := agentSpec("place", "")
+	schema := jsonschema.Schema{Type: "object"}
+	spec.OutputSchema = &schema
+	return spec
+}
+
+func TestAgent_StructuredOutputCitingObjectOutsideSelectionIsCorrected(t *testing.T) {
+	tc := agentToolContext(t)
+	tc.Format = &structuredFormat{Format: tc.Format, cite: []core.ObjectRef{{Table: "persons", ObjectID: "p-other"}}}
+	llm := newScriptedLLM(FinalStep(`{"x":1}`), FinalStep(`{"x":2}`))
+	out, err := agRun(t, llm, fakeAgentPrompts{}, AgentLimits{MaxCorrections: 1}, tc, structuredSpec())
+	require.NoError(t, err)
+
+	require.Equal(t, 2, llm.Calls())
+	assert.Contains(t, agLastIsCorrection(t, llm.Requests[1]), "object outside the selection: persons/p-other")
+	assert.Empty(t, out.Structured, "never handed over once refused")
+}
+
+func TestAgent_StructuredOutputInsideSelectionPasses(t *testing.T) {
+	tc := agentToolContext(t)
+	tc.Format = &structuredFormat{Format: tc.Format, cite: []core.ObjectRef{{Table: "persons", ObjectID: "p1"}}}
+	llm := newScriptedLLM(FinalStep(`{"x":1}`))
+	out, err := agRun(t, llm, fakeAgentPrompts{}, AgentLimits{}, tc, structuredSpec())
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"x":1}`, string(out.Structured))
+}
+
+func TestAgent_RefFillsAreOrderedAfterTheOthers(t *testing.T) {
+	// The reference to the person created in the same answer comes first in
+	// the LLM's list; it must be checked (and applied) after the creation.
+	ref := agFill("personnes.pp[pp-1].lienAutrePersonneDejaDeclaree[+l].idPersonne", "personnes.pp[+b]", agSrc("last_name", "Dupont"))
+	create := agFill("personnes.pp[+b].etatCivil.nomNaissance", "Dupont", agSrc("last_name", "Dupont"))
+	spec := agentSpec("fill", "")
+	spec.AllowedPaths = []core.Path{"personnes.pp"}
+	spec.Inputs = []core.ObjectRef{{Table: "persons", ObjectID: "p1"}}
+	llm := newScriptedLLM(FinalStep(agFinal(ref, create)))
+	out, err := agRun(t, llm, fakeAgentPrompts{}, AgentLimits{}, agentToolContext(t), spec)
+	require.NoError(t, err)
+	require.Len(t, out.Fills, 2, "%+v %+v", out.Fills, out.Questions)
+	assert.Equal(t, core.Path("personnes.pp[+b].etatCivil.nomNaissance"), out.Fills[0].Path)
+	assert.Equal(t, "personnes.pp[+b]", out.Fills[1].Value)
+}
+
+func TestCorrectionMentionsRefOrderOnBadRef(t *testing.T) {
+	bad := agFill("personnes.pp[pp-1].lienAutrePersonneDejaDeclaree[+l].idPersonne", "personnes.pp[pp-9]", agSrc("last_name", "Dupont"))
+	llm := newScriptedLLM(FinalStep(agFinal(bad)), FinalStep(agFinal()))
+	_, err := agRun(t, llm, fakeAgentPrompts{}, AgentLimits{}, agentToolContext(t), agentSpec("fill", agentPersonPath))
+	require.NoError(t, err)
+	require.Equal(t, 2, llm.Calls())
+	assert.Contains(t, agLastIsCorrection(t, llm.Requests[1]), "applied after all the others")
 }

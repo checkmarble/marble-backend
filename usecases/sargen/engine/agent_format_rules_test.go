@@ -12,8 +12,8 @@ import (
 	"github.com/checkmarble/marble-backend/usecases/sargen/core"
 )
 
-// Format rules wave: unknown code of a code list (A2), format instructions
-// prepended by the engine (B1), analyst reasons (C).
+// Format rules: unknown code of a code list, format instructions prepended by
+// the engine, analyst reasons.
 
 const agPEPContextField = "is_pep"
 

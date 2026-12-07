@@ -6,13 +6,12 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/cockroachdb/errors"
-	"github.com/google/uuid"
-	"github.com/stretchr/testify/require"
-
 	"github.com/checkmarble/marble-backend/models"
 	"github.com/checkmarble/marble-backend/usecases/sargen/core"
 	"github.com/checkmarble/marble-backend/usecases/sargen/formats/tracfin"
+	"github.com/cockroachdb/errors"
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
 )
 
 // ---------- scripted LLM ----------
@@ -152,4 +151,11 @@ func agentSpec(kind string, target core.Path) core.TaskSpec {
 
 func agentTask(spec core.TaskSpec) models.SarGenerationTask {
 	return models.SarGenerationTask{Id: uuid.New(), Kind: spec.Kind, TargetPath: string(spec.TargetPath)}
+}
+
+func mustJSON(t *testing.T, v any) string {
+	t.Helper()
+	b, err := json.Marshal(v)
+	require.NoError(t, err)
+	return string(b)
 }

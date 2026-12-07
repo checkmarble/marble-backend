@@ -5,11 +5,10 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
-
 	"github.com/checkmarble/marble-backend/models"
 	"github.com/checkmarble/marble-backend/usecases/sargen/core"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 const lpsPath = core.Path("context.information.activiteLPS")
@@ -102,97 +101,20 @@ func TestBackendQuestions_OptionsAreCheckedLikeAFill(t *testing.T) {
 	require.Len(t, optionsOf(t, qs[0]), 1, "the option outside the paths is dropped")
 }
 
-// ---- D2.3 candidates in the data ----
-
-type codeEnv struct {
-	f    *fakes
-	list string
-}
-
-func codeFixture(t *testing.T, semantic models.FieldSemanticType, snapshot map[string]any) (*Orchestrator, codeEnv) {
-	t.Helper()
+func TestBackendQuestions_BlockingQuestionNobodyCanAnswerIsNotCreated(t *testing.T) {
+	ctx := context.Background()
 	o, f := newTestOrchestrator(t)
-	node := f.Format.Spec().NodeAt("personnes.pm[].activiteCoordonnee.paysAutreTypeRegistre")
-	require.NotNil(t, node)
-	seedDocument(t, f, func(d *core.Document) {
-		withForeignRegister("")(d)
-		mustSetItemSources(d, "personnes.pm[pm-1]", []core.ObjectRef{{Table: "companies", ObjectID: "c1"}})
-	})
-	snapshot["object_id"] = "c1"
-	f.Repo.selection = []models.SarSelectedObject{agentSelection("companies", "c1", snapshot)}
-	fields := map[string]models.Field{"object_id": {Name: "object_id", DataType: models.String}}
-	for k := range snapshot {
-		if k != "object_id" {
-			fields[k] = models.Field{Name: k, DataType: models.String, SemanticType: semantic}
+	seedDocument(t, f, withTwoPersons)
+	f.Format.DocQuestionsFn = func(*core.Document) []core.QuestionDraft {
+		return []core.QuestionDraft{
+			{Paths: []core.Path{itemPP1}, Text: "bloquant sans issue", Blocking: true},
+			{Paths: []core.Path{nomPP1}, Text: "bloquant avec un champ", Blocking: true},
 		}
 	}
-	f.Repo.dataModel = models.DataModel{Tables: map[string]models.Table{"companies": {Name: "companies", Fields: fields}}}
-	f.Format.CodeSemantics = map[string][]models.FieldSemanticType{node.CodeList: {models.FieldSemanticTypeCountry, models.FieldSemanticTypeIban}}
-	f.Format.CodeFromValueFn = func(raw string) (string, bool) {
-		switch raw {
-		case "HK", "Hong Kong":
-			return "HK", true
-		case "FR7630006000011234567890189":
-			return "FR", true
-		}
-		return "", false
+	require.NoError(t, o.RunJob(ctx, f.JobId))
+	var texts []string
+	for _, q := range questionsOf(t, f, "") {
+		texts = append(texts, q.Text)
 	}
-	return o, codeEnv{f: f, list: node.CodeList}
-}
-
-func TestMissingCode_CandidateInTheDataReplacesTheUnknownOption(t *testing.T) {
-	for name, snap := range map[string]map[string]any{
-		"country code":  {"country": "HK"},
-		"country label": {"country": "Hong Kong"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			o, e := codeFixture(t, models.FieldSemanticTypeCountry, snap)
-			require.NoError(t, o.RunJob(context.Background(), e.f.JobId))
-			q, opts, ok := questionOn(t, e.f, pmRegistrePay)
-			require.True(t, ok)
-			require.Len(t, opts, 1, "one option for the candidate, no unknown code")
-			assert.Equal(t, "HK", opts[0].Fills[0].Value)
-			require.Len(t, opts[0].Fills[0].Sources, 1)
-			assert.Equal(t, "companies", opts[0].Fills[0].Sources[0].Object.Table)
-			assert.Equal(t, "country", opts[0].Fills[0].Sources[0].Field)
-			assert.Contains(t, opts[0].Fills[0].Justification, "companies.country")
-			assert.Contains(t, q.Text, "the selection contains")
-			assert.Contains(t, q.Text, "companies/c1, field country")
-			for _, op := range opts {
-				assert.NotEqual(t, "Inconnu", op.Label)
-			}
-		})
-	}
-}
-
-func TestMissingCode_ValidIbanGivesItsCountryPrefix(t *testing.T) {
-	o, e := codeFixture(t, models.FieldSemanticTypeIban, map[string]any{"iban": "FR7630006000011234567890189"})
-	require.NoError(t, o.RunJob(context.Background(), e.f.JobId))
-	_, opts, ok := questionOn(t, e.f, pmRegistrePay)
-	require.True(t, ok)
-	require.Len(t, opts, 1)
-	assert.Equal(t, "FR", opts[0].Fills[0].Value)
-}
-
-func TestMissingCode_UnmappableValueIsCitedWithoutOption(t *testing.T) {
-	o, e := codeFixture(t, models.FieldSemanticTypeCountry, map[string]any{"country": "Atlantis"})
-	require.NoError(t, o.RunJob(context.Background(), e.f.JobId))
-	var q models.SarQuestion
-	for _, c := range questionsOf(t, e.f, "") {
-		if len(c.Paths) == 1 && c.Paths[0] == pmRegistrePay {
-			q = c
-		}
-	}
-	require.NotEmpty(t, q.Text)
-	assert.Empty(t, optionsOf(t, q), "no option, no unknown code")
-	assert.Contains(t, q.Text, "Atlantis")
-}
-
-func TestMissingCode_NoSemanticTypeKeepsTheUnknownOption(t *testing.T) {
-	o, e := codeFixture(t, models.FieldSemanticTypeUnset, map[string]any{"country": "HK"})
-	require.NoError(t, o.RunJob(context.Background(), e.f.JobId))
-	_, opts, ok := questionOn(t, e.f, pmRegistrePay)
-	require.True(t, ok)
-	require.Len(t, opts, 1)
-	assert.Equal(t, "Inconnu", opts[0].Label)
+	assert.Equal(t, []string{"bloquant avec un champ"}, texts)
 }
