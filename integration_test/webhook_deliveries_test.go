@@ -3,6 +3,7 @@ package integration
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -75,4 +76,90 @@ func TestCreateWebhookDeliveryPersistsLogColumns(t *testing.T) {
 	require.NotNil(t, stored.Url)
 	assert.Equal(t, url, *stored.Url)
 	assert.Nil(t, stored.LastAttemptAt)
+}
+
+func TestWebhookDeliveryUpdatesRecordAttempt(t *testing.T) {
+	bg := context.Background()
+	orgId, webhookId := seedWebhookOrg(t)
+
+	exec := testUsecases.NewExecutorFactory().NewExecutor()
+	repo := testUsecases.Repositories.MarbleDbRepository
+
+	// A delivery is unique per (event, webhook), so each one gets its own event.
+	newDelivery := func() uuid.UUID {
+		event := models.WebhookEventV2{
+			Id:             uuid.New(),
+			OrganizationId: orgId,
+			EventType:      "decision.created",
+			ApiVersion:     "v1",
+			EventData:      []byte(`{"id":"decision-1"}`),
+		}
+		require.NoError(t, repo.CreateWebhookEventV2(bg, exec, event))
+		id := uuid.New()
+		require.NoError(t, repo.CreateWebhookDelivery(bg, exec, models.WebhookDelivery{
+			Id:             id,
+			WebhookEventId: event.Id,
+			WebhookId:      webhookId,
+			Status:         models.WebhookDeliveryStatusPending,
+		}))
+		return id
+	}
+	url := "https://example.com/hooks/marble"
+
+	t.Run("attempt then success", func(t *testing.T) {
+		id := newDelivery()
+		retryAt := time.Now().Add(time.Minute)
+		status := 500
+		require.NoError(t, repo.UpdateWebhookDeliveryAttempt(bg, exec, id, "HTTP 500", &status, 1, retryAt, url))
+
+		stored, err := repo.GetWebhookDelivery(bg, exec, id)
+		require.NoError(t, err)
+		assert.Equal(t, models.WebhookDeliveryStatusPending, stored.Status)
+		assert.Equal(t, 1, stored.Attempts)
+		require.NotNil(t, stored.Url)
+		assert.Equal(t, url, *stored.Url)
+		require.NotNil(t, stored.LastAttemptAt)
+		require.NotNil(t, stored.NextRetryAt)
+		require.NotNil(t, stored.LastError)
+
+		require.NoError(t, repo.UpdateWebhookDeliverySuccess(bg, exec, id, 200, 2, url))
+
+		stored, err = repo.GetWebhookDelivery(bg, exec, id)
+		require.NoError(t, err)
+		assert.Equal(t, models.WebhookDeliveryStatusSuccess, stored.Status)
+		assert.Equal(t, 2, stored.Attempts)
+		require.NotNil(t, stored.Url)
+		assert.Equal(t, url, *stored.Url)
+		require.NotNil(t, stored.LastAttemptAt)
+		assert.Nil(t, stored.NextRetryAt)
+		assert.Nil(t, stored.LastError)
+		require.NotNil(t, stored.LastResponseStatus)
+		assert.Equal(t, 200, *stored.LastResponseStatus)
+	})
+
+	t.Run("failed", func(t *testing.T) {
+		id := newDelivery()
+		require.NoError(t, repo.UpdateWebhookDeliveryFailed(bg, exec, id, "Request timed out", nil, 12, url))
+
+		stored, err := repo.GetWebhookDelivery(bg, exec, id)
+		require.NoError(t, err)
+		assert.Equal(t, models.WebhookDeliveryStatusFailed, stored.Status)
+		assert.Equal(t, 12, stored.Attempts)
+		require.NotNil(t, stored.LastAttemptAt)
+		assert.Nil(t, stored.NextRetryAt)
+	})
+
+	t.Run("abandon", func(t *testing.T) {
+		id := newDelivery()
+		require.NoError(t, repo.AbandonWebhookDelivery(bg, exec, id, "webhook endpoint no longer exists"))
+
+		stored, err := repo.GetWebhookDelivery(bg, exec, id)
+		require.NoError(t, err)
+		assert.Equal(t, models.WebhookDeliveryStatusFailed, stored.Status)
+		assert.Equal(t, 0, stored.Attempts)
+		assert.Nil(t, stored.LastAttemptAt)
+		assert.Nil(t, stored.NextRetryAt)
+		require.NotNil(t, stored.LastError)
+		assert.Equal(t, "webhook endpoint no longer exists", *stored.LastError)
+	})
 }

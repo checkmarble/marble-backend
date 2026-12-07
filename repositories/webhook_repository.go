@@ -329,23 +329,38 @@ func (repo *MarbleDbRepository) WebhookDeliveryExists(ctx context.Context, exec 
 	return true, nil
 }
 
-func (repo *MarbleDbRepository) UpdateWebhookDeliverySuccess(ctx context.Context, exec Executor, id uuid.UUID, responseStatus int) error {
+func (repo *MarbleDbRepository) UpdateWebhookDeliverySuccess(ctx context.Context, exec Executor, id uuid.UUID,
+	responseStatus int, attempts int, url string,
+) error {
+	now := time.Now()
 	query := NewQueryBuilder().
 		Update(dbmodels.TABLE_WEBHOOK_DELIVERIES).
 		Set("status", models.WebhookDeliveryStatusSuccess).
+		Set("attempts", attempts).
+		Set("url", url).
 		Set("last_response_status", responseStatus).
-		Set("updated_at", time.Now()).
+		Set("last_attempt_at", now).
+		Set("next_retry_at", nil).
+		Set("last_error", nil).
+		Set("updated_at", now).
 		Where(squirrel.Eq{"id": id})
 
 	return ExecBuilder(ctx, exec, query)
 }
 
-func (repo *MarbleDbRepository) UpdateWebhookDeliveryFailed(ctx context.Context, exec Executor, id uuid.UUID, errMsg string, responseStatus *int) error {
+func (repo *MarbleDbRepository) UpdateWebhookDeliveryFailed(ctx context.Context, exec Executor, id uuid.UUID,
+	errMsg string, responseStatus *int, attempts int, url string,
+) error {
+	now := time.Now()
 	builder := NewQueryBuilder().
 		Update(dbmodels.TABLE_WEBHOOK_DELIVERIES).
 		Set("status", models.WebhookDeliveryStatusFailed).
 		Set("last_error", errMsg).
-		Set("updated_at", time.Now()).
+		Set("attempts", attempts).
+		Set("url", url).
+		Set("last_attempt_at", now).
+		Set("next_retry_at", nil).
+		Set("updated_at", now).
 		Where(squirrel.Eq{"id": id})
 
 	if responseStatus != nil {
@@ -355,13 +370,18 @@ func (repo *MarbleDbRepository) UpdateWebhookDeliveryFailed(ctx context.Context,
 	return ExecBuilder(ctx, exec, builder)
 }
 
-func (repo *MarbleDbRepository) UpdateWebhookDeliveryAttempt(ctx context.Context, exec Executor, id uuid.UUID, errMsg string, responseStatus *int, attempts int, nextRetryAt time.Time) error {
+func (repo *MarbleDbRepository) UpdateWebhookDeliveryAttempt(ctx context.Context, exec Executor, id uuid.UUID,
+	errMsg string, responseStatus *int, attempts int, nextRetryAt time.Time, url string,
+) error {
+	now := time.Now()
 	builder := NewQueryBuilder().
 		Update(dbmodels.TABLE_WEBHOOK_DELIVERIES).
 		Set("attempts", attempts).
+		Set("url", url).
 		Set("last_error", errMsg).
 		Set("next_retry_at", nextRetryAt).
-		Set("updated_at", time.Now()).
+		Set("last_attempt_at", now).
+		Set("updated_at", now).
 		Where(squirrel.Eq{"id": id})
 
 	if responseStatus != nil {
@@ -369,6 +389,19 @@ func (repo *MarbleDbRepository) UpdateWebhookDeliveryAttempt(ctx context.Context
 	}
 
 	return ExecBuilder(ctx, exec, builder)
+}
+
+// AbandonWebhookDelivery marks a delivery as failed without any send attempt (e.g. its webhook or event no longer exists).
+func (repo *MarbleDbRepository) AbandonWebhookDelivery(ctx context.Context, exec Executor, id uuid.UUID, errMsg string) error {
+	query := NewQueryBuilder().
+		Update(dbmodels.TABLE_WEBHOOK_DELIVERIES).
+		Set("status", models.WebhookDeliveryStatusFailed).
+		Set("last_error", errMsg).
+		Set("next_retry_at", nil).
+		Set("updated_at", time.Now()).
+		Where(squirrel.Eq{"id": id})
+
+	return ExecBuilder(ctx, exec, query)
 }
 
 // Cleanup methods
