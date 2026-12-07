@@ -369,6 +369,15 @@ type WebhookDelivery struct {
 	LastAttemptAt  *time.Time
 }
 
+// WebhookDeliveryFilters filters the delivery log. The window is [From, To) on the delivery creation time.
+type WebhookDeliveryFilters struct {
+	From      time.Time
+	To        time.Time
+	Status    *WebhookDeliveryStatus
+	WebhookId *uuid.UUID
+	EventType *string
+}
+
 // NewWebhookCreate is the input for creating a new webhook
 type NewWebhookCreate struct {
 	OrganizationId           uuid.UUID

@@ -305,6 +305,102 @@ func (repo *MarbleDbRepository) GetWebhookDelivery(ctx context.Context, exec Exe
 	return SqlToModel(ctx, exec, query, dbmodels.AdaptWebhookDelivery)
 }
 
+// ListWebhookDeliveries returns the deliveries of an organization in [filters.From, filters.To), newest first.
+// offsetId is the id of the last delivery of the previous page.
+func (repo *MarbleDbRepository) ListWebhookDeliveries(ctx context.Context, exec Executor, orgId uuid.UUID,
+	filters models.WebhookDeliveryFilters, offsetId *uuid.UUID, limit int,
+) ([]models.WebhookDelivery, error) {
+	builder := NewQueryBuilder().
+		Select(dbmodels.WebhookDeliveryFields...).
+		From(dbmodels.TABLE_WEBHOOK_DELIVERIES).
+		Where(squirrel.Eq{"organization_id": orgId}).
+		Where(squirrel.GtOrEq{"created_at": filters.From}).
+		OrderBy("created_at DESC", "id DESC").
+		Limit(uint64(limit))
+
+	if filters.Status != nil {
+		builder = builder.Where(squirrel.Eq{"status": *filters.Status})
+	}
+	if filters.WebhookId != nil {
+		builder = builder.Where(squirrel.Eq{"webhook_id": *filters.WebhookId})
+	}
+	if filters.EventType != nil {
+		builder = builder.Where(squirrel.Eq{"event_type": *filters.EventType})
+	}
+
+	// The upper bound is either the row comparison on the offset row or the scalar "created_at < To", never both:
+	// a scalar bound next to the row comparison prevents Postgres from using the row comparison as the index start key.
+	upperBoundIsTo := true
+	if offsetId != nil {
+		offsetQuery := NewQueryBuilder().
+			Select("created_at", "id").
+			From(dbmodels.TABLE_WEBHOOK_DELIVERIES).
+			Where(squirrel.Eq{"id": *offsetId}).
+			Where(squirrel.Eq{"organization_id": orgId})
+		offsetRow, err := SqlToOptionalRow(ctx, exec, offsetQuery, func(row pgx.CollectableRow) (webhookDeliveryOffset, error) {
+			return pgx.RowToStructByName[webhookDeliveryOffset](row)
+		})
+		if err != nil {
+			return nil, errors.Wrap(err, "error reading the offset delivery")
+		}
+		if offsetRow == nil {
+			return nil, errors.Wrap(models.BadParameterError, "invalid offset_id")
+		}
+		if offsetRow.CreatedAt.Before(filters.To) {
+			builder = builder.Where(squirrel.Expr("(created_at, id) < (?, ?)", offsetRow.CreatedAt, offsetRow.Id))
+			upperBoundIsTo = false
+		}
+	}
+	if upperBoundIsTo {
+		builder = builder.Where(squirrel.Lt{"created_at": filters.To})
+	}
+
+	return SqlToListOfModels(ctx, exec, builder, dbmodels.AdaptWebhookDelivery)
+}
+
+type webhookDeliveryOffset struct {
+	CreatedAt time.Time `db:"created_at"`
+	Id        uuid.UUID `db:"id"`
+}
+
+type dbWebhookDeliveryWithEvent struct {
+	dbmodels.DBWebhookDelivery
+	EventData []byte `db:"event_data"`
+}
+
+// GetWebhookDeliveryWithEvent returns a delivery and the payload of its event.
+func (repo *MarbleDbRepository) GetWebhookDeliveryWithEvent(ctx context.Context, exec Executor, id uuid.UUID,
+) (models.WebhookDelivery, []byte, error) {
+	columns := make([]string, 0, len(dbmodels.WebhookDeliveryFields)+1)
+	for _, f := range dbmodels.WebhookDeliveryFields {
+		columns = append(columns, "d."+f)
+	}
+	columns = append(columns, "e.event_data")
+
+	query := NewQueryBuilder().
+		Select(columns...).
+		From(dbmodels.TABLE_WEBHOOK_DELIVERIES + " d").
+		Join(dbmodels.TABLE_WEBHOOK_EVENTS_V2 + " e ON e.id = d.webhook_event_id").
+		Where(squirrel.Eq{"d.id": id})
+
+	type result struct {
+		delivery  models.WebhookDelivery
+		eventData []byte
+	}
+	res, err := SqlToRow(ctx, exec, query, func(row pgx.CollectableRow) (result, error) {
+		dbRow, err := pgx.RowToStructByName[dbWebhookDeliveryWithEvent](row)
+		if err != nil {
+			return result{}, errors.Wrap(err, "error scanning webhook delivery with event")
+		}
+		delivery, err := dbmodels.AdaptWebhookDelivery(dbRow.DBWebhookDelivery)
+		return result{delivery: delivery, eventData: dbRow.EventData}, err
+	})
+	if err != nil {
+		return models.WebhookDelivery{}, nil, err
+	}
+	return res.delivery, res.eventData, nil
+}
+
 func (repo *MarbleDbRepository) WebhookDeliveryExists(ctx context.Context, exec Executor, webhookEventId, webhookId uuid.UUID) (bool, error) {
 	query := NewQueryBuilder().
 		Select("1").
