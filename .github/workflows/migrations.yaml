@@ -3,6 +3,32 @@ name: Test migration ordering
 on: workflow_call
 
 jobs:
+  naming:
+    name: Validate migration filenames
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout PR branch
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - name: Check filenames
+        run: |
+          cd repositories/migrations
+
+          for file in *.sql; do
+            ts=${file%%_*}
+
+            if [[ ! "$file" =~ ^[0-9]{14}_[a-z0-9_]+\.sql$ ]] || [[ "$(date -u -d "${ts:0:8} ${ts:8:2}:${ts:10:2}:${ts:12:2}" +%Y%m%d%H%M%S 2>/dev/null)" != "$ts" ]]; then
+              echo "❌ Invalid migration filename: $file (expected YYYYMMDDHHMMSS_snake_case_name.sql)"
+              exit 1
+            fi
+          done
+
   migrations:
     name: Test migration ordering
     runs-on: ubuntu-26.04
