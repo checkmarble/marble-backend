@@ -53,11 +53,17 @@ func (q ScreeningReviewCasesQuery) Parse(organizationId uuid.UUID, callerUserId 
 		)
 	}
 
-	assigneeId := q.AssigneeId
+	assigneeId := callerUserId
+	if q.AssigneeId != "" {
+		parsed, err := uuid.Parse(string(q.AssigneeId))
+		if err != nil {
+			return models.ScreeningReviewCasesParams{}, errors.Wrap(models.BadParameterError, "invalid assignee_id")
+		}
+		assigneeId = models.UserId(parsed.String())
+	}
 	if assigneeId == "" {
-		assigneeId = callerUserId
-	} else if _, err := uuid.Parse(string(assigneeId)); err != nil {
-		return models.ScreeningReviewCasesParams{}, errors.Wrap(models.BadParameterError, "invalid assignee_id")
+		// API keys carry no user to default to.
+		return models.ScreeningReviewCasesParams{}, errors.Wrap(models.BadParameterError, "assignee_id is required")
 	}
 
 	return models.ScreeningReviewCasesParams{
@@ -145,8 +151,10 @@ func DecodeScreeningReviewCursor(encoded string) (models.ScreeningReviewCursor, 
 	if err := json.Unmarshal(raw, &cursor); err != nil {
 		return models.ScreeningReviewCursor{}, invalid
 	}
-	if _, err := uuid.Parse(cursor.Id); err != nil || cursor.CreatedAt.IsZero() {
+	id, err := uuid.Parse(cursor.Id)
+	if err != nil || cursor.CreatedAt.IsZero() {
 		return models.ScreeningReviewCursor{}, invalid
 	}
+	cursor.Id = id.String()
 	return cursor, nil
 }

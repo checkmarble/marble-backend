@@ -27,6 +27,34 @@ func TestScreeningReviewCursor_RoundTripsThroughQuery(t *testing.T) {
 	require.Equal(t, cursor.Id, params.Cursor.Id)
 }
 
+func TestScreeningReviewCasesQuery_CanonicalizesIds(t *testing.T) {
+	assigneeId := uuid.New()
+	cursor := models.ScreeningReviewCursor{CreatedAt: time.Now().UTC(), Id: uuid.NewString()}
+	encoded := AdaptScreeningReviewCasesPageDto(models.ScreeningReviewCasesPage{NextCursor: &cursor}).NextCursor
+	require.NotNil(t, encoded)
+	decoded, err := DecodeScreeningReviewCursor(*encoded)
+	require.NoError(t, err)
+	require.Equal(t, cursor.Id, decoded.Id)
+
+	urnCursor := cursor
+	urnCursor.Id = "urn:uuid:" + cursor.Id
+	encodedUrn := AdaptScreeningReviewCasesPageDto(models.ScreeningReviewCasesPage{NextCursor: &urnCursor}).NextCursor
+
+	params, err := ScreeningReviewCasesQuery{
+		AssigneeId: models.UserId("urn:uuid:" + assigneeId.String()),
+		Cursor:     *encodedUrn,
+	}.Parse(uuid.New(), "")
+
+	require.NoError(t, err)
+	require.Equal(t, models.UserId(assigneeId.String()), params.AssigneeId)
+	require.Equal(t, cursor.Id, params.Cursor.Id)
+}
+
+func TestScreeningReviewCasesQuery_RequiresAssigneeWithoutCallerUser(t *testing.T) {
+	_, err := ScreeningReviewCasesQuery{}.Parse(uuid.New(), "")
+	require.ErrorIs(t, err, models.BadParameterError)
+}
+
 func TestScreeningReviewCasesQuery_RejectsMalformedInput(t *testing.T) {
 	for name, query := range map[string]ScreeningReviewCasesQuery{
 		"cursor":      {Cursor: "not-a-cursor"},
