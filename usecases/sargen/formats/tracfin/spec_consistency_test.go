@@ -18,13 +18,20 @@ func currentSpec(t *testing.T) *core.Spec {
 	return s
 }
 
+func currentFormat(t *testing.T) core.Format {
+	t.Helper()
+	f, ok := tracfin.New(tracfin.CurrentVersion)
+	require.True(t, ok, "TRACFIN %s must be a known version", tracfin.CurrentVersion)
+	return f
+}
+
 func TestSpec_TemplatesAreUniqueAndParseable(t *testing.T) {
 	s := currentSpec(t)
 	seen := map[string]bool{}
 	walkNodes(s.Root, func(n *core.Node) {
 		assert.False(t, seen[n.Template], "gabarit en double : %s", n.Template)
 		seen[n.Template] = true
-		_, err := core.ParsePath(strings.ReplaceAll(n.Template, "[]", "[x]"))
+		_, err := core.ParsePath(string(concretePath(n.Template)))
 		assert.NoError(t, err, "gabarit non lisible par ParsePath : %s", n.Template)
 		assert.Same(t, n, s.NodeAt(n.Template), "NodeAt ne retrouve pas %s", n.Template)
 	})

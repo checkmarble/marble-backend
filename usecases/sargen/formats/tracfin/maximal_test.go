@@ -12,7 +12,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/checkmarble/marble-backend/usecases/sargen/core"
-	"github.com/checkmarble/marble-backend/usecases/sargen/formats/tracfin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -81,7 +80,7 @@ func sampleValue(spec *core.Spec, n *core.Node, p core.Path, d *core.Document) s
 					continue
 				}
 				for _, k := range d.ItemKeys(container) {
-					if target := core.Path(string(container) + "[" + k + "]"); !p.HasPrefix(target) {
+					if target := container.Key(k); !p.HasPrefix(target) {
 						return string(target)
 					}
 				}
@@ -208,8 +207,7 @@ func xmllintOK(t *testing.T, xml []byte) {
 func TestMaximalDocument_NoBlockingIssueMeansXSDValid(t *testing.T) {
 	requireXmllint(t)
 	spec := currentSpec(t)
-	f, ok := tracfin.New(tracfin.CurrentVersion)
-	require.True(t, ok)
+	f := currentFormat(t)
 
 	for _, copies := range []int{1, 2} {
 		t.Run(fmt.Sprintf("copies=%d", copies), func(t *testing.T) {

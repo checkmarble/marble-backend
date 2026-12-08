@@ -43,6 +43,9 @@ var (
 // generated spec cannot express (hand_rules in constraints.json) and the
 // single-currency rule of the working transactions.
 func Validate(spec *core.Spec, doc *core.Document) []core.Issue {
+	if spec == nil {
+		return nil
+	}
 	issues := core.Validate(spec, doc)
 	issues = append(issues, cadreLegalPrincipal(doc)...)
 	issues = append(issues, personnesAuMoinsUne(doc)...)
@@ -56,10 +59,6 @@ func Validate(spec *core.Spec, doc *core.Document) []core.Issue {
 	return issues
 }
 
-func ruleIssue(id string, path core.Path, sev core.Severity, msg string, params ...string) core.Issue {
-	return core.Issue{Path: path, Code: "rule:" + id, Message: msg, Severity: sev, RuleID: id, Params: core.Params(params...)}
-}
-
 func cadreLegalPrincipal(doc *core.Document) []core.Issue {
 	const container core.Path = "context.natureSoupcon.cadreLegal"
 	keys := doc.ItemKeys(container)
@@ -67,14 +66,11 @@ func cadreLegalPrincipal(doc *core.Document) []core.Issue {
 		return nil
 	}
 	for _, k := range keys {
-		v := doc.Values[core.Path(string(container)+"["+k+"]")].Value
-		for _, c := range cadreLegalPrincipalCodes {
-			if v == c {
-				return nil
-			}
+		if slices.Contains(cadreLegalPrincipalCodes, doc.Values[container.Key(k)].Value) {
+			return nil
 		}
 	}
-	return []core.Issue{ruleIssue(ruleCadreLegalPrincipal, container, core.SeverityBlocking,
+	return []core.Issue{core.RuleIssue(ruleCadreLegalPrincipal, container, core.SeverityBlocking,
 		"The legal framework must contain at least one of the codes CL01, CL02 or CL03.",
 		"codes", strings.Join(cadreLegalPrincipalCodes, ","))}
 }
@@ -97,7 +93,7 @@ func personnesAuMoinsUne(doc *core.Document) []core.Issue {
 	if len(doc.ItemKeys("personnes.pp"))+len(doc.ItemKeys("personnes.pm"))+len(doc.ItemKeys("personnes.pnc")) > 0 {
 		return nil
 	}
-	return []core.Issue{ruleIssue(rulePersonnesAuMoinsUne, "personnes", core.SeverityBlocking,
+	return []core.Issue{core.RuleIssue(rulePersonnesAuMoinsUne, "personnes", core.SeverityBlocking,
 		"The persons section must contain at least one person (natural, legal or uncharacterised).")}
 }
 
@@ -111,7 +107,7 @@ func referencesFinancieresMax(doc *core.Document) []core.Issue {
 	var out []core.Issue
 	for person, n := range totals {
 		if n > maxReferencesFinancieres {
-			out = append(out, ruleIssue(ruleReferencesFinMax20, core.Path(person+".referencesFinancieres"),
+			out = append(out, core.RuleIssue(ruleReferencesFinMax20, core.Path(person+".referencesFinancieres"),
 				core.SeverityBlocking,
 				fmt.Sprintf("At most %d financial references per person (%d present).", maxReferencesFinancieres, n),
 				"max", strconv.Itoa(maxReferencesFinancieres), "present", strconv.Itoa(n)))
@@ -128,7 +124,7 @@ func sousCategorieAutre(spec *core.Spec, doc *core.Document) []core.Issue {
 		}
 		sub := doc.Values[p.Parent().Child(sousCategorieSiblingField)].Value
 		if !slices.Contains(spec.CodeLists[relationsCodeList].OtherCodes, sub) {
-			out = append(out, ruleIssue(ruleSousCategorieAutre, p, core.SeverityWarning,
+			out = append(out, core.RuleIssue(ruleSousCategorieAutre, p, core.SeverityWarning,
 				"The detail applies only when the chosen relation sub-category is \"other\".",
 				"value", sub))
 		}
@@ -143,15 +139,15 @@ func sousCategorieAutre(spec *core.Spec, doc *core.Document) []core.Issue {
 func dirigeantBeneficiaireDistinct(doc *core.Document) []core.Issue {
 	var out []core.Issue
 	for _, pk := range doc.ItemKeys("personnes.pm") {
-		container := core.Path("personnes.pm[" + pk + "]").Child("dirigeant")
+		container := core.Path("personnes.pm").Key(pk).Child("dirigeant")
 		for _, dk := range doc.ItemKeys(container) {
-			d := core.Path(string(container) + "[" + dk + "]")
+			d := container.Key(dk)
 			if doc.Values[d.Child("beneficiaireEffectif")].Value != "Non" {
 				continue
 			}
 			owner := doc.Values[d.Child("idBeneficiaireEffectif")].Value
 			if owner != "" && owner == doc.Values[d.Child("idPersonne")].Value {
-				out = append(out, ruleIssue(ruleDirigeantBenefDistinct, d.Child("idBeneficiaireEffectif"), core.SeverityBlocking,
+				out = append(out, core.RuleIssue(ruleDirigeantBenefDistinct, d.Child("idBeneficiaireEffectif"), core.SeverityBlocking,
 					"The director is declared as not the beneficial owner: the beneficial owner cannot be the director.",
 					"value", owner))
 			}
@@ -165,13 +161,14 @@ func dirigeantBeneficiaireDistinct(doc *core.Document) []core.Issue {
 func lienAutrePersonneDistincte(doc *core.Document) []core.Issue {
 	var out []core.Issue
 	for _, kind := range []string{"pp", "pm", "pnc"} {
-		for _, k := range doc.ItemKeys(core.Path("personnes." + kind)) {
-			person := core.Path("personnes." + kind + "[" + k + "]")
+		kindContainer := core.Path("personnes." + kind)
+		for _, k := range doc.ItemKeys(kindContainer) {
+			person := kindContainer.Key(k)
 			container := person.Child("lienAutrePersonneDejaDeclaree")
 			for _, lk := range doc.ItemKeys(container) {
-				target := core.Path(string(container) + "[" + lk + "]").Child("idPersonne")
+				target := container.Key(lk).Child("idPersonne")
 				if doc.Values[target].Value == string(person) {
-					out = append(out, ruleIssue(ruleLienAutrePersonne, target, core.SeverityBlocking,
+					out = append(out, core.RuleIssue(ruleLienAutrePersonne, target, core.SeverityBlocking,
 						"A person cannot be linked to themselves: the link must target another declared person.",
 						"value", string(person)))
 				}
@@ -196,7 +193,7 @@ func periodeOperationsOrdonnee(doc *core.Document) []core.Issue {
 	if to >= from {
 		return nil
 	}
-	return []core.Issue{ruleIssue(rulePeriodeOperations, end, core.SeverityBlocking,
+	return []core.Issue{core.RuleIssue(rulePeriodeOperations, end, core.SeverityBlocking,
 		"The operations period ends before it starts: dateFin must not be earlier than dateDebut.",
 		"start", from, "end", to)}
 }
@@ -205,7 +202,7 @@ func montantHorsEuro(doc *core.Document) []core.Issue {
 	const container core.Path = "work.transactions"
 	var out []core.Issue
 	for _, k := range doc.ItemKeys(container) {
-		tx := core.Path(string(container) + "[" + k + "]")
+		tx := container.Key(k)
 		if devise := doc.Values[tx.Child("devise")].Value; devise != "" && devise != "EUR" {
 			out = append(out, core.Issue{
 				Path: tx.Child("montant"), Code: codeMontantHorsEuro, Severity: core.SeverityBlocking,

@@ -46,11 +46,7 @@ def refs_in(doc):
     match = REF_START_RE.search(doc)
     if match is None:
         return []
-    out = []
-    for name in REF_NAME_RE.findall(doc[match.end():]):
-        if name not in out:
-            out.append(name)
-    return out
+    return list(dict.fromkeys(REF_NAME_RE.findall(doc[match.end():])))
 
 
 class GenError(Exception):
@@ -165,8 +161,7 @@ def check_regex(pattern, where):
 
 
 def strip_anchors(pattern):
-    if pattern.startswith("^"):
-        pattern = pattern[1:]
+    pattern = pattern.removeprefix("^")
     if pattern.endswith("$") and not pattern.endswith("\\$"):
         pattern = pattern[:-1]
     return pattern
@@ -194,7 +189,6 @@ def strip_prefix(name):
 
 class Generator:
     def __init__(self, version, version_dir):
-        self.version = version
         self.dir = version_dir
         self.manifest = load_json(os.path.join(version_dir, "manifest.json"))
         self.constraints = load_json(os.path.join(version_dir, "constraints.json"))
@@ -257,7 +251,6 @@ class Generator:
                 self.excluded_names[entry["name"]] = False
 
         self.code_lists = {}
-        self.inline_used = {}
         self.check_all_types_mapped()
         self.check_bindings()
         self.build_bound_lists()
@@ -277,11 +270,7 @@ class Generator:
 
     def complex_text_base(self, name):
         """Return the xs:simpleContent derivation of a complex type, or None."""
-        ct = self.complex_types[name]
-        sc = ct.find(XS + "simpleContent")
-        if sc is None:
-            return None
-        return sc
+        return self.complex_types[name].find(XS + "simpleContent")
 
     def check_bindings(self):
         found = set()
@@ -313,15 +302,24 @@ class Generator:
             require_source(entry, "inline_code_lists[%s]" % name)
             self.code_lists[name] = {"name": name, "codes": [dict(c) for c in entry["codes"]], "source": entry["source"]}
 
+    def decided_list(self, section, entry, keys):
+        """Check a code-list decision of constraints.json (keys, source, list
+        published) and return the list with its published code values."""
+        unexpected = sorted(set(entry) - keys)
+        if unexpected:
+            fail("%s[%s]: unexpected keys %s" % (section, entry.get("list"), ", ".join(unexpected)))
+        require_source(entry, "%s[%s]" % (section, entry.get("list")))
+        lst = self.code_lists.get(entry["list"])
+        if lst is None or lst.get("unavailable"):
+            fail("%s: list %s not found or not published" % (section, entry["list"]))
+        return lst, [c["value"] for c in lst["codes"]]
+
     def apply_code_exclusions(self):
         """Remove from a bound list the codes that v1 cannot express (decision in constraints.json)."""
         for entry in self.constraints.get("code_exclusions", []):
-            require_source(entry, "code_exclusions[%s]" % entry.get("list"))
-            lst = self.code_lists.get(entry["list"])
-            if lst is None or lst.get("unavailable"):
-                fail("code_exclusions: list %s not found or not published" % entry["list"])
+            lst, published = self.decided_list("code_exclusions", entry, {"list", "codes", "source"})
             for code in entry["codes"]:
-                if code not in [c["value"] for c in lst["codes"]]:
+                if code not in published:
                     fail("code_exclusions: code %r is not in %s (stale entry)" % (code, entry["list"]))
             lst["codes"] = [c for c in lst["codes"] if c["value"] not in entry["codes"]]
             lst["source"] += " ; excluded codes: " + ", ".join(entry["codes"])
@@ -329,14 +327,8 @@ class Generator:
     def apply_unknown_codes(self):
         """Mark the code that means "unknown" in the lists that have one (decision in constraints.json)."""
         for entry in self.constraints.get("unknown_codes", []):
-            unexpected = sorted(set(entry) - {"list", "code", "source"})
-            if unexpected:
-                fail("unknown_codes[%s]: unexpected keys %s" % (entry.get("list"), ", ".join(unexpected)))
-            require_source(entry, "unknown_codes[%s]" % entry.get("list"))
-            lst = self.code_lists.get(entry["list"])
-            if lst is None or lst.get("unavailable"):
-                fail("unknown_codes: list %s not found or not published" % entry["list"])
-            if entry["code"] not in [c["value"] for c in lst["codes"]]:
+            lst, published = self.decided_list("unknown_codes", entry, {"list", "code", "source"})
+            if entry["code"] not in published:
                 fail("unknown_codes: code %r is not in %s (stale entry)" % (entry["code"], entry["list"]))
             if "unknown_code" in lst:
                 fail("unknown_codes: list %s declared twice" % entry["list"])
@@ -345,16 +337,9 @@ class Generator:
     def apply_other_codes(self):
         """Mark the "other" codes of the lists that have some (decision in constraints.json)."""
         for entry in self.constraints.get("other_codes", []):
-            unexpected = sorted(set(entry) - {"list", "codes", "source"})
-            if unexpected:
-                fail("other_codes[%s]: unexpected keys %s" % (entry.get("list"), ", ".join(unexpected)))
-            require_source(entry, "other_codes[%s]" % entry.get("list"))
-            lst = self.code_lists.get(entry["list"])
-            if lst is None or lst.get("unavailable"):
-                fail("other_codes: list %s not found or not published" % entry["list"])
+            lst, published = self.decided_list("other_codes", entry, {"list", "codes", "source"})
             if not entry.get("codes"):
                 fail("other_codes: list %s has no code" % entry["list"])
-            published = [c["value"] for c in lst["codes"]]
             for code in entry["codes"]:
                 if code not in published:
                     fail("other_codes: code %r is not in %s (stale entry)" % (code, entry["list"]))
@@ -565,9 +550,6 @@ class Generator:
             "source": "%s: enumeration of type %s" % (self.xsd_name, list_name),
         }
 
-    def type_doc(self, info):
-        return info.get("doc", "")
-
     def build_root(self):
         if "ds" not in self.top_elements:
             fail("root element ds not found")
@@ -633,7 +615,7 @@ class Generator:
                     out.extend(self.walk_particle(sub))
             return out
         if kind == "element":
-            return [("element", particle, None)]
+            return [particle]
         fail("particle %s not supported" % kind)
 
     def build_children(self, items, attrs, parent_template):
@@ -642,7 +624,7 @@ class Generator:
             child = self.build_attribute(owner, attr, parent_template)
             if child is not None:
                 children.append(child)
-        for _kind, el, _inner in items:
+        for el in items:
             child = self.build_element(el, parent_template)
             if child is not None:
                 children.append(child)
@@ -677,7 +659,7 @@ class Generator:
             return self.build_complex(el, inline_complex, name, template, mn, mx, own_doc, "")
         if inline_simple is not None:
             info = self.inline_simple_info(inline_simple, template)
-            return self.leaf_from_info(info, name, template, mn, mx, False, own_doc or self.type_doc(info), "anonyme")
+            return self.leaf_from_info(info, name, template, mn, mx, False, own_doc or info.get("doc", ""), "anonyme")
         if type_name is None:
             fail("%s: element without type" % template)
         if type_name in self.complex_types:
@@ -686,7 +668,7 @@ class Generator:
                 return self.build_simple_content(name, template, mn, mx, own_doc, type_name, ct)
             return self.build_complex(el, ct, name, template, mn, mx, own_doc or documentation(ct), type_name)
         info = self.simple_info(type_name)
-        return self.leaf_from_info(info, name, template, mn, mx, False, own_doc or self.type_doc(info), type_name)
+        return self.leaf_from_info(info, name, template, mn, mx, False, own_doc or info.get("doc", ""), type_name)
 
     def visible_attrs(self, attrs, template):
         """Return (attributes kept as nodes, text attribute of a code_or_text element or None)."""
@@ -726,7 +708,7 @@ class Generator:
     def build_simple_content(self, name, template, mn, mx, own_doc, type_name, ct):
         info, attrs = self.complex_text_info(type_name)
         attrs, text_attr = self.visible_attrs(attrs, template)
-        doc = own_doc or documentation(ct) or self.type_doc(info)
+        doc = own_doc or documentation(ct) or info.get("doc", "")
         if not attrs:
             leaf = self.leaf_from_info(info, name, template, mn, mx, False, doc, type_name)
             return self.mark_code_or_text(leaf, text_attr, template)
@@ -799,7 +781,7 @@ class Generator:
             info = self.simple_info(type_name)
         else:
             fail("%s: attribute without type" % template)
-        return self.leaf_from_info(info, name, template, mn, 1, True, doc or self.type_doc(info), type_name)
+        return self.leaf_from_info(info, name, template, mn, 1, True, doc or info.get("doc", ""), type_name)
 
 
 def base_node(name, template, kind, mn, mx):
@@ -830,8 +812,7 @@ def require_source(entry, where):
 def walk(node):
     yield node
     for child in node.get("children", []):
-        for sub in walk(child):
-            yield sub
+        yield from walk(child)
 
 
 def glob_to_regex(glob):

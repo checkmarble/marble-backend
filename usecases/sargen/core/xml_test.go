@@ -14,9 +14,13 @@ import (
 // xmlTestSpec is a small hand-made spec: root "ds", a date and a string field,
 // a working group, a repeatable person group with an export identifier, and a
 // reference field targeting the person template.
+// testDateLayout is the export date layout of the tests (DD/MM/YYYY).
+const testDateLayout = "02/01/2006"
+
 func xmlTestSpec() *core.Spec {
 	return &core.Spec{
 		Root: &core.Node{
+			Name:     "ds",
 			Template: "",
 			Kind:     core.NodeGroup,
 			Children: []*core.Node{
@@ -85,7 +89,7 @@ func xmlTestDoc(libelle string) *core.Document {
 func writeXMLForTest(t *testing.T, spec *core.Spec, doc *core.Document) string {
 	t.Helper()
 	var buf bytes.Buffer
-	require.NoError(t, core.WriteXML(spec, doc, "ds", &buf))
+	require.NoError(t, core.WriteXML(spec, doc, testDateLayout, &buf))
 	return buf.String()
 }
 
@@ -163,17 +167,17 @@ func TestWriteXML_ErrorsWriteNothing(t *testing.T) {
 
 	bad := xmlTestDoc("libre")
 	bad.Values["dateDebut"] = core.Value{Value: "pas une date"}
-	require.Error(t, core.WriteXML(xmlTestSpec(), bad, "ds", &buf))
+	require.Error(t, core.WriteXML(xmlTestSpec(), bad, testDateLayout, &buf))
 	assert.Zero(t, buf.Len())
 
 	dangling := xmlTestDoc("libre")
 	dangling.Values["idPersonne"] = core.Value{Value: "personnes.pp[pp-9]"}
-	require.Error(t, core.WriteXML(xmlTestSpec(), dangling, "ds", &buf))
+	require.Error(t, core.WriteXML(xmlTestSpec(), dangling, testDateLayout, &buf))
 	assert.Zero(t, buf.Len())
 }
 
 func TestWriteXML_AttributeAndTextNode(t *testing.T) {
-	spec := &core.Spec{Root: &core.Node{Kind: core.NodeGroup, Children: []*core.Node{
+	spec := &core.Spec{Root: &core.Node{Name: "ds", Kind: core.NodeGroup, Children: []*core.Node{
 		{Name: "numero", Template: "numero", Kind: core.NodeGroup, Min: 0, Max: 1, Export: true, Children: []*core.Node{
 			{Name: "type", Template: "numero.type", Kind: core.NodeField, Attribute: true, Min: 1, Max: 1, Export: true, Type: core.TypeString},
 			{Name: "_text", Template: "numero._text", Kind: core.NodeField, Min: 0, Max: 1, Export: true, Type: core.TypeString},
@@ -187,7 +191,7 @@ func TestWriteXML_AttributeAndTextNode(t *testing.T) {
 }
 
 func TestWriteXML_EmptyMandatoryGroupIsWritten(t *testing.T) {
-	spec := &core.Spec{Root: &core.Node{Kind: core.NodeGroup, Children: []*core.Node{
+	spec := &core.Spec{Root: &core.Node{Name: "ds", Kind: core.NodeGroup, Children: []*core.Node{
 		{Name: "declarant", Template: "declarant", Kind: core.NodeGroup, Min: 1, Max: 1, Export: true, Children: []*core.Node{
 			{Name: "nom", Template: "declarant.nom", Kind: core.NodeField, Min: 0, Max: 1, Export: true, Type: core.TypeString},
 		}},
@@ -266,4 +270,24 @@ func TestWriteXML_CodeOrTextAttributeOnlyForFreeText(t *testing.T) {
 	assert.Contains(t, out, `<pays type="other">Côte &amp; Co</pays>`)
 	assert.Contains(t, out, "<nationalite>BE</nationalite>")
 	assert.Contains(t, out, `<nationalite type="other">Kosovo du Nord</nationalite>`)
+}
+
+func TestWriteXML_EmptyDateLayoutIsRefused(t *testing.T) {
+	var buf bytes.Buffer
+	err := core.WriteXML(xmlTestSpec(), xmlTestDoc("libre"), "", &buf)
+	var exportErr *core.ExportError
+	require.ErrorAs(t, err, &exportErr)
+	assert.Equal(t, core.ExportMissingDateLayout, exportErr.Code)
+	assert.Zero(t, buf.Len())
+}
+
+// A value of an unpublished list cannot be told apart from a code: it is
+// written without the free-text attribute.
+func TestWriteXML_CodeOrTextOnUnpublishedListHasNoAttribute(t *testing.T) {
+	spec := codeOrTextSpec()
+	spec.CodeLists["pays"] = core.CodeList{Name: "pays", Unavailable: true}
+	doc := xmlTestDoc("libre")
+	doc.Values["pays"] = core.Value{Value: "FR", Origin: core.OriginManual}
+	out := writeXMLForTest(t, spec, doc)
+	assert.Contains(t, out, "<pays>FR</pays>")
 }

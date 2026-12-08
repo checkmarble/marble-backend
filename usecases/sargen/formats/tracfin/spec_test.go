@@ -109,8 +109,7 @@ func TestGeneratedSpecIsUpToDate(t *testing.T) {
 }
 
 func TestSpec_Shape(t *testing.T) {
-	s, ok := tracfin.Spec(tracfin.CurrentVersion)
-	require.True(t, ok)
+	s := currentSpec(t)
 
 	assert.Equal(t, "tracfin:FR:1.4.0", s.Key.String())
 
@@ -151,8 +150,7 @@ func TestSpec_Shape(t *testing.T) {
 }
 
 func TestSpec_EveryLeafHasDecidedType(t *testing.T) {
-	s, ok := tracfin.Spec(tracfin.CurrentVersion)
-	require.True(t, ok)
+	s := currentSpec(t)
 	require.NotNil(t, s.Root)
 
 	walkNodes(s.Root, func(n *core.Node) {
@@ -175,8 +173,7 @@ func TestSpec_EveryLeafHasDecidedType(t *testing.T) {
 }
 
 func TestSpec_EveryRuleHasSource(t *testing.T) {
-	s, ok := tracfin.Spec(tracfin.CurrentVersion)
-	require.True(t, ok)
+	s := currentSpec(t)
 	require.NotEmpty(t, s.Rules)
 
 	for _, rule := range s.Rules {
@@ -197,8 +194,7 @@ func TestKey(t *testing.T) {
 // The lists that declare an unknown code. t_implication offers "Je ne sais pas" but is a judgment
 // field: it is not marked.
 func TestSpec_UnknownCodes(t *testing.T) {
-	s, ok := tracfin.Spec(tracfin.CurrentVersion)
-	require.True(t, ok)
+	s := currentSpec(t)
 
 	declared := map[string]bool{}
 	for name, list := range s.CodeLists {
@@ -232,8 +228,7 @@ func TestSpec_UnknownCodes(t *testing.T) {
 // The amount at stake is built from separate working totals; the judgment step
 // picks the direction. None of the three working fields is exported.
 func TestSpec_AmountAtStakeWorkFields(t *testing.T) {
-	s, ok := tracfin.Spec(tracfin.CurrentVersion)
-	require.True(t, ok)
+	s := currentSpec(t)
 
 	for _, tmpl := range []string{"work.montantCredits", "work.montantDebits"} {
 		n := s.NodeAt(tmpl)

@@ -188,8 +188,7 @@ func TestUnknownCountryIsAcceptedAndDeclared(t *testing.T) {
 // « Je ne sais pas » as register type may come without a number: the address is
 // then not required. With a number, it is.
 func TestRegisterAddressRequiredOnlyWithANumber(t *testing.T) {
-	f, ok := tracfin.New(tracfin.CurrentVersion)
-	require.True(t, ok)
+	f := currentFormat(t)
 	d := core.NewDocument()
 	pm := d.AddItem("personnes.pm", "pm")
 	scope := pm.Child("activiteCoordonnee")
@@ -210,8 +209,7 @@ func TestRegisterAddressRequiredOnlyWithANumber(t *testing.T) {
 // The professional address of a natural person goes with a professional
 // number: the register type alone (« Je ne sais pas » included) is not enough.
 func TestNaturalPersonAddressWarnsWithoutANumber(t *testing.T) {
-	f, ok := tracfin.New(tracfin.CurrentVersion)
-	require.True(t, ok)
+	f := currentFormat(t)
 	d := core.NewDocument()
 	pp := d.AddItem("personnes.pp", "pp")
 	act := pp.Child("activite")

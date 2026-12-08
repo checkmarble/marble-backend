@@ -74,5 +74,10 @@ func (p Path) Child(name string) Path {
 
 // Item appends a keyed segment `name[key]`.
 func (p Path) Item(name, key string) Path {
-	return p.Child(name + "[" + key + "]")
+	return p.Child(name).Key(key)
+}
+
+// Key appends an item key to a container path: `personnes.pp` → `personnes.pp[pp-1]`.
+func (p Path) Key(key string) Path {
+	return p + Path("["+key+"]")
 }

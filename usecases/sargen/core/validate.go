@@ -1,10 +1,10 @@
 package core
 
 import (
+	"cmp"
 	"fmt"
 	"regexp"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -43,7 +43,6 @@ const (
 	ruleKindAtMostOne       = "at_most_one"
 	opEq, opIn, opNotIn     = "eq", "in", "not_in"
 	opPresent, opAbsent     = "present", "absent"
-	dateLayout              = "2006-01-02"
 	unitCharacters          = "characters"
 	unitDigits              = "digits"
 )
@@ -66,10 +65,7 @@ func anchoredPattern(p string) *regexp.Regexp {
 	}
 	patternMu.Lock()
 	defer patternMu.Unlock()
-	re, err := regexp.Compile("^(?:" + p + ")$")
-	if err != nil {
-		re = nil
-	}
+	re, _ = regexp.Compile("^(?:" + p + ")$") // nil on error
 	patternMap[p] = re
 	return re
 }
@@ -77,34 +73,24 @@ func anchoredPattern(p string) *regexp.Regexp {
 // hasIllegalXMLChar reports a value that XML 1.0 cannot carry: an invalid
 // UTF-8 sequence or a rune outside the XML 1.0 Char production.
 func hasIllegalXMLChar(s string) bool {
-	if !utf8.ValidString(s) {
-		return true
-	}
-	for _, r := range s {
-		if !isXMLChar(r) {
-			return true
-		}
-	}
-	return false
+	return !utf8.ValidString(s) || strings.ContainsFunc(s, isNotXMLChar)
 }
 
 func blocking(path Path, code, msg string, params ...string) *Issue {
 	return &Issue{Path: path, Code: code, Message: msg, Severity: SeverityBlocking, Params: Params(params...)}
 }
 
+// RuleIssue builds the issue of a broken rule: its code is `rule:<id>`.
+func RuleIssue(id string, path Path, sev Severity, msg string, params ...string) Issue {
+	return Issue{Path: path, Code: ruleCodePrefix + id, Message: msg, Severity: sev, RuleID: id, Params: Params(params...)}
+}
+
 func itoa(n int) string { return strconv.Itoa(n) }
 
 // SortIssues orders issues by path, then code, then rule id.
 func SortIssues(issues []Issue) {
-	sort.SliceStable(issues, func(i, j int) bool {
-		a, b := issues[i], issues[j]
-		if a.Path != b.Path {
-			return a.Path < b.Path
-		}
-		if a.Code != b.Code {
-			return a.Code < b.Code
-		}
-		return a.RuleID < b.RuleID
+	slices.SortStableFunc(issues, func(a, b Issue) int {
+		return cmp.Or(cmp.Compare(a.Path, b.Path), cmp.Compare(a.Code, b.Code), cmp.Compare(a.RuleID, b.RuleID))
 	})
 }
 
@@ -145,7 +131,7 @@ func checkValue(spec *Spec, node *Node, path Path, raw string) *Issue {
 		}
 		return nil
 	case TypeDate:
-		if _, err := time.Parse(dateLayout, raw); err != nil {
+		if _, err := time.Parse(time.DateOnly, raw); err != nil {
 			return blocking(path, CodeBadDate, "invalid date, expected format YYYY-MM-DD", "expected", "YYYY-MM-DD")
 		}
 		return nil
@@ -320,7 +306,7 @@ func (v *validator) indexAncestors() {
 			isField = true
 		}
 		for _, k := range v.doc.ItemKeys(container) {
-			item := Path(string(container) + "[" + k + "]")
+			item := container.Key(k)
 			if isField && !v.hasValue(item) {
 				continue
 			}
@@ -389,7 +375,7 @@ func (v *validator) checkChildren(parent *Node, base Path, parentExport bool) {
 			if c.Kind == NodeField {
 				filled = 0
 				for _, k := range keys {
-					if v.hasValue(Path(string(child) + "[" + k + "]")) {
+					if v.hasValue(child.Key(k)) {
 						filled++
 					}
 				}
@@ -406,7 +392,7 @@ func (v *validator) checkChildren(parent *Node, base Path, parentExport bool) {
 			}
 			if c.Kind != NodeField {
 				for _, k := range keys {
-					v.checkChildren(c, Path(string(child)+"["+k+"]"), export)
+					v.checkChildren(c, child.Key(k), export)
 				}
 			}
 			continue
@@ -451,7 +437,7 @@ func (v *validator) expand(base Path, rest string) []Path {
 	}
 	var out []Path
 	for _, k := range v.doc.ItemKeys(child) {
-		out = append(out, v.expand(Path(string(child)+"["+k+"]"), tail)...)
+		out = append(out, v.expand(child.Key(k), tail)...)
 	}
 	return out
 }
@@ -512,11 +498,7 @@ func (v *validator) condition(s scopeInstance, c *Condition) bool {
 	}
 	var vals []string
 	for _, p := range v.presentPaths(s, c.Path) {
-		if val, ok := v.doc.Values[p]; ok {
-			vals = append(vals, val.Value)
-		} else {
-			vals = append(vals, "")
-		}
+		vals = append(vals, v.doc.Values[p].Value)
 	}
 	match := func() bool {
 		return slices.ContainsFunc(vals, func(x string) bool { return slices.Contains(c.Values, x) })
@@ -571,7 +553,7 @@ func (v *validator) ruleIssue(r Rule, p Path, sev Severity) {
 	if msg == "" {
 		msg = "rule not satisfied: " + r.ID
 	}
-	v.issues = append(v.issues, Issue{Path: p, Code: ruleCodePrefix + r.ID, Message: msg, Severity: sev, RuleID: r.ID})
+	v.issues = append(v.issues, RuleIssue(r.ID, p, sev, msg))
 }
 
 func (v *validator) checkRule(r Rule) {
