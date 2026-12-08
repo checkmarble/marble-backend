@@ -461,6 +461,14 @@ type SarQuestionOptionFillDto struct {
 type SarQuestionOptionDto struct {
 	Label string                     `json:"label"`
 	Fills []SarQuestionOptionFillDto `json:"fills"`
+	// RemoveItem is set when choosing the option removes this item of the
+	// declaration ("Do not declare" a person kept for its direct involvement).
+	// Optional: a front that only shows the labels and posts choose keeps working.
+	RemoveItem string `json:"remove_item,omitempty"`
+	// Clear lists the fields whose value choosing the option deletes, before the
+	// fills are written (a free-text name replaced by a link to a declared person).
+	// Optional, like RemoveItem.
+	Clear []string `json:"clear,omitempty"`
 }
 
 type SarQuestionDto struct {

@@ -2,6 +2,7 @@ package sargen
 
 import (
 	"cmp"
+	"maps"
 	"slices"
 	"strings"
 
@@ -24,7 +25,18 @@ func buildTodoBase(issues []core.Issue, doc *core.Document) []TodoItem {
 		if i.Severity == core.SeverityBlocking {
 			sev = TodoBlocking
 		}
-		todo = append(todo, TodoItem{Kind: TodoIssue, Severity: sev, Code: i.Code, Paths: []core.Path{i.Path}, Message: i.Message, Params: i.Params})
+		paths, msg, params := []core.Path{i.Path}, i.Message, i.Params
+		if inputs := computedSources(doc, i.Path); inputs != nil && i.Severity == core.SeverityBlocking {
+			// A computed value cannot be corrected itself: its source fields can.
+			paths = append(paths, inputs...)
+			msg += "; fix the source transactions"
+			params = maps.Clone(params)
+			if params == nil {
+				params = map[string]string{}
+			}
+			params["fix"] = "source_transactions"
+		}
+		todo = append(todo, TodoItem{Kind: TodoIssue, Severity: sev, Code: i.Code, Paths: paths, Message: msg, Params: params})
 	}
 	if doc != nil {
 		var low []core.Path
@@ -48,12 +60,12 @@ func buildTodoBase(issues []core.Issue, doc *core.Document) []TodoItem {
 
 // buildTodo returns one TodoIssue entry per issue, one TodoLowConfidence entry per unreviewed
 // low-confidence value, plus, from the open questions and the
-// spec: one TodoQuestion per open question (blocking when one of its paths is
-// required, i.e. Min >= 1 in the spec, else warning), one TodoReviewFinding
+// spec: one TodoQuestion per open question (blocking exactly when the export refuses
+// because of it, i.e. it is stored with the blocking severity, else warning), one TodoReviewFinding
 // (review) per open review finding, and one review entry "computed value to
 // confirm" per NatureComputed field outside a repeatable item that has a
 // value which is not Reviewed.
-func buildTodo(spec *core.Spec, issues []core.Issue, doc *core.Document, open []models.SarQuestion) []TodoItem {
+func buildTodo(spec *core.Spec, confirm []core.Path, issues []core.Issue, doc *core.Document, open []models.SarQuestion) []TodoItem {
 	todo := buildTodoBase(issues, doc)
 	for _, q := range open {
 		id := q.Id
@@ -63,25 +75,24 @@ func buildTodo(spec *core.Spec, issues []core.Issue, doc *core.Document, open []
 		}
 		switch q.Kind {
 		case models.SarQuestionKindReviewFinding:
-			todo = append(todo, TodoItem{Kind: TodoReviewFinding, Severity: TodoReview, Paths: paths, Message: q.Text, RefId: &id})
+			sev := TodoReview
+			if q.Severity == models.SarQuestionSeverityBlocking {
+				sev = TodoBlocking // it replaced a blocking question
+			}
+			todo = append(todo, TodoItem{Kind: TodoReviewFinding, Severity: sev, Paths: paths, Message: q.Text, RefId: &id})
 		default:
 			sev := TodoWarning
-			for _, p := range paths {
-				if spec == nil {
-					break
-				}
-				if n := spec.NodeAt(p.Template()); n != nil && n.Min >= 1 {
-					sev = TodoBlocking
-					break
-				}
+			if q.Severity == models.SarQuestionSeverityBlocking {
+				sev = TodoBlocking
 			}
 			todo = append(todo, TodoItem{Kind: TodoQuestion, Severity: sev, Paths: paths, Message: q.Text, RefId: &id})
 		}
 	}
 	if doc != nil && spec != nil && spec.Root != nil {
+		// The confirmed templates outside any list are their own value path.
 		var computed []core.Path
-		for p, v := range doc.Values {
-			if v.Value == "" || v.Reviewed || strings.Contains(p.Template(), "[]") {
+		for _, p := range confirm {
+			if v := doc.Values[p]; v.Value == "" || v.Reviewed || strings.Contains(p.Template(), "[]") {
 				continue
 			}
 			if n := spec.NodeAt(p.Template()); n != nil && n.EffectiveNature() == core.NatureComputed {
@@ -89,6 +100,7 @@ func buildTodo(spec *core.Spec, issues []core.Issue, doc *core.Document, open []
 			}
 		}
 		slices.Sort(computed)
+		computed = slices.Compact(computed)
 		for _, p := range computed {
 			todo = append(todo, TodoItem{
 				Kind: TodoIssue, Severity: TodoReview, Code: TodoCodeComputedToConfirm, Paths: []core.Path{p},
@@ -99,4 +111,64 @@ func buildTodo(spec *core.Spec, issues []core.Issue, doc *core.Document, open []
 	rank := map[TodoSeverity]int{TodoBlocking: 0, TodoReview: 1, TodoWarning: 2}
 	slices.SortStableFunc(todo, func(a, b TodoItem) int { return cmp.Compare(rank[a.Severity], rank[b.Severity]) })
 	return todo
+}
+
+// computedNoter is an optional capability of a Format: the analyst message that
+// goes with a computed value to confirm, in place of the generic one (e.g. what a
+// total is made of). Empty: keep the generic message.
+type computedNoter interface {
+	ComputedNote(doc *core.Document, p core.Path) string
+}
+
+// withComputedNotes replaces the generic message of the "computed value to
+// confirm" items by the note of the format, when it has one.
+func withComputedNotes(todo []TodoItem, f core.Format, doc *core.Document) []TodoItem {
+	noter, ok := f.(computedNoter)
+	if !ok {
+		return todo
+	}
+	for i, t := range todo {
+		if t.Code != TodoCodeComputedToConfirm || len(t.Paths) == 0 {
+			continue
+		}
+		if note := noter.ComputedNote(doc, core.Path(t.Paths[0].Template())); note != "" {
+			todo[i].Message = note
+		}
+	}
+	return todo
+}
+
+// confirmComputedOf returns the computed values the format wants the analyst to
+// confirm (core.ConfirmComputer); none by default.
+func confirmComputedOf(f core.Format) []core.Path {
+	if c, ok := f.(core.ConfirmComputer); ok {
+		return c.ConfirmComputed()
+	}
+	return nil
+}
+
+// computedSources returns the source paths of a computed value: those of the
+// value at p, or, when p is a missing field of a computed line, those of the
+// line's other computed values (the same transactions fed them).
+func computedSources(doc *core.Document, p core.Path) []core.Path {
+	if v, ok := doc.ValueAt(p); ok && v.Computation != nil {
+		return v.Computation.Inputs
+	}
+	if doc == nil || p.Parent() == "" || !strings.HasSuffix(string(p.Parent()), "]") {
+		return nil
+	}
+	line := p.Parent()
+	var names []string
+	for q, v := range doc.Values {
+		if v.Computation != nil && q.Parent() == line {
+			names = append(names, string(q))
+		}
+	}
+	slices.Sort(names)
+	for _, q := range names {
+		if in := doc.Values[core.Path(q)].Computation.Inputs; len(in) > 0 {
+			return in
+		}
+	}
+	return nil
 }

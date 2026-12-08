@@ -127,6 +127,22 @@ func TestAnswerQuestion_ClosedQuestion(t *testing.T) {
 	requireSarCode(t, err, models.SarCodeQuestionClosed)
 }
 
+func TestAnswerQuestion_BlockingQuestionNoLongerBlocksExport(t *testing.T) {
+	uc, f := newTestUsecase(t)
+	d := seedValidDeclaration(t, uc, f)
+	q := f.SeedQuestion(t, d.Id, []core.Path{"context.general.serviceEmetteur"}, "Libellé ?", nil)
+	q.Severity = models.SarQuestionSeverityBlocking
+	f.Gen.Questions[q.Id] = q
+
+	_, err := uc.Export(f.Ctx, d.Id, d.Version)
+	requireSarCode(t, err, models.SarCodeExportBlocked)
+
+	st, err := uc.AnswerQuestion(f.Ctx, q.Id, d.Version, "Banque Test", "")
+	require.NoError(t, err)
+	_, err = uc.Export(f.Ctx, d.Id, st.Declaration.Version)
+	require.NoError(t, err)
+}
+
 func TestAnswerQuestion_ReviewFinding(t *testing.T) {
 	uc, f, declId := genReady(t, false)
 	finding := f.SeedReviewFinding(t, declId, []core.Path{"context.general.serviceEmetteur"}, "major", "Libellé à vérifier")

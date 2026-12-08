@@ -84,6 +84,12 @@ func (uc *Usecase) DismissQuestion(ctx context.Context, questionId uuid.UUID) er
 		if cur.Status != models.SarQuestionStatusOpen {
 			return models.NewSarError(models.ConflictError, models.SarCodeQuestionClosed, "this question is already closed")
 		}
+		if cur.Severity == models.SarQuestionSeverityBlocking {
+			// A blocking question keeps the export closed until it is answered: it is
+			// never ignored, one of its options must be chosen.
+			return models.NewSarError(models.ConflictError, models.SarCodeQuestionBlocking,
+				"this question must be settled by one of its options")
+		}
 		return uc.generation.CloseSarQuestions(ctx, tx, []uuid.UUID{questionId}, models.SarQuestionStatusDismissed, actorId(ctx))
 	})
 }
@@ -135,10 +141,14 @@ func (uc *Usecase) ChooseQuestionOption(ctx context.Context, questionId uuid.UUI
 		return DeclarationState{}, models.NewSarError(models.BadParameterError, models.SarCodeInvalidRequest, "unknown option")
 	}
 	opt := q.Options[optionIndex]
-	if len(opt.Fills) == 0 {
-		if questionCreatesItem(q) {
-			// "Do not add": the option declines the addition proposed by a
-			// sibling option. It closes the question and writes nothing.
+	if opt.RemoveItem != "" {
+		return uc.chooseRemoval(ctx, q, opt, version)
+	}
+	if len(opt.Fills) == 0 && len(opt.Clear) == 0 {
+		if questionCreatesItem(q) || questionRemovesItem(q) || questionWrites(q) {
+			// « Do not add » / « keep » / « leave as it is »: the option declines
+			// what a sibling option proposes (a new list item, the removal of an
+			// item, values or clears). It closes the question and writes nothing.
 			return uc.declineQuestion(ctx, q, version)
 		}
 		return DeclarationState{}, models.NewSarError(models.BadParameterError, models.SarCodeInvalidRequest, "this option offers no value")
@@ -164,6 +174,21 @@ func (uc *Usecase) ChooseQuestionOption(ctx context.Context, questionId uuid.UUI
 			// are restricted to the question's own paths, and the choice may
 			// replace a manual value (OverwriteAll). Settings and computed
 			// fields are never writable through an option.
+			for _, p := range opt.Clear {
+				if node := spec.NodeAt(p.Template()); node != nil {
+					switch node.EffectiveNature() {
+					case core.NatureSetting, core.NatureComputed:
+						return models.NewSarErrorf(models.BadParameterError, models.SarCodeInvalidRequest,
+							"field %s is a setting or a computed field: an option cannot clear it", p)
+					}
+				}
+				if !core.PathAllowed(p, q.Paths) {
+					return issuesToError([]core.Issue{{
+						Path: p, Code: core.CodeOutOfScope, Severity: core.SeverityBlocking,
+						Message: "path outside the question's fields",
+					}})
+				}
+			}
 			fills := make([]core.Fill, len(opt.Fills))
 			for i, f := range opt.Fills {
 				if node := spec.NodeAt(f.Path.Template()); node != nil {
@@ -185,8 +210,13 @@ func (uc *Usecase) ChooseQuestionOption(ctx context.Context, questionId uuid.UUI
 				f.Origin, f.TaskID, f.Confidence = core.OriginManual, nil, ""
 				fills[i] = f
 			}
-			if optionAlreadyPresent(e.Doc, fills) {
+			if len(opt.Clear) == 0 && optionAlreadyPresent(e.Doc, fills) {
 				return errOptionAlreadyApplied
+			}
+			// The cleared values are deleted first (no value is left stored there),
+			// then the fills are written.
+			for _, p := range opt.Clear {
+				delete(e.Doc.Values, p)
 			}
 			res := core.ApplyFills(spec, e.Doc, fills, core.ApplyOptions{
 				// A provisional item segment is cut to its container so that the
@@ -208,6 +238,8 @@ func (uc *Usecase) ChooseQuestionOption(ctx context.Context, questionId uuid.UUI
 				}
 			}
 			written = paths
+			// Computed values follow the chosen option, in the same write.
+			uc.recompute(ctx, e.Format, e.Doc)
 			return nil
 		})
 	if errors.Is(err, errOptionAlreadyApplied) {
@@ -294,6 +326,161 @@ func answerTarget(q Question, path core.Path) (core.Path, error) {
 	return path, nil
 }
 
+// chooseRemoval applies an option that removes an item of the question. In one
+// write: the fills the format gives for the item about to be removed
+// (core.ItemRemovalRewriter, computed now from the current document), applied
+// with the manual origin over any value, then the item removed with everything
+// below it, then the computed values recomputed. The question is closed as
+// resolved, and so are the other open questions about the removed item. An
+// item that is already gone only closes the question. A stale version is a
+// conflict like any write. The rewrite and the removal are the sequence shared
+// with RemoveItem (removeItemRewritingReferences).
+func (uc *Usecase) chooseRemoval(ctx context.Context, q Question, opt core.QuestionOption, version int) (DeclarationState, error) {
+	item := opt.RemoveItem
+	if !core.PathAllowed(item, q.Paths) {
+		return DeclarationState{}, models.NewSarError(models.BadParameterError, models.SarCodeInvalidRequest, "the item to remove is not part of the question's fields")
+	}
+	st, err := uc.editDeclaration(ctx, q.DeclarationId, version,
+		func(e *declarationEdit) error {
+			e.AfterSave = func(tx repositories.Transaction) error {
+				if err := uc.resolveOpenQuestion(ctx, tx, q.Id); err != nil {
+					return err
+				}
+				return uc.dismissQuestionsOfItem(ctx, tx, e.Format, q.DeclarationId, item)
+			}
+			spec := e.Format.Spec()
+			// Same checks as the removal of an item by hand: a list item, not of a
+			// container the backend computes.
+			n := spec.NodeAt(item.Template())
+			if !strings.HasSuffix(string(item), "]") || n == nil || !n.IsRepeatable() {
+				return models.NewSarErrorf(models.BadParameterError, models.SarCodeInvalidRequest, "%s is not a list item", item)
+			}
+			if onlyComputed(n) {
+				return models.NewSarErrorf(models.BadParameterError, models.SarCodeInvalidRequest,
+					"%s is computed: items cannot be removed by hand", item)
+			}
+			if !e.Doc.HasItem(item) {
+				return errOptionAlreadyApplied
+			}
+			return uc.removeItemRewritingReferences(ctx, e.Format, e.Doc, item)
+		})
+	if errors.Is(err, errOptionAlreadyApplied) {
+		return uc.declineQuestion(ctx, q, version)
+	}
+	return st, err
+}
+
+// dismissQuestionsOfItem settles the open questions and findings (every kind,
+// blocking ones included) that have a path inside the removed item. One whose
+// paths are all inside it has nothing left to answer: it is closed (dismissed).
+// One with only some of its paths inside keeps the others: the old row is closed
+// (replaced) and a new open one carries the paths that are left and the options
+// that still write something there; if what is left cannot be answered (no
+// option, no path a free answer can write), it is closed (dismissed) as well.
+// The analyst removed the item, so the analyst closes them.
+func (uc *Usecase) dismissQuestionsOfItem(ctx context.Context, tx repositories.Transaction,
+	format core.Format, declarationId uuid.UUID, item core.Path,
+) error {
+	open, err := uc.generation.ListSarQuestions(ctx, tx, declarationId, models.SarQuestionStatusOpen)
+	if err != nil {
+		return err
+	}
+	var dismissed, replaced []uuid.UUID
+	var rewritten []models.SarQuestion
+	for _, oq := range open {
+		var kept []string
+		inside := false
+		for _, p := range oq.Paths {
+			if core.Path(p).HasPrefix(item) {
+				inside = true
+			} else {
+				kept = append(kept, p)
+			}
+		}
+		if !inside {
+			continue
+		}
+		if len(kept) == 0 {
+			dismissed = append(dismissed, oq.Id)
+			continue
+		}
+		q, err := questionFromModel(oq)
+		if err != nil {
+			return err
+		}
+		var keptPaths []core.Path
+		for _, p := range kept {
+			keptPaths = append(keptPaths, core.Path(p))
+		}
+		opts := optionsWithoutItem(q.Options, item)
+		if len(opts) == 0 && !slices.ContainsFunc(keptPaths, func(p core.Path) bool { return core.FieldAnswerable(format, p) }) {
+			dismissed = append(dismissed, oq.Id)
+			continue
+		}
+		nq := oq
+		nq.Id, nq.Paths, nq.Options, nq.Status, nq.ClosedAt, nq.ClosedBy = uuid.New(), kept, nil, models.SarQuestionStatusOpen, nil, nil
+		if len(opts) > 0 {
+			if nq.Options, err = json.Marshal(opts); err != nil {
+				return errors.Wrap(err, "cannot encode question options")
+			}
+		}
+		replaced = append(replaced, oq.Id)
+		rewritten = append(rewritten, nq)
+	}
+	if err := uc.generation.CloseSarQuestions(ctx, tx, dismissed, models.SarQuestionStatusDismissed, actorId(ctx)); err != nil {
+		return err
+	}
+	if err := uc.generation.CloseSarQuestions(ctx, tx, replaced, models.SarQuestionStatusReplaced, actorId(ctx)); err != nil {
+		return err
+	}
+	if len(rewritten) == 0 {
+		return nil
+	}
+	return uc.generation.CreateSarQuestions(ctx, tx, rewritten)
+}
+
+// optionsWithoutItem prunes the options of a question once an item is gone: the
+// fills and clears inside the item are dropped, an option that wrote only there
+// (or removed that item) disappears, and the options that write nothing (leave
+// as it is) stay only when a writing option stays.
+func optionsWithoutItem(opts []core.QuestionOption, item core.Path) []core.QuestionOption {
+	var out []core.QuestionOption
+	writes := false
+	for _, o := range opts {
+		wrote := len(o.Fills) > 0 || len(o.Clear) > 0 || o.RemoveItem != ""
+		if o.RemoveItem != "" && o.RemoveItem.HasPrefix(item) {
+			continue
+		}
+		var fills []core.Fill
+		for _, f := range o.Fills {
+			if !f.Path.HasPrefix(item) {
+				fills = append(fills, f)
+			}
+		}
+		var clear []core.Path
+		for _, p := range o.Clear {
+			if !p.HasPrefix(item) {
+				clear = append(clear, p)
+			}
+		}
+		if wrote && len(fills) == 0 && len(clear) == 0 && o.RemoveItem == "" {
+			continue
+		}
+		o.Fills, o.Clear = fills, clear
+		out = append(out, o)
+		writes = writes || wrote
+	}
+	if !writes {
+		return nil
+	}
+	return out
+}
+
+// questionRemovesItem reports whether an option of q removes an item.
+func questionRemovesItem(q Question) bool {
+	return slices.ContainsFunc(q.Options, func(o core.QuestionOption) bool { return o.RemoveItem != "" })
+}
+
 // errOptionAlreadyApplied tells that the chosen option would add an item the
 // list already holds.
 var errOptionAlreadyApplied = errors.New("option already applied")
@@ -369,6 +556,14 @@ func optionAlreadyPresent(doc *core.Document, fills []core.Fill) bool {
 		}
 	}
 	return true
+}
+
+// questionWrites reports whether an option of q writes something (values or
+// clears), so that an option that writes nothing is a choice to leave as it is.
+func questionWrites(q Question) bool {
+	return slices.ContainsFunc(q.Options, func(o core.QuestionOption) bool {
+		return len(o.Fills) > 0 || len(o.Clear) > 0
+	})
 }
 
 // questionCreatesItem reports whether an option of q fills a path holding a

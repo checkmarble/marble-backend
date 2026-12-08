@@ -41,7 +41,7 @@ type Candidate struct {
 	Selected bool
 	// AutoAdded and ReachedFrom describe a selected candidate the server added
 	// on its own as a parent of another selected object (the object and link
-	// it was reached through).
+	// it was reached through); it is context, never declared on its own.
 	AutoAdded   bool
 	ReachedFrom *models.SarReachedFrom
 }
