@@ -62,3 +62,21 @@ func TestMarbleJwtRepository_ValidateMarbleToken(t *testing.T) {
 		})
 	}
 }
+
+func TestMarbleJwtRepository_SecondFactorExempt(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+
+	repository := NewJWTRepository("marble", key)
+
+	for _, exempt := range []bool{false, true} {
+		creds := models.Credentials{RoleBindingBundle: models.RoleBindingBundle{SecondFactorExempt: exempt}}
+
+		token, err := repository.EncodeMarbleToken("marble", time.Now().Add(time.Hour), creds)
+		require.NoError(t, err)
+
+		credentials, err := repository.ValidateMarbleToken(token)
+		require.NoError(t, err)
+		assert.Equal(t, exempt, credentials.RoleBindingBundle.SecondFactorExempt)
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/checkmarble/marble-backend/infra"
+	"github.com/checkmarble/marble-backend/mcp"
 	"github.com/checkmarble/marble-backend/models"
 	"github.com/checkmarble/marble-backend/pubapi"
 	pubapiv1 "github.com/checkmarble/marble-backend/pubapi/v1"
@@ -92,6 +93,17 @@ func addRoutes(r *gin.Engine, conf Configuration, uc usecases.Usecases, auth uti
 			auth.AuthedBy(utils.PublicApiKey, utils.ApiKeyAsBearerToken), uc)
 	}
 
+	// Experimental MCP server exposing analytics. Declared on the root router (not the JWT-or-key group below)
+	// so that API keys can be sent as a Bearer token, which is what MCP clients do.
+	// Authentication must stay on the parent group: the feature flag middleware needs the org from the credentials.
+	// The path is on the route, not the group: a group path would make the route "/mcp/" and redirect "/mcp".
+	mcpGroup := r.Group("",
+		auth.AuthedBy(utils.PublicApiKey, utils.ApiKeyAsBearerToken),
+		allowedNetworksGuard.Guard(usecases.AllowedNetworksOther))
+	infra.RouteWithFeatureFlag(mcpGroup, infra.MCP_FEATURE_FLAG, func(sub gin.IRoutes) {
+		sub.POST("/mcp", timeoutMiddleware(conf.AnalyticsTimeout), gin.WrapH(mcp.NewHandler(uc)))
+	})
+
 	// Screening Indexer endpoints
 	{
 		indexerGroup := r.Group("/" + models.ScreeningIndexerKey)
@@ -114,6 +126,14 @@ func addRoutes(r *gin.Engine, conf Configuration, uc usecases.Usecases, auth uti
 	router.GET("/credentials", tom, handleGetCredentials())
 	router.PATCH("/config/usage-tracking", tom, handleUpdateUsageTracking(uc))
 	router.GET("/me/organizations", tom, handleMyOrganizations(uc))
+
+	infra.RouteWithFeatureFlag(router, infra.CUSTOM_ROLES_FEATURE_FLAG, func(r gin.IRoutes) {
+		r.GET("/roles", tom, handleGetRoles(uc))
+		r.POST("/roles", tom, handleCreateRole(uc))
+		r.PUT("/roles/permissions", tom, handleUpdateRolePermissions(uc))
+		r.DELETE("/roles/*slug", tom, handleDeleteRole(uc))
+		r.PUT("/roles/sections", tom, handleUpdateRoleSections(uc))
+	})
 
 	router.GET("/decisions",
 		timeoutMiddleware(conf.DecisionTimeout),
@@ -211,6 +231,7 @@ func addRoutes(r *gin.Engine, conf Configuration, uc usecases.Usecases, auth uti
 		handleEnqueueScreeningHitSuggestion(uc))
 	router.PATCH("/screenings/matches/:id", tom, handleUpdateScreeningMatchStatus(uc))
 	router.POST("/screenings/matches/:id/enrich", tom, handleEnrichScreeningMatch(uc))
+	router.POST("/screenings/matches/:id/comments", tom, handleCreateScreeningMatchComment(uc))
 
 	router.POST("/screenings/searches", tom, handleSaveScreeningManualSearch(uc))
 	router.GET("/screenings/searches", tom, handleListScreeningManualSearch(uc))
@@ -237,6 +258,8 @@ func addRoutes(r *gin.Engine, conf Configuration, uc usecases.Usecases, auth uti
 		handleDeleteContinuousScreeningObject(uc))
 	router.PATCH("/continuous-screenings/matches/:id", tom,
 		handleUpdateContinuousScreeningMatchStatus(uc))
+	router.POST("/continuous-screenings/matches/:id/comments", tom,
+		handleCreateContinuousScreeningMatchComment(uc))
 	// A batch reviews its matches one by one, each in its own transaction, which can outlast the default timeout.
 	router.POST("/continuous-screenings/matches/review", timeoutMiddleware(conf.BatchTimeout),
 		handleReviewContinuousScreeningMatches(uc))
@@ -413,6 +436,10 @@ func addRoutes(r *gin.Engine, conf Configuration, uc usecases.Usecases, auth uti
 	router.POST("/licenses", tom, handleCreateLicense(uc))
 	router.PATCH("/licenses/:license_id", tom, handleUpdateLicense(uc))
 	router.GET("/licenses/:license_id", tom, handleGetLicenseById(uc))
+
+	router.GET("/feature-flags", tom, handleListFeatureFlags(uc))
+	router.GET("/feature-flags/organization", tom, handleListOrganizationFeatureFlags(uc))
+	router.PUT("/feature-flags", tom, handleReplaceFeatureFlags(uc))
 
 	router.GET("/webhooks", tom, handleListWebhooks(uc))
 	router.POST("/webhooks", tom, handleRegisterWebhook(uc))

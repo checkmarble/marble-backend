@@ -3,6 +3,7 @@ package usecases
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/checkmarble/marble-backend/mocks"
 	"github.com/checkmarble/marble-backend/models"
@@ -34,7 +35,11 @@ func (allowOrganizationGrantSecurity) ListUserGrants() error { return nil }
 
 type denyListUserGrantsSecurity struct{ allowOrganizationGrantSecurity }
 
-func (denyListUserGrantsSecurity) ListUserGrants() error { return models.ForbiddenError }
+func (denyListUserGrantsSecurity) ListUserGrants() error  { return models.ForbiddenError }
+func (allowOrganizationGrantSecurity) ManageRoles() error { return nil }
+func (allowOrganizationGrantSecurity) GrantOrganizationRoleBindings([]models.RoleBinding, []models.RoleBinding) error {
+	return nil
+}
 
 var _ security.EnforceSecurityUser = allowOrganizationGrantSecurity{}
 
@@ -74,6 +79,8 @@ func TestUserUseCaseReplaceOrganizationGrant(t *testing.T) {
 			}
 			transactionFactory.On("Transaction", mock.Anything, mock.Anything).Return(nil)
 			if tt.wantError == nil {
+				userRepository.On("ListUserOrganizationRoleBindings", mock.Anything, mock.Anything, targetOrganizationID, userID).
+					Return([]models.RoleBinding{}, nil)
 				userRepository.On("ReplaceUserOrganizationRoleBindings", mock.Anything, mock.Anything, targetOrganizationID, userID,
 					[]models.RoleBinding{models.NewNativeRoleBinding(models.VIEWER), models.NewNativeRoleBinding(models.ANALYST)}).
 					Return(nil)
@@ -81,6 +88,8 @@ func TestUserUseCaseReplaceOrganizationGrant(t *testing.T) {
 
 			usecase := UserUseCase{
 				enforceUserSecurity:    allowOrganizationGrantSecurity{},
+				featureAccessReader:    newRolesFeatureAccessReader(models.Allowed),
+				executorFactory:        newExecutorFactory(),
 				transactionFactory:     transactionFactory,
 				userRepository:         userRepository,
 				organizationRepository: organizationRepository,
@@ -103,6 +112,7 @@ func TestUserUseCaseReplaceOrganizationGrantRefusesPlatformRoles(t *testing.T) {
 	userRepository := &mocks.UserRepository{}
 	usecase := UserUseCase{
 		enforceUserSecurity: allowOrganizationGrantSecurity{},
+		executorFactory:     newExecutorFactory(),
 		userRepository:      userRepository,
 	}
 
@@ -126,12 +136,15 @@ func TestUserUseCaseRevokePlatformUserGrant(t *testing.T) {
 	organizationRepository.On("GetOrganizationById", mock.Anything, mock.Anything, organizationID).
 		Return(models.Organization{Id: organizationID, TenantId: tenantID}, nil)
 	transactionFactory.On("Transaction", mock.Anything, mock.Anything).Return(nil)
+	userRepository.On("ListUserOrganizationRoleBindings", mock.Anything, mock.Anything, organizationID, userID).
+		Return(models.NativeRoleBindings([]models.Role{models.VIEWER}), nil)
 	// Revoking replaces the user's bindings in the organization with none.
 	userRepository.On("ReplaceUserOrganizationRoleBindings", mock.Anything, mock.Anything, organizationID, userID,
 		mock.MatchedBy(func(bindings []models.RoleBinding) bool { return len(bindings) == 0 })).Return(nil)
 
 	usecase := UserUseCase{
 		enforceUserSecurity:    allowOrganizationGrantSecurity{},
+		executorFactory:        newExecutorFactory(),
 		transactionFactory:     transactionFactory,
 		userRepository:         userRepository,
 		organizationRepository: organizationRepository,
@@ -156,6 +169,7 @@ func TestUserUseCaseRevokeOrganizationGrantRejectsOrganizationOutsideRouteTenant
 
 	usecase := UserUseCase{
 		enforceUserSecurity:    allowOrganizationGrantSecurity{},
+		executorFactory:        newExecutorFactory(),
 		transactionFactory:     transactionFactory,
 		userRepository:         userRepository,
 		organizationRepository: organizationRepository,
@@ -315,6 +329,155 @@ func TestUserUseCaseListGrantsOfUsers(t *testing.T) {
 		require.ErrorIs(t, err, models.ForbiddenError)
 		grantRepository.AssertNotCalled(t, "ListOrganizationGrantsByUser", mock.Anything, mock.Anything, mock.Anything)
 	})
+}
+
+func TestUserUseCaseReplaceOrganizationGrantResolvesCustomRolesInTargetOrganization(t *testing.T) {
+	t.Setenv("ENABLE_CUSTOM_ROLES", "all")
+
+	userID := uuid.NewString()
+	homeOrganizationID := uuid.New()
+	targetOrganizationID := uuid.New()
+	tenantID := uuid.New()
+	customRoleId := uuid.New()
+
+	transactionFactory := &mocks.TransactionFactory{TxMock: &mocks.Transaction{}}
+	userRepository := &mocks.UserRepository{}
+	organizationRepository := &mocks.OrganizationRepository{}
+
+	// The slug is looked up in the organization the binding is granted in, not
+	// in the user's home organization.
+	userRepository.On("GetRoleBySlug", mock.Anything, mock.Anything, targetOrganizationID, models.Role("org/reviewer")).
+		Return(models.RbacRole{Id: customRoleId, Permissions: []models.Permission{models.CASE_READ_WRITE}}, nil)
+	userRepository.On("UserById", mock.Anything, mock.Anything, userID).
+		Return(models.User{OrganizationId: homeOrganizationID}, nil)
+	organizationRepository.On("GetOrganizationById", mock.Anything, mock.Anything, targetOrganizationID).
+		Return(models.Organization{Id: targetOrganizationID, TenantId: tenantID}, nil)
+	organizationRepository.On("GetOrganizationById", mock.Anything, mock.Anything, homeOrganizationID).
+		Return(models.Organization{Id: homeOrganizationID, TenantId: tenantID}, nil)
+	transactionFactory.On("Transaction", mock.Anything, mock.Anything).Return(nil)
+	userRepository.On("ListUserOrganizationRoleBindings", mock.Anything, mock.Anything, targetOrganizationID, userID).
+		Return([]models.RoleBinding{}, nil)
+	userRepository.On("ReplaceUserOrganizationRoleBindings", mock.Anything, mock.Anything, targetOrganizationID, userID,
+		[]models.RoleBinding{{
+			Role:         "org/reviewer",
+			CustomRoleId: &customRoleId,
+			Permissions:  []models.Permission{models.CASE_READ_WRITE},
+		}}).Return(nil)
+
+	usecase := UserUseCase{
+		enforceUserSecurity:    allowOrganizationGrantSecurity{},
+		featureAccessReader:    newRolesFeatureAccessReader(models.Allowed),
+		executorFactory:        newExecutorFactory(),
+		transactionFactory:     transactionFactory,
+		userRepository:         userRepository,
+		organizationRepository: organizationRepository,
+	}
+
+	require.NoError(t, usecase.ReplaceOrganizationGrant(context.Background(), userID, tenantID, targetOrganizationID,
+		[]models.RoleBinding{{Role: "org/reviewer"}}))
+	userRepository.AssertExpectations(t)
+}
+
+func TestUserUseCaseReplaceOrganizationGrantRequiresRolesFeatureForCustomRoles(t *testing.T) {
+	t.Setenv("ENABLE_CUSTOM_ROLES", "all")
+
+	userID := uuid.NewString()
+	organizationID := uuid.New()
+	tenantID := uuid.New()
+
+	transactionFactory := &mocks.TransactionFactory{TxMock: &mocks.Transaction{}}
+	userRepository := &mocks.UserRepository{}
+	organizationRepository := &mocks.OrganizationRepository{}
+
+	userRepository.On("GetRoleBySlug", mock.Anything, mock.Anything, organizationID, models.Role("org/reviewer")).
+		Return(models.RbacRole{Id: uuid.New()}, nil)
+	userRepository.On("UserById", mock.Anything, mock.Anything, userID).
+		Return(models.User{OrganizationId: organizationID}, nil)
+	organizationRepository.On("GetOrganizationById", mock.Anything, mock.Anything, organizationID).
+		Return(models.Organization{Id: organizationID, TenantId: tenantID}, nil)
+	transactionFactory.On("Transaction", mock.Anything, mock.Anything).Return(nil)
+
+	usecase := UserUseCase{
+		enforceUserSecurity:    allowOrganizationGrantSecurity{},
+		featureAccessReader:    newRolesFeatureAccessReader(models.Restricted),
+		executorFactory:        newExecutorFactory(),
+		transactionFactory:     transactionFactory,
+		userRepository:         userRepository,
+		organizationRepository: organizationRepository,
+	}
+
+	err := usecase.ReplaceOrganizationGrant(context.Background(), userID, tenantID, organizationID,
+		[]models.RoleBinding{{Role: "org/reviewer"}})
+	require.ErrorIs(t, err, models.ForbiddenError)
+	userRepository.AssertNotCalled(t, "ReplaceUserOrganizationRoleBindings", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+}
+
+func TestUserUseCaseUpdateUserChecksRolesFeatureOnlyForOrganizationUsers(t *testing.T) {
+	t.Setenv("ENABLE_ROLE_BINDING_CAVEATS", "all")
+
+	notAfter := time.Now().Add(time.Hour)
+
+	for _, tt := range []struct {
+		name         string
+		organization uuid.UUID
+		access       models.FeatureAccess
+		wantError    error
+	}{
+		{name: "platform user", organization: uuid.Nil, access: models.Restricted},
+		{name: "organization user", organization: uuid.New(), access: models.Restricted, wantError: models.ForbiddenError},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			userID := uuid.NewString()
+			bindings := []models.RoleBinding{{
+				Role:       models.MARBLE_ADMIN,
+				Conditions: models.RoleBindingConditions{NotAfter: &notAfter},
+			}}
+			user := models.User{UserId: models.UserId(userID), OrganizationId: tt.organization}
+
+			userRepository := new(mocks.UserRepository)
+			transactionFactory := &mocks.TransactionFactory{TxMock: new(mocks.Transaction)}
+			featureAccessReader := newRolesFeatureAccessReader(tt.access)
+
+			transactionFactory.On("Transaction", mock.Anything, mock.Anything).Return(nil)
+			userRepository.On("UserById", mock.Anything, mock.Anything, userID).Return(user, nil)
+			userRepository.On("UpdateUser", mock.Anything, mock.Anything, mock.Anything).Return(nil)
+
+			usecase := UserUseCase{
+				enforceUserSecurity: allowOrganizationGrantSecurity{},
+				executorFactory:     newExecutorFactory(),
+				transactionFactory:  transactionFactory,
+				userRepository:      userRepository,
+				featureAccessReader: featureAccessReader,
+			}
+
+			_, err := usecase.UpdateUser(context.Background(), models.UpdateUser{UserId: userID, RoleBindings: &bindings})
+
+			if tt.wantError != nil {
+				require.ErrorIs(t, err, tt.wantError)
+				userRepository.AssertNotCalled(t, "UpdateUser", mock.Anything, mock.Anything, mock.Anything)
+				return
+			}
+
+			require.NoError(t, err)
+			featureAccessReader.AssertNotCalled(t, "GetOrganizationFeatureAccess", mock.Anything, mock.Anything, mock.Anything)
+			userRepository.AssertCalled(t, "UpdateUser", mock.Anything, mock.Anything, mock.Anything)
+		})
+	}
+}
+
+func newRolesFeatureAccessReader(access models.FeatureAccess) *mocks.FeatureAccessReader {
+	featureAccessReader := new(mocks.FeatureAccessReader)
+	featureAccessReader.On("GetOrganizationFeatureAccess", mock.Anything, mock.Anything, (*models.UserId)(nil)).
+		Return(models.OrganizationFeatureAccess{Roles: access}, nil)
+
+	return featureAccessReader
+}
+
+func newExecutorFactory() *mocks.ExecutorFactory {
+	executorFactory := new(mocks.ExecutorFactory)
+	executorFactory.On("NewExecutor").Return(new(mocks.Executor))
+
+	return executorFactory
 }
 
 var _ repositories.GrantRepository = (*mocks.GrantRepository)(nil)

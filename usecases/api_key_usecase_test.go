@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"testing"
+	"time"
 
 	"github.com/cockroachdb/errors"
 	"github.com/google/uuid"
@@ -16,12 +17,13 @@ import (
 
 type ApiKeyUsecaseTestSuite struct {
 	suite.Suite
-	enforceSecurity    *mocks.EnforceSecurity
-	transaction        *mocks.Executor
-	executorFactory    *mocks.ExecutorFactory
-	tx                 *mocks.Transaction
-	transactionFactory *mocks.TransactionFactory
-	apiKeyRepository   *mocks.ApiKeyRepository
+	enforceSecurity     *mocks.EnforceSecurity
+	transaction         *mocks.Executor
+	executorFactory     *mocks.ExecutorFactory
+	tx                  *mocks.Transaction
+	transactionFactory  *mocks.TransactionFactory
+	apiKeyRepository    *mocks.ApiKeyRepository
+	featureAccessReader *mocks.FeatureAccessReader
 
 	organizationId  uuid.UUID
 	repositoryError error
@@ -31,6 +33,7 @@ type ApiKeyUsecaseTestSuite struct {
 func (suite *ApiKeyUsecaseTestSuite) SetupTest() {
 	suite.enforceSecurity = new(mocks.EnforceSecurity)
 	suite.apiKeyRepository = new(mocks.ApiKeyRepository)
+	suite.featureAccessReader = newRolesFeatureAccessReader(models.Allowed)
 	suite.transaction = new(mocks.Executor)
 	suite.executorFactory = new(mocks.ExecutorFactory)
 	suite.tx = new(mocks.Transaction)
@@ -44,10 +47,11 @@ func (suite *ApiKeyUsecaseTestSuite) SetupTest() {
 
 func (suite *ApiKeyUsecaseTestSuite) makeUsecase() *ApiKeyUseCase {
 	return &ApiKeyUseCase{
-		apiKeyRepository:   suite.apiKeyRepository,
-		enforceSecurity:    suite.enforceSecurity,
-		executorFactory:    suite.executorFactory,
-		transactionFactory: suite.transactionFactory,
+		apiKeyRepository:    suite.apiKeyRepository,
+		enforceSecurity:     suite.enforceSecurity,
+		executorFactory:     suite.executorFactory,
+		transactionFactory:  suite.transactionFactory,
+		featureAccessReader: suite.featureAccessReader,
 	}
 }
 
@@ -67,6 +71,7 @@ func (suite *ApiKeyUsecaseTestSuite) Test_CreateApiKey_nominal() {
 	}
 	suite.transactionFactory.On("Transaction", ctx, mock.Anything).Return(nil)
 	suite.enforceSecurity.On("CreateApiKey", suite.organizationId).Return(nil)
+	suite.enforceSecurity.On("GrantRoleBindings", mock.Anything).Return(nil)
 	suite.apiKeyRepository.On(
 		"CreateApiKey",
 		suite.tx,
@@ -80,6 +85,51 @@ func (suite *ApiKeyUsecaseTestSuite) Test_CreateApiKey_nominal() {
 	suite.Equal(64, len(createdApiKey.Key))
 	hash := sha256.Sum256([]byte(createdApiKey.Key))
 	suite.Equal(createdApiKey.Hash, hash[:])
+	suite.AssertExpectations()
+}
+
+func (suite *ApiKeyUsecaseTestSuite) Test_CreateApiKey_resolves_custom_role_slug() {
+	suite.T().Setenv("ENABLE_CUSTOM_ROLES", "all")
+
+	ctx := context.Background()
+	slug := models.Role("org/custom.name")
+	role := models.RbacRole{
+		Id:          uuid.New(),
+		OrgId:       suite.organizationId,
+		Slug:        string(slug),
+		Permissions: []models.Permission{models.CASE_READ_WRITE},
+	}
+	input := models.CreateApiKeyInput{
+		OrganizationId: suite.organizationId,
+		Description:    "test key",
+		RoleBindings:   []models.RoleBinding{{Role: slug}},
+	}
+
+	suite.executorFactory.On("NewExecutor").Return(suite.transaction).Once()
+	suite.transactionFactory.On("Transaction", ctx, mock.Anything).Return(nil)
+	suite.enforceSecurity.On("CreateApiKey", suite.organizationId).Return(nil)
+	suite.apiKeyRepository.
+		On("GetRoleBySlug", ctx, suite.transaction, suite.organizationId, slug).
+		Return(role, nil)
+	suite.enforceSecurity.
+		On("GrantRoleBindings", mock.MatchedBy(func(bindings []models.RoleBinding) bool {
+			return len(bindings) == 1 && suite.Equal(role.Permissions, bindings[0].Permissions)
+		})).
+		Return(nil)
+	suite.apiKeyRepository.
+		On("CreateApiKey", suite.tx, mock.MatchedBy(func(apiKey models.ApiKey) bool {
+			binding := apiKey.RoleBindings[0]
+			return binding.Role == slug &&
+				binding.CustomRoleId != nil && *binding.CustomRoleId == role.Id &&
+				suite.Equal(role.Permissions, binding.Permissions)
+		})).
+		Return(nil)
+
+	createdApiKey, err := suite.makeUsecase().CreateApiKey(ctx, input)
+
+	suite.NoError(err)
+	suite.Equal(slug, createdApiKey.RoleBindings[0].Role)
+	suite.Equal(role.Id, *createdApiKey.RoleBindings[0].CustomRoleId)
 	suite.AssertExpectations()
 }
 
@@ -121,6 +171,7 @@ func (suite *ApiKeyUsecaseTestSuite) Test_CreateApiKey_repository_error() {
 	}
 	suite.transactionFactory.On("Transaction", ctx, mock.Anything).Return(nil)
 	suite.enforceSecurity.On("CreateApiKey", suite.organizationId).Return(nil)
+	suite.enforceSecurity.On("GrantRoleBindings", mock.Anything).Return(nil)
 	suite.apiKeyRepository.On("CreateApiKey", suite.tx,
 		mock.AnythingOfType("models.ApiKey")).Return(suite.repositoryError)
 
@@ -128,6 +179,92 @@ func (suite *ApiKeyUsecaseTestSuite) Test_CreateApiKey_repository_error() {
 
 	suite.ErrorIs(err, suite.repositoryError)
 
+	suite.AssertExpectations()
+}
+
+func (suite *ApiKeyUsecaseTestSuite) Test_CreateApiKey_cannot_grant_custom_role() {
+	suite.T().Setenv("ENABLE_CUSTOM_ROLES", "all")
+
+	ctx := context.Background()
+	slug := models.Role("org/custom.name")
+	role := models.RbacRole{
+		Id:          uuid.New(),
+		OrgId:       suite.organizationId,
+		Slug:        string(slug),
+		Permissions: []models.Permission{models.DATA_MODEL_WRITE},
+	}
+	input := models.CreateApiKeyInput{
+		OrganizationId: suite.organizationId,
+		Description:    "test key",
+		RoleBindings:   []models.RoleBinding{{Role: slug}},
+	}
+
+	suite.executorFactory.On("NewExecutor").Return(suite.transaction)
+	suite.enforceSecurity.On("CreateApiKey", suite.organizationId).Return(nil)
+	suite.apiKeyRepository.
+		On("GetRoleBySlug", ctx, suite.transaction, suite.organizationId, slug).
+		Return(role, nil)
+	suite.enforceSecurity.On("GrantRoleBindings", mock.Anything).Return(suite.securityError)
+
+	_, err := suite.makeUsecase().CreateApiKey(ctx, input)
+
+	suite.ErrorIs(err, suite.securityError)
+	suite.apiKeyRepository.AssertNotCalled(suite.T(), "CreateApiKey", mock.Anything, mock.Anything)
+	suite.AssertExpectations()
+}
+
+func (suite *ApiKeyUsecaseTestSuite) Test_CreateApiKey_rejects_custom_role_without_feature_flag() {
+	suite.T().Setenv("ENABLE_CUSTOM_ROLES", "")
+
+	input := models.CreateApiKeyInput{
+		OrganizationId: suite.organizationId,
+		Description:    "test key",
+		RoleBindings:   []models.RoleBinding{{Role: models.Role("org/custom.name")}},
+	}
+
+	suite.enforceSecurity.On("CreateApiKey", suite.organizationId).Return(nil)
+
+	_, err := suite.makeUsecase().CreateApiKey(context.Background(), input)
+
+	suite.ErrorIs(err, models.BadParameterError)
+	suite.AssertExpectations()
+}
+
+func (suite *ApiKeyUsecaseTestSuite) TestCreateApiKey_custom_role_requires_roles_license() {
+	ctx := context.Background()
+	input := models.CreateApiKeyInput{
+		OrganizationId: suite.organizationId,
+		Description:    "test key",
+		RoleBindings:   []models.RoleBinding{{Role: "org/custom.name"}},
+	}
+	suite.featureAccessReader = newRolesFeatureAccessReader(models.Restricted)
+
+	suite.enforceSecurity.On("CreateApiKey", suite.organizationId).Return(nil)
+
+	_, err := suite.makeUsecase().CreateApiKey(ctx, input)
+
+	suite.ErrorIs(err, models.ForbiddenError)
+	suite.apiKeyRepository.AssertNotCalled(suite.T(), "GetRoleBySlug", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+	suite.apiKeyRepository.AssertNotCalled(suite.T(), "CreateApiKey", mock.Anything, mock.Anything)
+	suite.AssertExpectations()
+}
+
+func (suite *ApiKeyUsecaseTestSuite) Test_CreateApiKey_rejects_conditions_without_feature_flag() {
+	notAfter := time.Now().Add(time.Hour)
+	input := models.CreateApiKeyInput{
+		OrganizationId: suite.organizationId,
+		Description:    "test key",
+		RoleBindings: []models.RoleBinding{{
+			Role:       models.API_CLIENT,
+			Conditions: models.RoleBindingConditions{NotAfter: &notAfter},
+		}},
+	}
+
+	suite.enforceSecurity.On("CreateApiKey", suite.organizationId).Return(nil)
+
+	_, err := suite.makeUsecase().CreateApiKey(context.Background(), input)
+
+	suite.ErrorIs(err, models.BadParameterError)
 	suite.AssertExpectations()
 }
 

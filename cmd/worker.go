@@ -259,7 +259,6 @@ func RunTaskQueue(apiVersion string, only, onlyArgs string) error {
 		repositories.WithClientDbConfig(clientDbConfig),
 		repositories.WithTracerProvider(telemetryRessources.TracerProvider),
 		repositories.WithOpenSanctions(openSanctionsConfig),
-		repositories.WithCache(utils.GetEnv("CACHE_ENABLED", false)),
 		repositories.WithLagoConfig(lagoConfig),
 	)
 
@@ -271,6 +270,8 @@ func RunTaskQueue(apiVersion string, only, onlyArgs string) error {
 		return errors.Wrap(err, "failed to get deployment ID from Marble DB")
 	}
 	license := infra.VerifyLicense(licenseConfig, deploymentMetadata.Value)
+
+	LoadFeatureFlags(ctx, repositories)
 
 	// Start the task queue workers
 	workers := river.NewWorkers()

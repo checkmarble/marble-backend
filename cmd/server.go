@@ -368,7 +368,6 @@ func RunServer(config CompiledConfig, mode api.ServerMode) error {
 		repositories.WithTracerProvider(telemetryRessources.TracerProvider),
 		repositories.WithRiverClient(riverClient),
 		repositories.WithBigQueryInfra(bigQueryInfra),
-		repositories.WithCache(utils.GetEnv("CACHE_ENABLED", false)),
 		repositories.WithSimilarityThreshold(serverConfig.similarityThreshold),
 		repositories.WithLagoConfig(lagoConfig),
 		repositories.WithOIDCSecretsKeeper(oidcSecretsKeeper),
@@ -382,6 +381,8 @@ func RunServer(config CompiledConfig, mode api.ServerMode) error {
 		return errors.Wrap(err, "failed to get deployment ID from Marble DB")
 	}
 	license := infra.VerifyLicense(licenseConfig, deploymentMetadata.Value)
+
+	LoadFeatureFlags(ctx, repositories)
 
 	if (apiConfig.TokenProviders.Has(auth.TokenProviderOidc) || tenantOIDCEnabled) && !license.Sso {
 		if !apiConfig.TokenProviders.Has(auth.TokenProviderFirebase) {

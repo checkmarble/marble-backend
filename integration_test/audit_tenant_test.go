@@ -112,7 +112,7 @@ func TestTenantOIDCRepositoryGeneratesStableV7ID(t *testing.T) {
 		_, _ = pgPool.Exec(context.Background(), "DELETE FROM tenant_oidc_configurations WHERE tenant_id = $1", tenantID)
 		_, _ = pgPool.Exec(context.Background(), "DELETE FROM tenants WHERE id = $1", tenantID)
 	})
-	repo := repositories.NewMarbleDbRepository(false, 0, auditTestKeeper{})
+	repo := repositories.NewMarbleDbRepository(0, auditTestKeeper{})
 	exec := testUsecases.NewExecutorFactory().NewExecutor()
 	config := models.TenantOIDCConfiguration{TenantId: tenantID, Issuer: "https://id.example.test", ClientId: "client", ClientSecret: "secret", Scopes: []string{"openid"}}
 	require.NoError(t, repo.UpsertTenantOIDCConfiguration(t.Context(), exec, config))

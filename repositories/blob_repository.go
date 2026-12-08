@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -372,6 +373,111 @@ func (repository *blobRepository) GetContentType(ctx context.Context, bucketUrl,
 	return mime.String()
 }
 
+// publicCloudSuffixes are host suffixes of public cloud storage providers.
+// A bare endpoint under one of these would allow any bucket on that provider
+// in the CSP, so it must never be used unscoped.
+var publicCloudSuffixes = []string{
+	".amazonaws.com",
+	".storage.googleapis.com",
+	"storage.googleapis.com",
+	".blob.core.windows.net",
+	".digitaloceanspaces.com",
+	".backblazeb2.com",
+	".cloudflarestorage.com",
+}
+
+func isPublicCloudHost(host string) bool {
+	host = strings.ToLower(host)
+	host = strings.Split(host, ":")[0] // strip port
+	for _, suffix := range publicCloudSuffixes {
+		if strings.HasSuffix(host, suffix) {
+			return true
+		}
+	}
+	return false
+}
+
+// azureServiceEndpoint resolves the Azure Blob service endpoint for a bucket
+// URL the same way gocloud's azblob URLOpener does: account from the
+// storage_account query param, else AZURE_STORAGE_ACCOUNT, else AccountName in
+// the connection string; domain and protocol from query params, else env, else
+// connection-string EndpointSuffix / DefaultEndpointsProtocol, else defaults.
+// Returns e.g. "https://myaccount.blob.core.windows.net", or "" when the
+// account cannot be resolved (e.g. DefaultAzureCredential) — callers must
+// treat that as "no CSP entry" (fail closed).
+func azureServiceEndpoint(u *url.URL) string {
+	q := u.Query()
+	account := q.Get("storage_account")
+	protocol := q.Get("protocol")
+	domain := q.Get("domain")
+	// Env defaults first; a present query param (including "false") overrides.
+	isCDN, _ := strconv.ParseBool(os.Getenv("AZURE_STORAGE_IS_CDN"))
+	isLocalEmulator, _ := strconv.ParseBool(os.Getenv("AZURE_STORAGE_IS_LOCAL_EMULATOR"))
+	if v := q.Get("cdn"); v != "" {
+		isCDN, _ = strconv.ParseBool(v)
+	}
+	if v := q.Get("localemu"); v != "" {
+		isLocalEmulator, _ = strconv.ParseBool(v)
+	}
+
+	if account == "" {
+		account = os.Getenv("AZURE_STORAGE_ACCOUNT")
+	}
+	if protocol == "" {
+		protocol = os.Getenv("AZURE_STORAGE_PROTOCOL")
+	}
+	if domain == "" {
+		domain = os.Getenv("AZURE_STORAGE_DOMAIN")
+	}
+
+	// The connection string can also carry AccountName, DefaultEndpointsProtocol
+	// and EndpointSuffix.
+	for _, envVar := range []string{"AZURE_STORAGE_CONNECTION_STRING", "AZURE_STORAGEBLOB_CONNECTIONSTRING"} {
+		cs := os.Getenv(envVar)
+		if cs == "" {
+			continue
+		}
+		for _, kv := range strings.Split(cs, ";") {
+			parts := strings.SplitN(kv, "=", 2)
+			if len(parts) != 2 {
+				continue
+			}
+			key, val := strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1])
+			switch {
+			case account == "" && strings.EqualFold(key, "AccountName"):
+				account = val
+			case protocol == "" && strings.EqualFold(key, "DefaultEndpointsProtocol"):
+				protocol = val
+			case domain == "" && strings.EqualFold(key, "EndpointSuffix"):
+				domain = val
+			}
+		}
+	}
+
+	if account == "" {
+		// Account not derivable from the URL or env (e.g. DefaultAzureCredential
+		// via managed identity): fail closed, no CSP entry.
+		return ""
+	}
+	if domain == "" {
+		domain = "blob.core.windows.net"
+	}
+	if protocol == "" {
+		protocol = "https"
+	}
+
+	// Local emulator / localhost: path-style, account in the path. Trailing
+	// slash so the CSP source prefix-matches paths beneath the account.
+	if isLocalEmulator || strings.HasPrefix(domain, "localhost") || strings.HasPrefix(domain, "127.0.0.1") {
+		return fmt.Sprintf("%s://%s/%s/", protocol, domain, account)
+	}
+	// CDN: the service URL has no account part.
+	if isCDN {
+		return fmt.Sprintf("%s://%s", protocol, domain)
+	}
+	return fmt.Sprintf("%s://%s.%s", protocol, account, domain)
+}
+
 func (repository *blobRepository) ExtractHost(bucketUrl string) []string {
 	u, err := url.Parse(bucketUrl)
 	if err != nil {
@@ -380,16 +486,52 @@ func (repository *blobRepository) ExtractHost(bucketUrl string) []string {
 
 	switch u.Scheme {
 	case "gs", "gcs":
-		return []string{"https://storage.googleapis.com"}
+		// Scope the CSP source to this specific bucket, not the whole host:
+		// a bare storage.googleapis.com would let any public GCS bucket receive
+		// image requests from the app (data exfiltration channel). Signed URLs
+		// are served both path-style and virtual-hosted style.
+		bucket := u.Host
+		// Trailing slash on the path so the source prefix-matches under both
+		// CSP2 and CSP3 path-matching rules.
+		return []string{
+			"https://storage.googleapis.com/" + bucket + "/",
+			"https://" + bucket + ".storage.googleapis.com",
+		}
 	case "azblob":
-		return []string{"https://*.blob.core.windows.net"}
+		// Scope to the specific storage account instead of all of Azure Blob.
+		// Note: in azblob:// URLs the host is the *container*; the account and
+		// domain come from query params / env, mirroring gocloud's URLOpener.
+		// Empty endpoint = unresolvable account: fail closed with no entry.
+		if endpoint := azureServiceEndpoint(u); endpoint != "" {
+			return []string{endpoint}
+		}
+		return nil
 	case "s3":
 		endpoint := u.Query().Get("endpoint")
 		if ep := os.Getenv("AWS_ENDPOINT_URL"); endpoint == "" && ep != "" {
 			endpoint = ep
 		}
 		if endpoint != "" {
-			return []string{endpoint}
+			// An explicit endpoint is not necessarily self-hosted: it can be a
+			// public cloud endpoint (e.g. a regional S3 URL). Always scope to the
+			// bucket (path-style and virtual-hosted); only keep the bare endpoint
+			// for endpoints that are clearly not a public cloud host.
+			// Join endpoint path and bucket with exactly one separator.
+			hosts := []string{strings.TrimSuffix(endpoint, "/") + "/" + u.Host + "/"}
+			ep, err := url.Parse(endpoint)
+			if err == nil && ep.Host == "" && !strings.Contains(endpoint, "://") {
+				// scheme-less endpoint ("local.lan:3000"): parse as host
+				ep, _ = url.Parse("//" + endpoint)
+			}
+			if err == nil && ep != nil && ep.Host != "" {
+				if ep.Scheme != "" {
+					hosts = append(hosts, fmt.Sprintf("%s://%s.%s", ep.Scheme, u.Host, ep.Host))
+				}
+				if !isPublicCloudHost(ep.Host) {
+					hosts = append([]string{endpoint}, hosts...)
+				}
+			}
+			return hosts
 		}
 
 		region := u.Query().Get("region")
@@ -399,11 +541,23 @@ func (repository *blobRepository) ExtractHost(bucketUrl string) []string {
 		if r := os.Getenv("AWS_DEFAULT_REGION"); region == "" && r != "" {
 			region = r
 		}
+		// Scope to this specific bucket (path-style and virtual-hosted forms),
+		// never the whole s3.amazonaws.com host: any public S3 bucket could
+		// otherwise receive image requests from the app.
+		bucket := u.Host
 		if region != "" {
-			return []string{"https://s3.amazonaws.com", fmt.Sprintf("https://s3.%s.amazonaws.com", region)}
+			return []string{
+				"https://s3.amazonaws.com/" + bucket + "/",
+				"https://" + bucket + ".s3.amazonaws.com",
+				fmt.Sprintf("https://s3.%s.amazonaws.com/%s/", region, bucket),
+				fmt.Sprintf("https://%s.s3.%s.amazonaws.com", bucket, region),
+			}
 		}
 
-		return []string{"https://s3.amazonaws.com"}
+		return []string{
+			"https://s3.amazonaws.com/" + bucket + "/",
+			"https://" + bucket + ".s3.amazonaws.com",
+		}
 	}
 
 	return nil

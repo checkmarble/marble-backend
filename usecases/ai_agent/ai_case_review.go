@@ -825,6 +825,10 @@ func (uc *AiAgentUsecase) CreateCaseReviewSync(
 		if err != nil {
 			return nil, errors.Wrap(err, "could not get case review")
 		}
+		// The prompt includes untrusted, potentially attacker-controlled content
+		// (ingested data, web enrichment). Strip markdown image syntax so a prompt
+		// injection cannot make the UI issue requests to arbitrary URLs.
+		caseReview.CaseReview = SanitizeLLMMarkdown(caseReview.CaseReview)
 
 		// any incorrect proofs are logged but otherwise ignored
 		validProofs := make([]proof, 0, len(caseReview.Proofs))
@@ -938,6 +942,10 @@ func (uc *AiAgentUsecase) CreateCaseReviewSync(
 		logger.DebugContext(ctx, "Custom format", "response", finalOutput)
 	}
 
+	// The custom-format step is another LLM call whose input contains untrusted
+	// content: sanitize its output as well, so both branches are covered.
+	finalOutput = SanitizeLLMMarkdown(finalOutput)
+
 	// Translate the at-a-glance summary to the organization's language, mirroring the report's
 	// language step above (but never the structure instruction, which does not apply to a
 	// two-sentence summary). Left nil if no summary was generated (older prompts, or a model
@@ -964,6 +972,8 @@ func (uc *AiAgentUsecase) CreateCaseReviewSync(
 			logger.DebugContext(ctx, "Summary translation", "response", summary)
 		}
 	}
+	// The summary is also LLM output; strip markdown image syntax from it too.
+	summary = SanitizeLLMMarkdown(summary)
 	var summaryPtr *string
 	if strings.TrimSpace(summary) != "" {
 		summaryPtr = &summary
@@ -976,7 +986,8 @@ func (uc *AiAgentUsecase) CreateCaseReviewSync(
 			Id:     proof.Id,
 			Type:   proof.Type,
 			Origin: proof.Origin,
-			Reason: proof.Reason,
+			// LLM-generated free text: strip markdown image syntax.
+			Reason: SanitizeLLMMarkdown(proof.Reason),
 		}
 	}
 	var pivotEnrichments *agent_dto.KYCEnrichmentResultsDto
@@ -1015,9 +1026,10 @@ func (uc *AiAgentUsecase) CreateCaseReviewSync(
 		}, nil
 	}
 	return agent_dto.CaseReviewV1{
-		Ok:               false,
-		Output:           finalOutput,
-		SanityCheck:      caseReviewContext.SanityCheck.Justification,
+		Ok:     false,
+		Output: finalOutput,
+		// LLM-generated free text from the sanity check: strip image syntax too.
+		SanityCheck:      SanitizeLLMMarkdown(caseReviewContext.SanityCheck.Justification),
 		Summary:          summaryPtr,
 		Proofs:           proofs,
 		PivotEnrichments: pivotEnrichments,
@@ -1100,7 +1112,7 @@ func (uc *AiAgentUsecase) getCaseDataWithPermissions(ctx context.Context, caseId
 			break
 		}
 		iteration, err := uc.repository.GetScenarioIteration(ctx, exec,
-			decision.Decision.ScenarioIterationId.String(), true)
+			decision.Decision.ScenarioIterationId.String())
 		if err != nil {
 			return caseData{}, casePivotDataByPivot{}, errors.Wrapf(err,
 				"could not retrieve scenario for decision %s", decision.DecisionId)
@@ -1211,7 +1223,7 @@ func (uc *AiAgentUsecase) getCaseDataWithPermissions(ctx context.Context, caseId
 				decisions,
 				tags, inboxes, users,
 				func(scenarioIterationId string) (models.ScenarioIteration, error) {
-					return uc.repository.GetScenarioIteration(ctx, exec, scenarioIterationId, true)
+					return uc.repository.GetScenarioIteration(ctx, exec, scenarioIterationId)
 				},
 			)
 			if err != nil {

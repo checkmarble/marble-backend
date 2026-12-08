@@ -38,12 +38,16 @@ func (usecases *UsecasesWithCreds) NewWithRootImpersonatedExecutor(tx repositori
 	executorFactory := executor_factory.NewIdentityExecutorFactory(tx,
 		usecases.Repositories.ExecutorGetter, org)
 
+	bundle := usecases.Credentials.RoleBindingBundle
+	bundle.Location = org.Timezone()
+
 	return &UsecasesWithCreds{
 		Usecases: usecases.Usecases.WithRootExecutor(executorFactory),
 		Credentials: models.Credentials{
-			OrganizationId: org.Id,
-			RoleBindings:   usecases.Credentials.RoleBindings,
-			Permissions:    usecases.Credentials.Permissions,
+			OrganizationId:    org.Id,
+			RoleBindings:      usecases.Credentials.RoleBindings,
+			Permissions:       usecases.Credentials.Permissions,
+			RoleBindingBundle: bundle,
 			ActorIdentity: models.Identity{
 				UserId: user.UserId,
 			},
@@ -506,6 +510,7 @@ func (usecases *UsecasesWithCreds) NewUserUseCase() UserUseCase {
 		grantRepository:        usecases.Repositories.MarbleDbRepository,
 		organizationRepository: usecases.Repositories.MarbleDbRepository,
 		firebaseAdmin:          usecases.firebaseAdmin,
+		featureAccessReader:    usecases.NewFeatureAccessReader(),
 	}
 }
 
@@ -603,7 +608,8 @@ func (usecases *UsecasesWithCreds) NewApiKeyUseCase() ApiKeyUseCase {
 			EnforceSecurity: usecases.NewEnforceSecurity(),
 			Credentials:     usecases.Credentials,
 		},
-		apiKeyRepository: usecases.Repositories.MarbleDbRepository,
+		apiKeyRepository:    usecases.Repositories.MarbleDbRepository,
+		featureAccessReader: usecases.NewFeatureAccessReader(),
 	}
 }
 
@@ -623,6 +629,15 @@ func (usecases *UsecasesWithCreds) NewLicenseUsecase() ProtectedLicenseUseCase {
 		transactionFactory: usecases.NewTransactionFactory(),
 		executorFactory:    usecases.NewExecutorFactory(),
 		licenseRepository:  usecases.Repositories.MarbleDbRepository,
+	}
+}
+
+func (usecases *UsecasesWithCreds) NewFeatureFlagUsecase() FeatureFlagUsecase {
+	return FeatureFlagUsecase{
+		enforceSecurity:    security.NewEnforceSecurity(usecases.Credentials),
+		transactionFactory: usecases.NewTransactionFactory(),
+		executorFactory:    usecases.NewExecutorFactory(),
+		repository:         usecases.Repositories.MarbleDbRepository,
 	}
 }
 

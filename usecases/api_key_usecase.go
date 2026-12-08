@@ -20,19 +20,22 @@ type ApiKeyRepository interface {
 	ListApiKeys(ctx context.Context, exec repositories.Executor, organizationId uuid.UUID) ([]models.ApiKey, error)
 	CreateApiKey(ctx context.Context, tx repositories.Transaction, apiKey models.ApiKey) error
 	SoftDeleteApiKey(ctx context.Context, exec repositories.Executor, apiKeyId string) error
+	GetRoleBySlug(ctx context.Context, exec repositories.Executor, orgId uuid.UUID, slug models.Role) (models.RbacRole, error)
 }
 
 type EnforceSecurityApiKey interface {
 	ReadApiKey(apiKey models.ApiKey) error
 	CreateApiKey(organizationId uuid.UUID) error
+	GrantRoleBindings(bindings []models.RoleBinding) error
 	DeleteApiKey(apiKey models.ApiKey) error
 }
 
 type ApiKeyUseCase struct {
-	executorFactory    executor_factory.ExecutorFactory
-	transactionFactory executor_factory.TransactionFactory
-	enforceSecurity    EnforceSecurityApiKey
-	apiKeyRepository   ApiKeyRepository
+	executorFactory     executor_factory.ExecutorFactory
+	transactionFactory  executor_factory.TransactionFactory
+	enforceSecurity     EnforceSecurityApiKey
+	apiKeyRepository    ApiKeyRepository
+	featureAccessReader OrganizationUsecaseFeatureAccessReader
 }
 
 func (usecase *ApiKeyUseCase) ListApiKeys(ctx context.Context, organizationId uuid.UUID) ([]models.ApiKey, error) {
@@ -60,6 +63,15 @@ func (usecase *ApiKeyUseCase) CreateApiKey(ctx context.Context, input models.Cre
 	if len(input.RoleBindings) == 0 {
 		return models.CreatedApiKey{}, errors.Wrap(models.BadParameterError, "at least one role binding is required")
 	}
+	if models.RequireRolesFeature(input.RoleBindings) {
+		features, err := usecase.featureAccessReader.GetOrganizationFeatureAccess(ctx, input.OrganizationId, nil)
+		if err != nil {
+			return models.CreatedApiKey{}, errors.Wrap(err, "could not check feature access")
+		}
+		if !features.Roles.IsAllowed() {
+			return models.CreatedApiKey{}, errors.Wrap(models.ForbiddenError, "user roles feature is not allowed")
+		}
+	}
 
 	bindings := append([]models.RoleBinding(nil), input.RoleBindings...)
 	for idx := range bindings {
@@ -67,10 +79,43 @@ func (usecase *ApiKeyUseCase) CreateApiKey(ctx context.Context, input models.Cre
 		if binding.Role == "" {
 			return models.CreatedApiKey{}, errors.Wrap(models.BadParameterError, "role binding must reference a role")
 		}
-		if binding.Role != models.API_CLIENT {
-			return models.CreatedApiKey{}, errors.Wrap(models.BadParameterError, "only API_CLIENT is supported as an API key role")
+
+		binding.Conditions = binding.Conditions.Normalize()
+
+		if err := checkRoleBindingFeatureFlags(input.OrganizationId, *binding); err != nil {
+			return models.CreatedApiKey{}, err
 		}
-		binding.Permissions = binding.Role.Permissions()
+		if err := binding.Conditions.Validate(); err != nil {
+			return models.CreatedApiKey{}, err
+		}
+		if !binding.Role.IsCustom() && binding.Role != models.API_CLIENT {
+			return models.CreatedApiKey{}, errors.Wrap(models.BadParameterError, "only API_CLIENT is supported as a native API key role")
+		}
+		if binding.Role.IsCustom() {
+			if !binding.Role.IsValidCustom() {
+				return models.CreatedApiKey{}, errors.Wrap(models.BadParameterError, "invalid custom role slug")
+			}
+			role, err := usecase.apiKeyRepository.GetRoleBySlug(
+				ctx,
+				usecase.executorFactory.NewExecutor(),
+				input.OrganizationId,
+				binding.Role,
+			)
+			if err != nil {
+				return models.CreatedApiKey{}, err
+			}
+			binding.CustomRoleId = &role.Id
+			binding.Permissions = role.Permissions
+			binding.HiddenSections = role.HiddenSections
+		} else {
+			binding.CustomRoleId = nil
+			binding.Permissions = binding.Role.Permissions()
+			binding.HiddenSections = binding.Role.HiddenSections()
+		}
+	}
+
+	if err := usecase.enforceSecurity.GrantRoleBindings(bindings); err != nil {
+		return models.CreatedApiKey{}, err
 	}
 
 	apiKey := models.ApiKey{

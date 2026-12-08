@@ -398,7 +398,7 @@ func (uc *AiAgentUsecase) GenerateAndSaveRuleDescription(ctx context.Context, ru
 		return nil
 	}
 
-	iteration, err := uc.repository.GetScenarioIteration(ctx, exec, rule.ScenarioIterationId, false)
+	iteration, err := uc.repository.GetScenarioIteration(ctx, exec, rule.ScenarioIterationId)
 	if err != nil {
 		return errors.Errorf("error while getting scenario iteration %s: %w", rule.ScenarioIterationId, err)
 	}
@@ -411,8 +411,12 @@ func (uc *AiAgentUsecase) GenerateAndSaveRuleDescription(ctx context.Context, ru
 		return nil
 	}
 
+	// Strip markdown image syntax from the stored description: it is rendered
+	// as markdown in the UI, and the prompt embeds data-model content.
+	sanitizedDescription := SanitizeLLMMarkdown(description.Description)
+
 	return uc.repository.UpdateRule(ctx, exec, models.UpdateRuleInput{
 		Id:            rule.Id,
-		AiDescription: &description.Description,
+		AiDescription: &sanitizedDescription,
 	})
 }

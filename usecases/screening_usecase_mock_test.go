@@ -16,8 +16,26 @@ func (screeningEnforcerMock) ReadDecision(models.Decision) error {
 	return nil
 }
 
+func (screeningEnforcerMock) Permission(models.Permission) error {
+	return nil
+}
+
+func (screeningEnforcerMock) ReadOrganization(uuid.UUID) error {
+	return nil
+}
+
 func (screeningEnforcerMock) ReadOrUpdateCase(models.CaseMetadata, []uuid.UUID) error {
 	return nil
+}
+
+type screeningUserEnforcerMock struct {
+	ScreeningEnforceSecurity
+
+	userId string
+}
+
+func (m screeningUserEnforcerMock) UserId() *string {
+	return &m.userId
 }
 
 type ScreeningCaseUsecaseMock struct {

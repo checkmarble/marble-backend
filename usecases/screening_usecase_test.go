@@ -4,12 +4,14 @@ import (
 	"context"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/checkmarble/marble-backend/models"
 	"github.com/checkmarble/marble-backend/pure_utils"
 	"github.com/checkmarble/marble-backend/repositories"
 	"github.com/checkmarble/marble-backend/repositories/dbmodels"
 	"github.com/checkmarble/marble-backend/usecases/executor_factory"
+	"github.com/checkmarble/marble-backend/usecases/security"
 	"github.com/checkmarble/marble-backend/utils"
 	ops "github.com/go-faker/faker/v4/pkg/options"
 	"github.com/google/uuid"
@@ -34,8 +36,8 @@ func buildScreeningUsecaseMock() (ScreeningUsecase, executor_factory.ExecutorFac
 		organizationRepository:    repoMock,
 		externalRepository:        repoMock,
 		inboxReader:               repoMock,
-		repository:                repositories.NewMarbleDbRepository(false, 0.3),
-		screeningConfigRepository: repositories.NewMarbleDbRepository(false, 0.3),
+		repository:                repositories.NewMarbleDbRepository(0.3),
+		screeningConfigRepository: repositories.NewMarbleDbRepository(0.3),
 		executorFactory:           exec,
 		transactionFactory:        txFac,
 	}
@@ -60,6 +62,8 @@ func TestListScreeningOnDecision(t *testing.T) {
 	for i := range mockComments {
 		mockComments[i].ScreeningMatchId = &matchId
 		mockComments[i].ContinuousScreeningMatchId = nil
+		mockComments[i].TentativeReview = nil
+		mockComments[i].SupersededAt = nil
 		mockCommentsRows[i] = utils.StructToMockRow(mockComments[i])
 	}
 
@@ -86,7 +90,7 @@ func TestListScreeningOnDecision(t *testing.T) {
 	exec.Mock.ExpectQuery(`SELECT .* FROM screening_match_comments WHERE screening_match_id = ANY\(\$1\)`).
 		WithArgs(pgxmock.AnyArg()).
 		WillReturnRows(
-			pgxmock.NewRows([]string{"id", "screening_match_id", "continuous_screening_match_id", "commented_by", "comment", "created_at"}).
+			pgxmock.NewRows([]string{"id", "screening_match_id", "continuous_screening_match_id", "commented_by", "comment", "tentative_review", "superseded_at", "created_at"}).
 				AddRows(mockCommentsRows...),
 		)
 
@@ -189,6 +193,76 @@ func TestUpdateMatchStatus(t *testing.T) {
 	assert.NoError(t, exec.Mock.ExpectationsWereMet())
 }
 
+func mockScreeningMatchRow(status string) []any {
+	_, row := utils.FakeStruct[dbmodels.DBScreeningMatch](
+		ops.WithCustomFieldProvider("Id", func() (interface{}, error) { return "matchid", nil }),
+		ops.WithCustomFieldProvider("ScreeningId", func() (interface{}, error) { return "screening_id", nil }),
+		ops.WithCustomFieldProvider("Status", func() (interface{}, error) { return status, nil }))
+
+	return row
+}
+
+func expectTentativeReviewPrecheck(exec executor_factory.ExecutorFactoryStub) {
+	_, mockScRow := utils.FakeStruct[dbmodels.DBScreeningAndConfig](
+		ops.WithCustomFieldProvider("Id", func() (interface{}, error) { return "screening_id", nil }),
+		ops.WithCustomFieldProvider("IsArchived", func() (interface{}, error) { return false, nil }),
+		ops.WithCustomFieldProvider("Status", func() (interface{}, error) { return "in_review", nil }))
+
+	exec.Mock.ExpectQuery(`SELECT .* FROM screening_matches WHERE id = \$1$`).
+		WithArgs("matchid").
+		WillReturnRows(pgxmock.NewRows(dbmodels.SelectScreeningMatchesColumn).AddRow(mockScreeningMatchRow("pending")...))
+	exec.Mock.ExpectQuery(`SELECT .* FROM screenings AS sc .* WHERE sc.id = \$1`).
+		WithArgs("screening_id").
+		WillReturnRows(pgxmock.NewRows(dbmodels.SelectScreeningAndConfigColumn).AddRow(mockScRow...))
+}
+
+func TestMatchAddComment_TentativeReview(t *testing.T) {
+	uc, exec := buildScreeningUsecaseMock()
+	uc.enforceSecurity = screeningUserEnforcerMock{userId: "userid"}
+
+	expectTentativeReviewPrecheck(exec)
+
+	exec.Mock.ExpectQuery(`SELECT .* FROM screening_matches WHERE id = \$1 FOR NO KEY UPDATE`).
+		WithArgs("matchid").
+		WillReturnRows(pgxmock.NewRows(dbmodels.SelectScreeningMatchesColumn).AddRow(mockScreeningMatchRow("pending")...))
+	exec.Mock.ExpectExec(`UPDATE screening_match_comments SET superseded_at = now\(\) WHERE screening_match_id = \$1`).
+		WithArgs("matchid").
+		WillReturnResult(pgxmock.NewResult("UPDATE", 1))
+	exec.Mock.ExpectQuery(`INSERT INTO screening_match_comments`).
+		WithArgs(pgxmock.AnyArg(), "matchid", models.UserId("userid"), "comment", pgxmock.AnyArg()).
+		WillReturnRows(pgxmock.NewRows(dbmodels.SelectScreeningMatchCommentsColumn).
+			AddRow(uuid.NewString(), utils.Ptr("matchid"), nil, "userid", "comment", []byte(`{"status":"no_hit"}`), nil, time.Now()))
+
+	_, err := uc.MatchAddComment(context.TODO(), "matchid", models.ScreeningMatchComment{
+		MatchId:         "matchid",
+		Comment:         "comment",
+		TentativeReview: &models.ScreeningMatchTentativeReview{Status: "no_hit"},
+	})
+
+	assert.NoError(t, err)
+	assert.NoError(t, exec.Mock.ExpectationsWereMet())
+}
+
+func TestMatchAddComment_TentativeReviewOnMatchReviewedConcurrently(t *testing.T) {
+	uc, exec := buildScreeningUsecaseMock()
+	uc.enforceSecurity = screeningUserEnforcerMock{userId: "userid"}
+
+	expectTentativeReviewPrecheck(exec)
+
+	exec.Mock.ExpectQuery(`SELECT .* FROM screening_matches WHERE id = \$1 FOR NO KEY UPDATE`).
+		WithArgs("matchid").
+		WillReturnRows(pgxmock.NewRows(dbmodels.SelectScreeningMatchesColumn).AddRow(mockScreeningMatchRow("no_hit")...))
+
+	_, err := uc.MatchAddComment(context.TODO(), "matchid", models.ScreeningMatchComment{
+		MatchId:         "matchid",
+		Comment:         "comment",
+		TentativeReview: &models.ScreeningMatchTentativeReview{Status: "confirmed_hit"},
+	})
+
+	assert.ErrorIs(t, err, models.UnprocessableEntityError)
+	assert.NoError(t, exec.Mock.ExpectationsWereMet())
+}
+
 // TestHydrateAndSortMatches checks the in-memory match ordering (status, then descending score)
 // that replaced the SQL `ORDER BY payload->>'score'` once payloads can be offloaded. Offloading
 // is disabled here, so payloads are read straight from the in-memory matches. Two matches per
@@ -225,4 +299,43 @@ func TestHydrateAndSortMatches(t *testing.T) {
 		"no_hit_high", "no_hit_low",
 		"skipped_high", "skipped_low",
 	}, got)
+}
+
+func TestEnforceCanReadOrUpdateCaseApiKey(t *testing.T) {
+	tts := []struct {
+		name        string
+		orgId       uuid.UUID
+		permissions []models.Permission
+		err         error
+	}{
+		{"inbox editor with case write", utils.TextToUUID("orgid"), []models.Permission{models.INBOX_EDITOR, models.CASE_READ_WRITE}, nil},
+		{"inbox editor without case write", utils.TextToUUID("orgid"), []models.Permission{models.INBOX_EDITOR}, models.ForbiddenError},
+		{"inbox editor from another org", utils.TextToUUID("otherorgid"), []models.Permission{models.INBOX_EDITOR, models.CASE_READ_WRITE}, models.ForbiddenError},
+	}
+
+	for _, tt := range tts {
+		t.Run(tt.name, func(t *testing.T) {
+			creds := models.Credentials{
+				ActorIdentity:  models.Identity{ApiKeyId: "apikeyid"},
+				OrganizationId: tt.orgId,
+				RoleBindings:   []models.RoleBinding{{Role: "org/custom", Permissions: tt.permissions}},
+			}
+
+			uc, _ := buildScreeningUsecaseMock()
+			uc.enforceSecurityCase = &security.EnforceSecurityCaseImpl{
+				EnforceSecurity: security.NewEnforceSecurity(creds),
+				Credentials:     creds,
+			}
+
+			ctx := context.WithValue(context.Background(), utils.ContextKeyCredentials, creds)
+
+			_, err := uc.enforceCanReadOrUpdateCase(ctx, utils.TextToUUID("decisionid").String())
+
+			if tt.err == nil {
+				assert.NoError(t, err)
+			} else {
+				assert.ErrorIs(t, err, tt.err)
+			}
+		})
+	}
 }
