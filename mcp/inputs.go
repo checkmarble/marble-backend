@@ -7,6 +7,7 @@ import (
 	"github.com/checkmarble/marble-backend/models"
 	"github.com/checkmarble/marble-backend/models/analytics"
 	"github.com/cockroachdb/errors"
+	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/google/uuid"
 )
 
@@ -53,6 +54,22 @@ type AnalyticsQueryInput struct {
 	ScenarioVersions []int                         `json:"scenario_versions,omitempty" jsonschema:"restrict to these scenario versions (all versions if empty)"`
 	Filters          []analytics.QueryObjectFilter `json:"filters,omitempty" jsonschema:"filters on dimensions returned by get_analytics_dimensions. source is trigger_object or ingested_data, op is one of = != > >= < <= in, values has one element (several for in)"`
 }
+
+// The inferred schema types slices as ["null","array"] and []any items as `true`, which some MCP clients reject.
+// Absent, null and [] mean the same thing here, so plain arrays are enough.
+var analyticsQueryInputSchema = func() *jsonschema.Schema {
+	s, err := jsonschema.For[AnalyticsQueryInput](nil)
+	if err != nil {
+		panic(err)
+	}
+	filters := s.Properties["filters"]
+	values := filters.Items.Properties["values"]
+	for _, arr := range []*jsonschema.Schema{s.Properties["scenario_versions"], filters, values} {
+		arr.Type, arr.Types = "array", nil
+	}
+	values.Items = &jsonschema.Schema{AnyOf: []*jsonschema.Schema{{Type: "string"}, {Type: "number"}, {Type: "boolean"}}}
+	return s
+}()
 
 func (i AnalyticsQueryInput) ToFilters(orgId uuid.UUID) (dto.AnalyticsQueryFilters, error) {
 	scenarioId, start, end, err := parseScenarioRange(i.ScenarioId, i.Start, i.End)
