@@ -432,6 +432,20 @@ func (suite *WebhooksUsecaseTestSuite) Test_ListDeliveries_default_limit_fetches
 	suite.AssertExpectations()
 }
 
+func (suite *WebhooksUsecaseTestSuite) Test_ListDeliveries_last_30_days_without_to_accepted() {
+	suite.enforceSecurity.On("CanReadWebhookDeliveries", suite.ctx, suite.organizationId).Return(nil)
+	suite.executorFactory.On("NewExecutor").Return(suite.exec)
+	suite.webhookRepository.On("ListWebhookDeliveries", suite.ctx, suite.exec, suite.organizationId,
+		mock.Anything, mock.Anything, 11).Return([]models.WebhookDelivery{}, nil)
+
+	// The client computed "from" a moment before the server defaults "to" to now.
+	filters := models.WebhookDeliveryFilters{From: time.Now().Add(-30*24*time.Hour - time.Second)}
+	_, err := suite.makeUsecase().ListDeliveries(suite.ctx, suite.organizationId, filters, nil, 10)
+
+	assert.NoError(suite.T(), err)
+	suite.AssertExpectations()
+}
+
 func (suite *WebhooksUsecaseTestSuite) Test_ListDeliveries_invalid_parameters_rejected() {
 	suite.enforceSecurity.On("CanReadWebhookDeliveries", suite.ctx, suite.organizationId).Return(nil)
 	suite.executorFactory.On("NewExecutor").Return(suite.exec).Maybe()

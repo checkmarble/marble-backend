@@ -447,6 +447,9 @@ const (
 	maxDeliveriesLimit      = 100
 	defaultDeliveriesWindow = 7 * 24 * time.Hour
 	maxDeliveriesWindow     = 30 * 24 * time.Hour
+	// A client asking for the last 30 days computes "from" before the server picks the default "to": the range
+	// then exceeds 30 days by the request latency and any clock skew, which must not be rejected.
+	deliveriesWindowTolerance = time.Minute
 )
 
 // ListDeliveries returns a page of the organization's webhook deliveries, newest first.
@@ -471,7 +474,7 @@ func (usecase WebhooksUsecase) ListDeliveries(
 		return models.Paginated[models.WebhookDelivery]{},
 			errors.Wrap(models.BadParameterError, "\"from\" must be before \"to\"")
 	}
-	if filters.To.Sub(filters.From) > maxDeliveriesWindow {
+	if filters.To.Sub(filters.From) > maxDeliveriesWindow+deliveriesWindowTolerance {
 		return models.Paginated[models.WebhookDelivery]{},
 			errors.Wrap(models.BadParameterError, "the date range must not exceed 30 days")
 	}
