@@ -2,11 +2,6 @@ package core
 
 import "slices"
 
-// computedConfirmer is the optional capability of a format that lists the
-// computed values the analyst may give by hand (ConfirmComputer, where the format
-// interface defines it).
-type computedConfirmer interface{ ConfirmComputed() []Path }
-
 // FieldAnswerable tells whether a free answer can be written at the path: a plain
 // field (not a list item, a list container or a group), not a setting nor an
 // analyst text, and a computed one only when the format lets the analyst give it
@@ -22,7 +17,7 @@ func FieldAnswerable(format Format, p Path) bool {
 	case NatureCopied, NatureJudgment:
 		return true
 	case NatureComputed:
-		cc, ok := format.(computedConfirmer)
+		cc, ok := format.(ConfirmComputer)
 		return ok && slices.Contains(cc.ConfirmComputed(), Path(p.Template()))
 	}
 	return false
