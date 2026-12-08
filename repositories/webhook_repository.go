@@ -2,7 +2,6 @@ package repositories
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"github.com/Masterminds/squirrel"
@@ -306,6 +305,12 @@ func (repo *MarbleDbRepository) GetWebhookDelivery(ctx context.Context, exec Exe
 	return SqlToModel(ctx, exec, query, dbmodels.AdaptWebhookDelivery)
 }
 
+var webhookDeliveryStatusConditions = map[models.WebhookDeliveryStatus]string{
+	models.WebhookDeliveryStatusPending: "status = 'pending'",
+	models.WebhookDeliveryStatusSuccess: "status = 'success'",
+	models.WebhookDeliveryStatusFailed:  "status = 'failed'",
+}
+
 // ListWebhookDeliveries returns the deliveries of an organization in [filters.From, filters.To), newest first.
 // offsetId is the id of the last delivery of the previous page.
 func (repo *MarbleDbRepository) ListWebhookDeliveries(ctx context.Context, exec Executor, orgId uuid.UUID,
@@ -324,15 +329,14 @@ func (repo *MarbleDbRepository) ListWebhookDeliveries(ctx context.Context, exec 
 		Limit(uint64(limit))
 
 	if filters.Status != nil {
-		switch *filters.Status {
-		case models.WebhookDeliveryStatusPending, models.WebhookDeliveryStatusSuccess, models.WebhookDeliveryStatusFailed:
-		default:
-			return nil, errors.Wrap(models.BadParameterError, "invalid status")
-		}
 		// Emitted as a literal, not a bind parameter: with prepared statements Postgres can pick a generic plan
 		// where "status = $n" cannot use the partial index on status IN ('pending','failed').
-		// The value is validated against the enum above, so this is injection-safe.
-		builder = builder.Where(squirrel.Expr(fmt.Sprintf("status = '%s'", *filters.Status)))
+		// The literal comes from this constant map, never from the caller's value.
+		condition, ok := webhookDeliveryStatusConditions[*filters.Status]
+		if !ok {
+			return nil, errors.Wrap(models.BadParameterError, "invalid status")
+		}
+		builder = builder.Where(condition)
 	}
 	if filters.WebhookId != nil {
 		builder = builder.Where(squirrel.Eq{"webhook_id": *filters.WebhookId})
