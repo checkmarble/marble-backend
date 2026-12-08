@@ -959,6 +959,9 @@ func (r *jobRun) applyOutput(ctx context.Context, tx repositories.Transaction, r
 			createsItem, removalRejected := false, false
 			for i, op := range d.Options {
 				op.Fills = nil
+				// optCreates: this option creates or removes an item; it counts only
+				// when the option is kept.
+				optCreates := false
 				if op.RemoveItem != "" {
 					// The item the option removes must be one of the question's
 					// own paths and exist in the document the output produced.
@@ -972,7 +975,7 @@ func (r *jobRun) applyOutput(ctx context.Context, tx repositories.Transaction, r
 					}
 					// A removing option comes with its own « keep » sibling, which
 					// has no fill: it must survive the filter below.
-					createsItem = true
+					optCreates = true
 				}
 				for _, f := range d.Options[i].Fills {
 					f.Path = res.Rewrite(f.Path)
@@ -992,12 +995,16 @@ func (r *jobRun) applyOutput(ctx context.Context, tx repositories.Transaction, r
 					// Like the task's own fills: the model never picks the
 					// origin nor marks a value reviewed.
 					f.Origin, f.TaskID, f.Reviewed = core.OriginLLM, &taskId, false
-					createsItem = createsItem || f.Path.HasProvisionalKey()
+					optCreates = optCreates || f.Path.HasProvisionalKey()
 					op.Fills = append(op.Fills, f)
 				}
-				if len(d.Options[i].Fills) > 0 && len(op.Fills) == 0 {
-					continue // it came with values that were all rejected: never a decline
+				if len(op.Fills) < len(d.Options[i].Fills) {
+					// A refused value drops the whole option: its label names every
+					// value it writes, and writing only some of them would not be what
+					// the analyst chose (nor a decline when all were refused).
+					continue
 				}
+				createsItem = createsItem || optCreates
 				opts = append(opts, op)
 			}
 			if removalRejected {
@@ -1072,7 +1079,10 @@ func (r *jobRun) applyOutput(ctx context.Context, tx repositories.Transaction, r
 				// A question closed since the review started cannot be contested any
 				// more: the finding then stands for itself (and is dropped when an
 				// open question covers it).
-				if cq, ok := openQuestions[*fd.ContestsQuestionID]; ok {
+				// It must still cover every path of the question (some may have been
+				// removed above): the analyst answering it must be able to do what the
+				// question allowed. Otherwise the question stays open.
+				if cq, ok := openQuestions[*fd.ContestsQuestionID]; ok && coversPaths(fd.Paths, cq.Paths) {
 					if cq.Severity == models.SarQuestionSeverityBlocking {
 						severity = models.SarQuestionSeverityBlocking
 					}
@@ -1355,8 +1365,10 @@ func (r *jobRun) findingOptions(doc *core.Document, fd core.ReviewFinding, taskI
 				fills = append(fills, f)
 			}
 		}
-		if len(op.Fills) > 0 && len(fills) == 0 {
-			continue // every value refused: never an option that writes nothing
+		if len(fills) < len(op.Fills) {
+			// A refused value drops the whole option: its label names every value
+			// it writes (and an option whose values were all refused writes nothing).
+			continue
 		}
 		if len(fills) == 0 && op.RemoveItem == "" {
 			continue // an option that writes nothing cannot be chosen
@@ -1501,6 +1513,16 @@ func coveredByQuestion(paths []core.Path, open map[uuid.UUID]models.SarQuestion)
 			}
 		}
 		if !covered {
+			return false
+		}
+	}
+	return true
+}
+
+// coversPaths reports whether paths holds every path of questionPaths.
+func coversPaths(paths []core.Path, questionPaths []string) bool {
+	for _, qp := range questionPaths {
+		if !slices.Contains(paths, core.Path(qp)) {
 			return false
 		}
 	}

@@ -704,7 +704,7 @@ func TestRunJob_QuestionOutsideTargetIsNotPersisted(t *testing.T) {
 			Text:  "Implication ?",
 			Options: []core.QuestionOption{{Label: "x", Fills: []core.Fill{
 				{Path: pathImplPP1, Value: "v"},
-				{Path: pathNomPP2, Value: "INTRUS"}, // outside the kept paths
+				{Path: pathNomPP2, Value: "INTRUS"}, // outside the kept paths: the whole option is dropped
 			}}},
 		},
 		{
@@ -725,10 +725,7 @@ func TestRunJob_QuestionOutsideTargetIsNotPersisted(t *testing.T) {
 
 	mixed := byText["Implication ?"]
 	require.Equal(t, []string{pathImplPP1}, mixed.Paths)
-	var opts []core.QuestionOption
-	require.NoError(t, json.Unmarshal(mixed.Options, &opts))
-	require.Len(t, opts[0].Fills, 1)
-	require.Equal(t, core.Path(pathImplPP1), opts[0].Fills[0].Path)
+	require.Empty(t, mixed.Options, "an option with a refused value is not kept with the rest")
 
 	other := byText["Nom de l'autre personne ?"]
 	require.Empty(t, other.Paths)

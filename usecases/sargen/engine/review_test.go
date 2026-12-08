@@ -187,6 +187,57 @@ func TestReview_ContestingAQuestionClosesItAndKeepsItsBlockingSeverity(t *testin
 	assert.Equal(t, models.SarQuestionSeverityBlocking, open[0].Severity, "a blocking question stays blocking")
 }
 
+// A finding that contests a question but loses one of the question's paths to
+// the orchestrator's checks (here an element removed since the question was
+// asked) no longer replaces it: the question stays open.
+func TestReview_ContestedQuestionStaysOpenWhenTheFindingNoLongerCoversIt(t *testing.T) {
+	ctx := context.Background()
+	o, f := newTestOrchestrator(t)
+	seedDocument(t, f, withTwoPersons)
+	reviewJob(t, f)
+	contested := uuid.New()
+	require.NoError(t, f.Repo.CreateSarQuestions(ctx, nil, []models.SarQuestion{{
+		Id: contested, DeclarationId: f.DeclId, Kind: models.SarQuestionKindQuestion, Severity: models.SarQuestionSeverityBlocking,
+		Paths: []string{pathNomPP1, missingItemPath}, Text: "valeurs manquantes", Status: models.SarQuestionStatusOpen,
+	}}))
+	f.Runner.On(core.TaskKindReview, tgtPP1, Step{Out: core.TaskOutput{Findings: []core.ReviewFinding{{
+		Paths: []core.Path{pathNomPP1, missingItemPath}, Severity: "minor", Message: "Les données donnent le nom", ContestsQuestionID: &contested,
+		Options: []core.QuestionOption{{Label: "Dupont", Fills: []core.Fill{{Path: pathNomPP1, Value: "Dupont"}}}},
+	}}}})
+	require.NoError(t, o.RunJob(ctx, f.JobId))
+
+	for _, q := range questionsOf(t, f, "") {
+		if q.Id == contested {
+			assert.Equal(t, models.SarQuestionStatusOpen, q.Status, "not replaced by a finding that lost one of its paths")
+		}
+	}
+}
+
+// An option of a finding with one refused value is dropped whole: its label
+// names every value it writes.
+func TestReview_FindingOptionWithARefusedValueIsDroppedWhole(t *testing.T) {
+	o, f := newTestOrchestrator(t)
+	seedDocument(t, f, func(d *core.Document) {
+		withTwoPersons(d)
+		d.Values[core.Path(pathImplPP1)] = core.Value{Value: implicationValue, Origin: core.OriginManual}
+	})
+	reviewJob(t, f)
+	f.Runner.On(core.TaskKindReview, tgtPP1, Step{Out: core.TaskOutput{Findings: []core.ReviewFinding{{
+		Paths: []core.Path{pathNomPP1, pathImplPP1}, Severity: "major", Message: "the identity record gives both",
+		Options: []core.QuestionOption{
+			{Label: "Dupont, not involved", Fills: []core.Fill{Fill(pathNomPP1, "DUPONT"), Fill(pathImplPP1, "Personne impliquée")}},
+			{Label: "Dupont", Fills: []core.Fill{Fill(pathNomPP1, "DUPONT")}},
+		},
+	}}}})
+	require.NoError(t, o.RunJob(context.Background(), f.JobId))
+
+	open := questionsOf(t, f, models.SarQuestionStatusOpen)
+	require.Len(t, open, 1)
+	opts := optionsOf(t, open[0])
+	require.Len(t, opts, 1, "the option with a refused value is not kept with its other value")
+	assert.Equal(t, "Dupont", opts[0].Label)
+}
+
 func TestReview_FindingCoveredByAnOpenQuestionIsDropped(t *testing.T) {
 	ctx := context.Background()
 	o, f := newTestOrchestrator(t)
