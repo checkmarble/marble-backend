@@ -42,7 +42,9 @@ func usecasesWithCreds(ctx context.Context, uc usecases.Usecases) *usecases.Usec
 }
 
 func newAnalyticsServer(ctx context.Context, ucc *usecases.UsecasesWithCreds) *mcpsdk.Server {
-	server := mcpsdk.NewServer(&mcpsdk.Implementation{Name: "marble-analytics"}, nil)
+	server := mcpsdk.NewServer(&mcpsdk.Implementation{Name: "marble-analytics"}, &mcpsdk.ServerOptions{
+		Capabilities: &mcpsdk.ServerCapabilities{Tools: &mcpsdk.ToolCapabilities{}},
+	})
 
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:        "list_scenarios",
@@ -114,7 +116,7 @@ func addAnalyticsTool[T any](
 	name, description string,
 	query func(context.Context, dto.AnalyticsQueryFilters) ([]T, error),
 ) {
-	mcpsdk.AddTool(server, &mcpsdk.Tool{Name: name, Description: description},
+	mcpsdk.AddTool(server, &mcpsdk.Tool{Name: name, Description: description, InputSchema: analyticsQueryInputSchema},
 		func(_ context.Context, _ *mcpsdk.CallToolRequest, in AnalyticsQueryInput) (*mcpsdk.CallToolResult, any, error) {
 			filters, err := in.ToFilters(ucc.Credentials.OrganizationId)
 			if err != nil {

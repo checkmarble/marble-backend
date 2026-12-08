@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/checkmarble/marble-backend/models"
@@ -10,6 +11,26 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestAnalyticsQueryInputSchemaIsPortable(t *testing.T) {
+	raw, err := json.Marshal(analyticsQueryInputSchema)
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), `"null"`)
+	assert.NotContains(t, string(raw), `"items":true`)
+
+	resolved, err := analyticsQueryInputSchema.Resolve(nil)
+	require.NoError(t, err)
+	var args map[string]any
+	require.NoError(t, json.Unmarshal([]byte(`{
+		"scenario_id": "x", "start": "x", "end": "x", "scenario_versions": [1],
+		"filters": [{"source": "trigger_object", "field": "a", "op": "in", "values": ["x", 1, true]}]
+	}`), &args))
+	assert.NoError(t, resolved.Validate(args))
+	assert.Error(t, resolved.Validate(map[string]any{
+		"scenario_id": "x", "start": "x", "end": "x",
+		"filters": []any{map[string]any{"source": "s", "field": "a", "op": "=", "values": []any{map[string]any{}}}},
+	}))
+}
 
 func TestAnalyticsQueryInputToFilters(t *testing.T) {
 	orgId := uuid.New()
