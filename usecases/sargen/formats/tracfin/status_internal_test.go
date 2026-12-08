@@ -1,6 +1,7 @@
 package tracfin
 
 import (
+	"bytes"
 	"testing"
 
 	"github.com/checkmarble/marble-backend/usecases/sargen/core"
@@ -22,4 +23,16 @@ func TestParseStatus(t *testing.T) {
 	assert.Error(t, err)
 	_, err = parseStatus([]byte(`{`))
 	assert.Error(t, err)
+}
+
+func TestWriteXML_RetiredVersionIsRefused(t *testing.T) {
+	spec, ok := Spec(CurrentVersion)
+	require.True(t, ok)
+	f := &format{key: Key(CurrentVersion), status: core.VersionRetired, spec: spec}
+	var buf bytes.Buffer
+	err := f.WriteXML(core.NewDocument(), &buf)
+	var exportErr *core.ExportError
+	require.ErrorAs(t, err, &exportErr)
+	assert.Equal(t, core.ExportVersionRetired, exportErr.Code)
+	assert.Zero(t, buf.Len())
 }

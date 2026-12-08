@@ -4,9 +4,11 @@ import "fmt"
 
 // Codes of ExportError.
 const (
-	ExportMissingSpec = "missing_spec"
-	ExportBadDate     = "bad_date"
-	ExportDanglingRef = "dangling_ref"
+	ExportMissingSpec       = "missing_spec"
+	ExportMissingDateLayout = "missing_date_layout"
+	ExportBadDate           = "bad_date"
+	ExportDanglingRef       = "dangling_ref"
+	ExportVersionRetired    = "version_retired"
 )
 
 // ExportError is a refusal of the XML writer: a stable code, the path concerned and parameters, with an English message.

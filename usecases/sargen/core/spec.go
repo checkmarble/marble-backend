@@ -17,7 +17,7 @@ type FieldType string
 
 const (
 	TypeString  FieldType = "string"
-	TypeDate    FieldType = "date" // stored AAAA-MM-JJ, written JJ/MM/AAAA
+	TypeDate    FieldType = "date" // stored YYYY-MM-DD, written with the format's date layout
 	TypeDecimal FieldType = "decimal"
 	TypeInteger FieldType = "integer"
 	TypeBoolean FieldType = "boolean"
@@ -199,7 +199,7 @@ func (s *Spec) Leaves(prefix Path, doc *Document) []Path {
 		// Container path given without its key segment.
 		if n := s.NodeAt(tmpl + "[]"); n != nil && n.IsRepeatable() {
 			for _, key := range doc.ItemKeys(prefix) {
-				out = visitLeaves(n, Path(string(prefix)+"["+key+"]"), doc, out)
+				out = visitLeaves(n, prefix.Key(key), doc, out)
 			}
 		}
 		return out
@@ -218,7 +218,7 @@ func expandLeaves(n *Node, parent Path, doc *Document, out []Path) []Path {
 	base := parent.Child(n.Name)
 	if n.IsRepeatable() {
 		for _, key := range doc.ItemKeys(base) {
-			out = visitLeaves(n, Path(string(base)+"["+key+"]"), doc, out)
+			out = visitLeaves(n, base.Key(key), doc, out)
 		}
 		return out
 	}

@@ -61,5 +61,7 @@ The other `rule:<id>` issues of TRACFIN come from `constraints.json` (generic ru
 | code | when | params |
 |---|---|---|
 | `missing_spec` | no format description | none |
+| `missing_date_layout` | the format gave no export date layout (format bug) | none |
+| `version_retired` | the format version is retired: the authority no longer accepts it | `version` |
 | `bad_date` | a stored date is not `YYYY-MM-DD` | `value` |
 | `dangling_ref` | a reference targets an item that does not exist | `value` |

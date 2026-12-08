@@ -11,13 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func loadTracfinSpec(t *testing.T) *core.Spec {
-	t.Helper()
-	spec, ok := tracfin.Spec(tracfin.CurrentVersion)
-	require.True(t, ok)
-	return spec
-}
-
 func setTracfinValue(d *core.Document, path core.Path, raw string) {
 	d.Values[path] = core.Value{Value: raw, Origin: core.OriginManual}
 }
@@ -33,7 +26,7 @@ func findIssue(issues []core.Issue, code string, severity core.Severity, prefix 
 }
 
 func TestValidate_EmptyDocumentListsMandatoryFields(t *testing.T) {
-	spec := loadTracfinSpec(t)
+	spec := currentSpec(t)
 	issues := tracfin.Validate(spec, core.NewDocument())
 
 	for _, prefix := range []core.Path{"organisme", "context", "analyse"} {
@@ -43,7 +36,7 @@ func TestValidate_EmptyDocumentListsMandatoryFields(t *testing.T) {
 }
 
 func TestValidate_UnknownCode(t *testing.T) {
-	spec := loadTracfinSpec(t)
+	spec := currentSpec(t)
 	d := core.NewDocument()
 	setTracfinValue(d, "organisme.profession", "ZZZ999")
 
@@ -53,7 +46,7 @@ func TestValidate_UnknownCode(t *testing.T) {
 }
 
 func TestValidate_AnalyseTooLong(t *testing.T) {
-	spec := loadTracfinSpec(t)
+	spec := currentSpec(t)
 	d := core.NewDocument()
 	setTracfinValue(d, "analyse", strings.Repeat("a", 23001))
 
@@ -62,7 +55,7 @@ func TestValidate_AnalyseTooLong(t *testing.T) {
 }
 
 func TestValidate_TooManyOperations(t *testing.T) {
-	spec := loadTracfinSpec(t)
+	spec := currentSpec(t)
 	d := core.NewDocument()
 	for i := 0; i < 31; i++ {
 		d.AddItem("operations.operation", "operation")
@@ -73,7 +66,7 @@ func TestValidate_TooManyOperations(t *testing.T) {
 }
 
 func TestValidate_DanglingRef(t *testing.T) {
-	spec := loadTracfinSpec(t)
+	spec := currentSpec(t)
 	d := core.NewDocument()
 	tx := d.AddItem("work.transactions", "transactions")
 	setTracfinValue(d, tx.Child("emetteurPersonne"), "personnes.pp[pp-9]")
@@ -92,7 +85,7 @@ func TestValidate_DanglingRef(t *testing.T) {
 }
 
 func TestValidate_ConditionalNSPRequiresCL02(t *testing.T) {
-	spec := loadTracfinSpec(t)
+	spec := currentSpec(t)
 
 	// CL02 declared, no nature of penal suspicion: required by the XSD rule.
 	withCL02 := core.NewDocument()
@@ -124,7 +117,7 @@ func TestValidate_ConditionalNSPRequiresCL02(t *testing.T) {
 }
 
 func TestValidate_HandRuleCadreLegalPrincipal(t *testing.T) {
-	spec := loadTracfinSpec(t)
+	spec := currentSpec(t)
 	d := core.NewDocument()
 	cl := d.AddItem("context.natureSoupcon.cadreLegal", "cl")
 	setTracfinValue(d, cl, "CL04")
@@ -140,7 +133,7 @@ func TestValidate_HandRuleCadreLegalPrincipal(t *testing.T) {
 }
 
 func TestValidate_NonEuroAmountBlocks(t *testing.T) {
-	spec := loadTracfinSpec(t)
+	spec := currentSpec(t)
 
 	usd := core.NewDocument()
 	tx := usd.AddItem("work.transactions", "transactions")
@@ -160,7 +153,7 @@ func TestValidate_NonEuroAmountBlocks(t *testing.T) {
 }
 
 func TestValidate_TransactionOT06OT07(t *testing.T) {
-	spec := loadTracfinSpec(t)
+	spec := currentSpec(t)
 	has := func(issues []core.Issue, id string, tx core.Path) bool {
 		for _, is := range issues {
 			if is.Code == "rule:"+id && is.Path.HasPrefix(tx) {
@@ -197,7 +190,7 @@ func TestValidate_TransactionOT06OT07(t *testing.T) {
 }
 
 func TestValidate_HandRulesPersonnesAndReferences(t *testing.T) {
-	spec := loadTracfinSpec(t)
+	spec := currentSpec(t)
 	d := core.NewDocument()
 	d.NextKey["personnes.pp"] = 0
 	pp := d.AddItem("personnes.pp", "pp")
@@ -209,7 +202,7 @@ func TestValidate_HandRulesPersonnesAndReferences(t *testing.T) {
 }
 
 func TestValidate_HandRuleSousCategorieAutre(t *testing.T) {
-	spec := loadTracfinSpec(t)
+	spec := currentSpec(t)
 	d := core.NewDocument()
 	pp := d.AddItem("personnes.pp", "pp")
 	lien := d.AddItem(pp.Child("lienAutrePp"), "lien")
@@ -226,7 +219,7 @@ func TestValidate_HandRuleSousCategorieAutre(t *testing.T) {
 }
 
 func TestValidateValue_MontantPattern(t *testing.T) {
-	spec := loadTracfinSpec(t)
+	spec := currentSpec(t)
 	path := core.Path("work.transactions[transactions-1].montant")
 	for _, raw := range []string{"0", "0.00", "-5"} {
 		is := core.ValidateValue(spec, path, raw)
@@ -238,7 +231,7 @@ func TestValidateValue_MontantPattern(t *testing.T) {
 }
 
 func TestValidate_EmptyCadreLegalItemBlocks(t *testing.T) {
-	spec := loadTracfinSpec(t)
+	spec := currentSpec(t)
 	d := core.NewDocument()
 	d.AddItem("context.natureSoupcon.cadreLegal", "cl") // empty value
 	_, found := findIssue(tracfin.Validate(spec, d), "too_few_items", core.SeverityBlocking, "context.natureSoupcon.cadreLegal")
@@ -246,7 +239,7 @@ func TestValidate_EmptyCadreLegalItemBlocks(t *testing.T) {
 }
 
 func TestValidate_EmptyPPEFunctionItemDoesNotMakePPEPresent(t *testing.T) {
-	spec := loadTracfinSpec(t)
+	spec := currentSpec(t)
 	d := core.NewDocument()
 	pp := d.AddItem("personnes.pp", "pp")
 	d.AddItem(pp.Child("ppe.function"), "fn")
@@ -256,15 +249,14 @@ func TestValidate_EmptyPPEFunctionItemDoesNotMakePPEPresent(t *testing.T) {
 	assert.False(t, found, "empty ppe.function item must not require politiquementExpose")
 
 	var buf bytes.Buffer
-	require.NoError(t, core.WriteXML(spec, d, "ds", &buf))
+	require.NoError(t, currentFormat(t).WriteXML(d, &buf))
 	assert.NotContains(t, buf.String(), "<ppe")
 
 	setTracfinValue(d, pp.Child("ppe.function[fn]"), "")
 }
 
 func TestValidate_HandRuleDirigeantBeneficiaireDistinct(t *testing.T) {
-	f, ok := tracfin.New(tracfin.CurrentVersion)
-	require.True(t, ok)
+	f := currentFormat(t)
 	d := core.NewDocument()
 	pp := d.AddItem("personnes.pp", "pp")
 	other := d.AddItem("personnes.pp", "pp")
@@ -290,8 +282,7 @@ func TestValidate_HandRuleDirigeantBeneficiaireDistinct(t *testing.T) {
 }
 
 func TestValidate_HandRuleLienAutrePersonneDistincte(t *testing.T) {
-	f, ok := tracfin.New(tracfin.CurrentVersion)
-	require.True(t, ok)
+	f := currentFormat(t)
 	d := core.NewDocument()
 	pp := d.AddItem("personnes.pp", "pp")
 	other := d.AddItem("personnes.pm", "pm")
@@ -309,8 +300,7 @@ func TestValidate_HandRuleLienAutrePersonneDistincte(t *testing.T) {
 }
 
 func TestValidate_HandRulePeriodeOperationsOrdonnee(t *testing.T) {
-	f, ok := tracfin.New(tracfin.CurrentVersion)
-	require.True(t, ok)
+	f := currentFormat(t)
 	d := core.NewDocument()
 	rule := "rule:periode_operations_ordonnee"
 
@@ -329,4 +319,10 @@ func TestValidate_HandRulePeriodeOperationsOrdonnee(t *testing.T) {
 	setTracfinValue(d, "operations.dateFin", "")
 	_, found = findIssue(f.Validate(d), rule, core.SeverityBlocking, "operations")
 	assert.False(t, found, "an incomplete period is left to the required check")
+}
+
+func TestValidate_NilSpecReturnsNothing(t *testing.T) {
+	d := core.NewDocument()
+	setTracfinValue(d, "personnes.pp[pp-1].lienAutrePp[l-1].typeRelation[t-1].sousCategorieRelationAutre", "x")
+	assert.Nil(t, tracfin.Validate(nil, d))
 }

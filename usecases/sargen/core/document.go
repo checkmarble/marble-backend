@@ -137,10 +137,7 @@ func (d *Document) AddItem(container Path, prefix string, sources ...ObjectRef) 
 		src = slices.Clone(sources)
 	}
 	d.Items[container] = append(d.Items[container], Item{Key: key, Sources: src})
-	parent := container.Parent()
-	name := strings.TrimPrefix(string(container), string(parent))
-	name = strings.TrimPrefix(name, ".")
-	return parent.Item(name, key)
+	return container.Key(key)
 }
 
 // ItemKeys returns the ordered keys of the container's items.

@@ -15,7 +15,7 @@ import (
 const xmlIndent = "  "
 
 // WriteXML writes the document as XML, walking the spec tree in XSD order
-// (spec child order). Rules:
+// (spec child order) from the root element spec.Root.Name. Rules:
 //   - an element is written when it holds a value or a valued descendant, or
 //     when it is a mandatory group (min >= 1) under a written parent;
 //   - existing items of a repeatable node are always written, in document
@@ -35,22 +35,28 @@ const xmlIndent = "  "
 //     item's id, any other value as the literal text;
 //   - a CodeOrText field whose value is not a code of its list (free text) is
 //     written with its TextAttribute, e.g. <pays type="other">text</pays>; a
-//     listed code is written without the attribute;
-//   - dates are written JJ/MM/AAAA, XML 1.0 illegal characters are dropped and
-//     text is escaped; no target namespace.
+//     listed code is written without the attribute, and so is any value of a
+//     list that is not published (it cannot be told apart from a code);
+//   - dates, stored YYYY-MM-DD, are written with dateLayout (a time layout
+//     given by the format); XML 1.0 illegal characters are dropped and text is
+//     escaped; no target namespace.
 //
 // WriteXML does not validate: callers check the blocking issues first. A
 // rendering error (*ExportError) leaves w untouched, because the XML is built in
 // memory first; an error returned by w itself may leave partial output.
-func WriteXML(spec *Spec, doc *Document, root string, w io.Writer) error {
+func WriteXML(spec *Spec, doc *Document, dateLayout string, w io.Writer) error {
 	if spec == nil || spec.Root == nil {
 		return &ExportError{Code: ExportMissingSpec, Message: "format description missing"}
 	}
-	x := &xmlWriter{spec: spec, doc: doc, ids: map[Path]int{}, buf: &bytes.Buffer{}}
+	if dateLayout == "" {
+		// time.Format("") is "": every date would be written empty.
+		return &ExportError{Code: ExportMissingDateLayout, Message: "export date layout missing"}
+	}
+	x := &xmlWriter{spec: spec, doc: doc, dateLayout: dateLayout, ids: map[Path]int{}, buf: &bytes.Buffer{}}
 	x.assignIDs(spec.Root, "")
 
 	x.buf.WriteString(`<?xml version="1.0" encoding="UTF-8"?>` + "\n")
-	x.writeElement(root, spec.Root, "", 0)
+	x.writeElement(spec.Root.Name, spec.Root, "", 0)
 	if x.err != nil {
 		return x.err
 	}
@@ -59,12 +65,13 @@ func WriteXML(spec *Spec, doc *Document, root string, w io.Writer) error {
 }
 
 type xmlWriter struct {
-	spec *Spec
-	doc  *Document
-	buf  *bytes.Buffer
-	err  error
-	ids  map[Path]int // concrete item path -> assigned export id
-	seq  int
+	spec       *Spec
+	doc        *Document
+	dateLayout string
+	buf        *bytes.Buffer
+	err        error
+	ids        map[Path]int // concrete item path -> assigned export id
+	seq        int
 }
 
 func (x *xmlWriter) dangling(raw string, p Path) *ExportError {
@@ -119,14 +126,7 @@ func (x *xmlWriter) text(raw string) string {
 }
 
 func stripIllegalXMLChars(s string) string {
-	ok := true
-	for _, r := range s {
-		if !isXMLChar(r) {
-			ok = false
-			break
-		}
-	}
-	if ok {
+	if !strings.ContainsFunc(s, isNotXMLChar) {
 		return s
 	}
 	return strings.Map(func(r rune) rune {
@@ -136,6 +136,8 @@ func stripIllegalXMLChars(s string) string {
 		return -1
 	}, s)
 }
+
+func isNotXMLChar(r rune) bool { return !isXMLChar(r) }
 
 func isXMLChar(r rune) bool {
 	return r == 0x9 || r == 0xA || r == 0xD ||
@@ -152,13 +154,13 @@ func (x *xmlWriter) value(p Path) string {
 func (x *xmlWriter) render(n *Node, p Path, raw string) (string, bool) {
 	switch n.Type {
 	case TypeDate:
-		t, err := time.Parse("2006-01-02", raw)
+		t, err := time.Parse(time.DateOnly, raw)
 		if err != nil {
 			x.fail(&ExportError{Code: ExportBadDate, Path: p, Params: Params("value", raw),
 				Message: fmt.Sprintf("invalid date %q (expected YYYY-MM-DD)", raw)})
 			return "", false
 		}
-		return t.Format("02/01/2006"), true
+		return t.Format(x.dateLayout), true
 	case TypeString:
 		if n.IsItemRef(raw) {
 			if id, ok := x.ids[Path(raw)]; ok {
@@ -193,18 +195,21 @@ func (x *xmlWriter) hasContent(n *Node, p Path) bool {
 			continue
 		}
 		for _, cp := range x.itemPaths(c, p) {
-			if c.Kind == NodeField {
-				if x.value(cp) != "" {
-					return true
-				}
-				continue
-			}
-			if c.IsRepeatable() || x.hasContent(c, cp) {
+			// An existing item of a repeatable group counts even when empty.
+			if (c.Kind != NodeField && c.IsRepeatable()) || x.hasContent(c, cp) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+// isFreeText reports a CodeOrText value that is not a code of its list. On a
+// list that is unknown or not published every value is unchecked, so none is
+// marked as free text.
+func (x *xmlWriter) isFreeText(n *Node, raw string) bool {
+	list, ok := x.spec.CodeLists[n.CodeList]
+	return ok && !list.Unavailable && !n.IsListedCode(x.spec, raw)
 }
 
 func (x *xmlWriter) indent(depth int) {
@@ -225,7 +230,7 @@ func (x *xmlWriter) writeElement(name string, n *Node, p Path, depth int) {
 			return
 		}
 		attr := ""
-		if n.CodeOrText && n.TextAttribute != nil && !n.IsListedCode(x.spec, raw) {
+		if n.CodeOrText && n.TextAttribute != nil && x.isFreeText(n, raw) {
 			attr = " " + n.TextAttribute.Name + `="` + x.text(n.TextAttribute.Value) + `"`
 		}
 		x.indent(depth)
@@ -313,16 +318,18 @@ func (x *xmlWriter) writeChild(c *Node, parent Path, depth int) {
 		return
 	}
 	for _, cp := range x.itemPaths(c, parent) {
+		// Existing items of a repeatable group are always written; a field
+		// needs a value; a single group needs content or a minimum.
+		var write bool
 		switch {
 		case c.Kind == NodeField:
-			if x.value(cp) == "" {
-				continue
-			}
-			x.writeElement(c.Name, c, cp, depth)
+			write = x.value(cp) != ""
 		case c.IsRepeatable():
-			// Existing items are always written.
-			x.writeElement(c.Name, c, cp, depth)
-		case x.hasContent(c, cp) || c.Min >= 1:
+			write = true
+		default:
+			write = c.Min >= 1 || x.hasContent(c, cp)
+		}
+		if write {
 			x.writeElement(c.Name, c, cp, depth)
 		}
 	}

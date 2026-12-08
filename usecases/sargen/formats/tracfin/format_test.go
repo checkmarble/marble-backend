@@ -16,22 +16,28 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestWriteXML_MinimalDocumentIsXSDValid(t *testing.T) {
+// loadMinimal reads testdata/minimal.json, a fresh copy on each call.
+func loadMinimal(t *testing.T) *core.Document {
+	t.Helper()
 	raw, err := os.ReadFile("testdata/minimal.json")
 	require.NoError(t, err)
 	var doc core.Document
 	require.NoError(t, json.Unmarshal(raw, &doc))
+	return &doc
+}
 
-	f, ok := tracfin.New(tracfin.CurrentVersion)
-	require.True(t, ok, "TRACFIN %s must be a known version", tracfin.CurrentVersion)
+func TestWriteXML_MinimalDocumentIsXSDValid(t *testing.T) {
+	doc := loadMinimal(t)
 
-	for _, issue := range f.Validate(&doc) {
+	f := currentFormat(t)
+
+	for _, issue := range f.Validate(doc) {
 		assert.NotEqual(t, core.SeverityBlocking, issue.Severity,
 			"blocking issue on minimal document: %s %s (%s)", issue.Path, issue.Code, issue.Message)
 	}
 
 	var buf bytes.Buffer
-	require.NoError(t, f.WriteXML(&doc, &buf))
+	require.NoError(t, f.WriteXML(doc, &buf))
 
 	if _, err := exec.LookPath("xmllint"); err != nil {
 		if os.Getenv("CI") != "" {
@@ -66,16 +72,12 @@ func TestCourrielWithHyphenIsAcceptedAndExported(t *testing.T) {
 	require.Nil(t, core.ValidateValue(spec, "declarant.coordonnees.courriel", mail),
 		"le validateur Go refuse une adresse valide au regard du XSD")
 
-	raw, err := os.ReadFile("testdata/minimal.json")
-	require.NoError(t, err)
-	var doc core.Document
-	require.NoError(t, json.Unmarshal(raw, &doc))
-	setTracfinValue(&doc, "declarant.coordonnees.courriel", mail)
+	doc := loadMinimal(t)
+	setTracfinValue(doc, "declarant.coordonnees.courriel", mail)
 
-	f, ok := tracfin.New(tracfin.CurrentVersion)
-	require.True(t, ok)
+	f := currentFormat(t)
 	var buf bytes.Buffer
-	require.NoError(t, f.WriteXML(&doc, &buf))
+	require.NoError(t, f.WriteXML(doc, &buf))
 	xmllintOK(t, buf.Bytes())
 }
 
@@ -85,21 +87,16 @@ func TestCourrielInvalidIsRefusedByValidatorAndXSD(t *testing.T) {
 	requireXmllint(t)
 	spec := currentSpec(t)
 
-	raw, err := os.ReadFile("testdata/minimal.json")
-	require.NoError(t, err)
-
 	for _, mail := range []string{"jean.dupont.ma-banque.fr", "jean dupont@ma-banque.fr", "jean@banque", "jean@ma-banque.fr."} {
 		t.Run(mail, func(t *testing.T) {
 			assert.NotNil(t, core.ValidateValue(spec, "declarant.coordonnees.courriel", mail),
 				"le validateur Go accepte une adresse que le XSD refuse")
 
-			var doc core.Document
-			require.NoError(t, json.Unmarshal(raw, &doc))
-			setTracfinValue(&doc, "declarant.coordonnees.courriel", mail)
-			f, ok := tracfin.New(tracfin.CurrentVersion)
-			require.True(t, ok)
+			doc := loadMinimal(t)
+			setTracfinValue(doc, "declarant.coordonnees.courriel", mail)
+			f := currentFormat(t)
 			var buf bytes.Buffer
-			require.NoError(t, f.WriteXML(&doc, &buf))
+			require.NoError(t, f.WriteXML(doc, &buf))
 
 			path := filepath.Join(t.TempDir(), "out.xml")
 			require.NoError(t, os.WriteFile(path, buf.Bytes(), 0o600))
@@ -119,8 +116,7 @@ func TestCourrielInvalidIsRefusedByValidatorAndXSD(t *testing.T) {
 func TestFreeTextCountry_WarnsAndIsExportedWithTypeOther(t *testing.T) {
 	requireXmllint(t)
 	spec := currentSpec(t)
-	f, ok := tracfin.New(tracfin.CurrentVersion)
-	require.True(t, ok)
+	f := currentFormat(t)
 
 	d := maximalDocument(t, spec, 1)
 	for range 10 {
@@ -175,11 +171,9 @@ func TestFreeTextCountry_WarnsAndIsExportedWithTypeOther(t *testing.T) {
 }
 
 func TestNew_ReturnsTheSharedInstance(t *testing.T) {
-	a, ok := tracfin.New(tracfin.CurrentVersion)
-	require.True(t, ok)
-	b, ok := tracfin.New(tracfin.CurrentVersion)
-	require.True(t, ok)
+	a := currentFormat(t)
+	b := currentFormat(t)
 	assert.Same(t, a, b)
-	_, ok = tracfin.New("0.0.1")
+	_, ok := tracfin.New("0.0.1")
 	assert.False(t, ok)
 }
