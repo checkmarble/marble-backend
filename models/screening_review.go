@@ -49,9 +49,9 @@ type ScreeningReviewCasesParams struct {
 // It is captured when the page is served: reviewing a case unboosts it, so the tuple cannot be rebuilt
 // from the case row later without skipping boosted cases that follow it.
 type ScreeningReviewCursor struct {
-	BoostIsNull bool      `json:"b"`
-	CreatedAt   time.Time `json:"t"`
-	Id          string    `json:"i"`
+	BoostIsNull bool      `json:"boost_is_null"`
+	CreatedAt   time.Time `json:"created_at"`
+	Id          string    `json:"id"`
 }
 
 func NewScreeningReviewCursor(c Case) ScreeningReviewCursor {
