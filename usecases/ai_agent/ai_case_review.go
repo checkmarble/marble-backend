@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"slices"
 	"strings"
 	"text/template"
@@ -1349,6 +1350,17 @@ func (uc *AiAgentUsecase) CheckSarGenerationConfigured() error {
 		uc.aiAgentModelConfig.GetModel(models.AiFeatureSarGeneration, models.AiModelTierLight) == "" ||
 		uc.aiAgentModelConfig.GetModel(models.AiFeatureSarGeneration, models.AiModelTierHeavy) == "" {
 		return errors.Wrap(models.BadParameterError, "AI is not configured on this server: no model for declaration generation")
+	}
+	for _, name := range models.AiAgentOptionalFiles {
+		if !strings.HasPrefix(name, "sar_generation/") {
+			continue
+		}
+		if uc.promptsFS == nil {
+			return errors.Wrap(models.BadParameterError, "declaration generation prompts missing")
+		}
+		if _, err := fs.Stat(uc.promptsFS, name); err != nil {
+			return errors.Wrap(models.BadParameterError, "declaration generation prompts missing")
+		}
 	}
 	return nil
 }

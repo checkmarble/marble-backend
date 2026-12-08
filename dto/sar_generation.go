@@ -469,6 +469,14 @@ type SarQuestionOptionFillDto struct {
 type SarQuestionOptionDto struct {
 	Label string                     `json:"label"`
 	Fills []SarQuestionOptionFillDto `json:"fills"`
+	// RemoveItem is set when choosing the option removes this item of the
+	// declaration ("Do not declare" a person kept for its direct involvement).
+	// Optional: a front that only shows the labels and posts choose keeps working.
+	RemoveItem string `json:"remove_item,omitempty"`
+	// Clear lists the fields whose value choosing the option deletes, before the
+	// fills are written (a free-text name replaced by a link to a declared person).
+	// Optional, like RemoveItem.
+	Clear []string `json:"clear,omitempty"`
 }
 
 type SarQuestionDto struct {
@@ -579,7 +587,8 @@ func AdaptSarQuestionDto(q core.Question) SarQuestionDto {
 		Paths: pure_utils.Map(q.Paths, func(p core.Path) string { return string(p) }), Text: q.Text,
 		Options: pure_utils.Map(q.Options, func(o core.QuestionOption) SarQuestionOptionDto {
 			return SarQuestionOptionDto{
-				Label: o.Label,
+				Label: o.Label, RemoveItem: string(o.RemoveItem),
+				Clear: pure_utils.Map(o.Clear, func(p core.Path) string { return string(p) }),
 				Fills: pure_utils.Map(o.Fills, func(f core.Fill) SarQuestionOptionFillDto {
 					return SarQuestionOptionFillDto{Path: string(f.Path), Value: f.Value}
 				}),
