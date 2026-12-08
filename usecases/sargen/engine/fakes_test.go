@@ -103,8 +103,6 @@ type fakeFormat struct {
 	// InstructionsPath is the format instructions prompt (none when empty).
 	InstructionsPath string
 	DocQuestionsFn   func(doc *core.Document) []core.QuestionDraft
-	CodeSemantics    map[string][]models.FieldSemanticType
-	CodeFromValueFn  func(raw string) (string, bool)
 	// ComputedInputs scripts core.ComputedInputsMapper.
 	ComputedInputs map[core.Path][]core.Path
 }
@@ -121,18 +119,6 @@ func (f *fakeFormat) DocumentQuestions(doc *core.Document) []core.QuestionDraft 
 		return nil
 	}
 	return f.DocQuestionsFn(doc)
-}
-
-// CodeListSemantics and CodeFromValue script core.CodeSourceMapper.
-func (f *fakeFormat) CodeListSemantics(list string) []models.FieldSemanticType {
-	return f.CodeSemantics[list]
-}
-
-func (f *fakeFormat) CodeFromValue(_ string, _ models.FieldSemanticType, raw string) (string, bool) {
-	if f.CodeFromValueFn == nil {
-		return "", false
-	}
-	return f.CodeFromValueFn(raw)
 }
 
 func (f *fakeFormat) Plan(st core.PlanState) []core.TaskSpec {

@@ -61,8 +61,7 @@ func (r *jobRun) backendQuestions(ctx context.Context, tx repositories.Transacti
 			}
 		}
 	}
-	env := missingCodeEnv{format: r.format, selection: r.selection, dataModel: r.dataModel}
-	out = append(out, missingCodeQuestions(env, doc, r.declId, skip)...)
+	out = append(out, missingCodeQuestions(r.format, doc, r.declId, skip)...)
 	return out, nil
 }
 

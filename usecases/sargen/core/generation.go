@@ -101,18 +101,6 @@ type DocumentQuestioner interface {
 	DocumentQuestions(doc *Document) []QuestionDraft
 }
 
-// CodeSourceMapper is an optional capability of a Format: for a code list, the
-// semantic types of the data-model columns whose value can feed it, and how a
-// raw value of such a column is read as a code. The engine uses it to look for
-// a value in the selected data before offering the unknown code.
-type CodeSourceMapper interface {
-	// CodeListSemantics returns the semantic types that feed the code list.
-	CodeListSemantics(codeList string) []models.FieldSemanticType
-	// CodeFromValue reads the raw value of a column of the given semantic type as
-	// a code of the list; ok is false when it maps to no code.
-	CodeFromValue(codeList string, semantic models.FieldSemanticType, raw string) (code string, ok bool)
-}
-
 type ReviewFinding struct {
 	Paths []Path `json:"paths"`
 	// Severity is models.SarQuestionSeverityMajor or ...Minor.
