@@ -24,6 +24,11 @@ func (m *WebhooksRepository) GetWebhook(ctx context.Context, exec repositories.E
 	return args.Get(0).(models.NewWebhook), args.Error(1)
 }
 
+func (m *WebhooksRepository) GetWebhookIncludingDeleted(ctx context.Context, exec repositories.Executor, id uuid.UUID) (models.NewWebhook, error) {
+	args := m.Called(ctx, exec, id)
+	return args.Get(0).(models.NewWebhook), args.Error(1)
+}
+
 func (m *WebhooksRepository) ListWebhooks(ctx context.Context, exec repositories.Executor, orgId uuid.UUID) ([]models.NewWebhook, error) {
 	args := m.Called(ctx, exec, orgId)
 	return args.Get(0).([]models.NewWebhook), args.Error(1)

@@ -582,3 +582,25 @@ func TestGetDelivery_NullOrgNotFound(t *testing.T) {
 	_, err := usecase.GetDelivery(bg, orgA, legacyDeliveryId)
 	assert.ErrorIs(t, err, models.NotFoundError)
 }
+
+func TestListDeliveries_FilterOnDeletedWebhook(t *testing.T) {
+	bg := context.Background()
+	orgId, webhookId := seedWebhookOrg(t)
+	deliveryId := seedDelivery(t, orgId, webhookId, "failed", "decision.created", time.Now().Add(-time.Hour))
+
+	// The endpoint is soft-deleted after the delivery: its deliveries stay in the log.
+	_, err := pgPool.Exec(bg, "UPDATE webhooks SET deleted_at = now() WHERE id = $1", webhookId)
+	require.NoError(t, err)
+
+	creds := models.Credentials{
+		ActorIdentity:  models.Identity{UserId: "webhook-delivery-test-user"},
+		OrganizationId: orgId,
+		RoleBindings:   models.NativeRoleBindings([]models.Role{models.ADMIN}),
+	}
+	uc := generateUsecaseWithCreds(testUsecases, creds)
+	usecase := uc.NewWebhooksUsecase()
+
+	page, err := usecase.ListDeliveries(bg, orgId, models.WebhookDeliveryFilters{WebhookId: &webhookId}, nil, 10)
+	require.NoError(t, err)
+	assert.Equal(t, []uuid.UUID{deliveryId}, deliveryIds(page.Items))
+}

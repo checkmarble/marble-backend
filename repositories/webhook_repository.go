@@ -51,6 +51,17 @@ func (repo *MarbleDbRepository) GetWebhook(ctx context.Context, exec Executor, i
 	return SqlToModel(ctx, exec, query, dbmodels.AdaptNewWebhook)
 }
 
+// GetWebhookIncludingDeleted returns a webhook even if it was soft-deleted. The delivery log uses it: the deliveries
+// of a deleted endpoint stay in the log and can still be filtered on.
+func (repo *MarbleDbRepository) GetWebhookIncludingDeleted(ctx context.Context, exec Executor, id uuid.UUID) (models.NewWebhook, error) {
+	query := NewQueryBuilder().
+		Select(dbmodels.NewWebhookFields...).
+		From(dbmodels.TABLE_NEW_WEBHOOKS).
+		Where(squirrel.Eq{"id": id})
+
+	return SqlToModel(ctx, exec, query, dbmodels.AdaptNewWebhook)
+}
+
 func (repo *MarbleDbRepository) ListWebhooks(ctx context.Context, exec Executor, orgId uuid.UUID) ([]models.NewWebhook, error) {
 	query := NewQueryBuilder().
 		Select(dbmodels.NewWebhookFields...).

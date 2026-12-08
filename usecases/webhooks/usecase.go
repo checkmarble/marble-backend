@@ -17,6 +17,7 @@ import (
 type webhooksRepository interface {
 	CreateWebhook(ctx context.Context, exec repositories.Executor, webhook models.NewWebhook) error
 	GetWebhook(ctx context.Context, exec repositories.Executor, id uuid.UUID) (models.NewWebhook, error)
+	GetWebhookIncludingDeleted(ctx context.Context, exec repositories.Executor, id uuid.UUID) (models.NewWebhook, error)
 	ListWebhooks(ctx context.Context, exec repositories.Executor, orgId uuid.UUID) ([]models.NewWebhook, error)
 	UpdateWebhook(ctx context.Context, exec repositories.Executor, id uuid.UUID, update models.NewWebhookUpdate) error
 	DeleteWebhook(ctx context.Context, exec repositories.Executor, id uuid.UUID) error
@@ -492,8 +493,9 @@ func (usecase WebhooksUsecase) ListDeliveries(
 
 	exec := usecase.executorFactory.NewExecutor()
 
+	// A deleted endpoint keeps its deliveries in the log, so filtering on it must keep working.
 	if filters.WebhookId != nil {
-		webhook, err := usecase.webhookRepository.GetWebhook(ctx, exec, *filters.WebhookId)
+		webhook, err := usecase.webhookRepository.GetWebhookIncludingDeleted(ctx, exec, *filters.WebhookId)
 		if err != nil {
 			if errors.Is(err, models.NotFoundError) {
 				return models.Paginated[models.WebhookDelivery]{},

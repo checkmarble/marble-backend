@@ -513,7 +513,7 @@ func (suite *WebhooksUsecaseTestSuite) Test_ListDeliveries_foreign_webhook_id_fo
 	otherOrganizationId := uuid.New()
 	suite.enforceSecurity.On("CanReadWebhookDeliveries", suite.ctx, suite.organizationId).Return(nil)
 	suite.executorFactory.On("NewExecutor").Return(suite.exec)
-	suite.webhookRepository.On("GetWebhook", suite.ctx, suite.exec, webhookId).
+	suite.webhookRepository.On("GetWebhookIncludingDeleted", suite.ctx, suite.exec, webhookId).
 		Return(models.NewWebhook{Id: webhookId, OrganizationId: otherOrganizationId}, nil)
 
 	filters := models.WebhookDeliveryFilters{WebhookId: &webhookId}
@@ -545,7 +545,7 @@ func (suite *WebhooksUsecaseTestSuite) Test_ListDeliveries_webhook_not_found() {
 	webhookId := pure_utils.NewId()
 	suite.enforceSecurity.On("CanReadWebhookDeliveries", suite.ctx, suite.organizationId).Return(nil)
 	suite.executorFactory.On("NewExecutor").Return(suite.exec)
-	suite.webhookRepository.On("GetWebhook", suite.ctx, suite.exec, webhookId).
+	suite.webhookRepository.On("GetWebhookIncludingDeleted", suite.ctx, suite.exec, webhookId).
 		Return(models.NewWebhook{}, models.NotFoundError)
 
 	filters := models.WebhookDeliveryFilters{WebhookId: &webhookId}
@@ -561,7 +561,7 @@ func (suite *WebhooksUsecaseTestSuite) Test_ListDeliveries_same_org_webhook_filt
 	webhookId := pure_utils.NewId()
 	suite.enforceSecurity.On("CanReadWebhookDeliveries", suite.ctx, suite.organizationId).Return(nil)
 	suite.executorFactory.On("NewExecutor").Return(suite.exec)
-	suite.webhookRepository.On("GetWebhook", suite.ctx, suite.exec, webhookId).
+	suite.webhookRepository.On("GetWebhookIncludingDeleted", suite.ctx, suite.exec, webhookId).
 		Return(models.NewWebhook{Id: webhookId, OrganizationId: suite.organizationId}, nil)
 	suite.webhookRepository.On("ListWebhookDeliveries", suite.ctx, suite.exec, suite.organizationId,
 		mock.MatchedBy(func(f models.WebhookDeliveryFilters) bool {
