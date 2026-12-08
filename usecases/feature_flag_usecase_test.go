@@ -130,6 +130,7 @@ func TestListOrganizationFeatureFlags(t *testing.T) {
 	t.Setenv("ENABLE_ASYNC_DECISION_STORAGE", "")
 	t.Setenv("ENABLE_CUSTOM_ROLES", orgId.String())
 	t.Setenv("ENABLE_ROLE_BINDING_CAVEATS", otherOrgId.String())
+	t.Setenv("ENABLE_MCP", "all")
 
 	uc, _ := newFeatureFlagUsecase(models.ForbiddenError)
 	uc.enforceSecurity = fakeFeatureFlagSecurity{err: models.ForbiddenError, orgId: orgId}
@@ -140,6 +141,7 @@ func TestListOrganizationFeatureFlags(t *testing.T) {
 		"ASYNC_DECISION_STORAGE": false,
 		"CUSTOM_ROLES":           true,
 		"ROLE_BINDING_CAVEATS":   false,
+		"MCP":                    true,
 	}, flags)
 }
 
