@@ -20,7 +20,6 @@ func (repo *MarbleDbRepository) ListScreeningReviewCases(
 	ctx context.Context,
 	exec Executor,
 	params models.ScreeningReviewCasesParams,
-	offsetCase *models.CaseMetadata,
 ) ([]models.Case, error) {
 	if err := validateMarbleDbExecutor(exec); err != nil {
 		return nil, err
@@ -39,7 +38,7 @@ func (repo *MarbleDbRepository) ListScreeningReviewCases(
 	now := time.Now()
 
 	if params.Filter == models.ScreeningReviewFilterToReview {
-		query := buildScreeningReviewCasesBranch(NewQueryBuilder(), params, offsetCase, now, true)
+		query := buildScreeningReviewCasesBranch(NewQueryBuilder(), params, now, true)
 		return SqlToListOfModels(ctx, exec, query, dbmodels.AdaptCase)
 	}
 
@@ -49,7 +48,6 @@ func (repo *MarbleDbRepository) ListScreeningReviewCases(
 	openSQL, openArgs, err := buildScreeningReviewCasesBranch(
 		squirrel.StatementBuilder.PlaceholderFormat(squirrel.Question),
 		params,
-		offsetCase,
 		now,
 		true,
 	).ToSql()
@@ -59,7 +57,6 @@ func (repo *MarbleDbRepository) ListScreeningReviewCases(
 	closedSQL, closedArgs, err := buildScreeningReviewCasesBranch(
 		squirrel.StatementBuilder.PlaceholderFormat(squirrel.Question),
 		params,
-		offsetCase,
 		now,
 		false,
 	).ToSql()
@@ -93,7 +90,6 @@ func (q rawSQLQuery) ToSql() (string, []any, error) {
 func buildScreeningReviewCasesBranch(
 	builder squirrel.StatementBuilderType,
 	params models.ScreeningReviewCasesParams,
-	offsetCase *models.CaseMetadata,
 	now time.Time,
 	openOnly bool,
 ) squirrel.SelectBuilder {
@@ -133,12 +129,12 @@ func buildScreeningReviewCasesBranch(
 		query = query.Where("? <% c.name", params.Name)
 	}
 
-	if offsetCase != nil {
+	if params.Cursor != nil {
 		query = query.Where(
 			"((c.boost IS NULL), c.created_at, c.id) > (?, ?, ?)",
-			offsetCase.Boost == nil,
-			offsetCase.CreatedAt,
-			offsetCase.Id,
+			params.Cursor.BoostIsNull,
+			params.Cursor.CreatedAt,
+			params.Cursor.Id,
 		)
 	}
 

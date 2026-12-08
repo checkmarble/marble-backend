@@ -24,7 +24,6 @@ import (
 	"github.com/cockroachdb/errors"
 	"github.com/google/uuid"
 	"github.com/guregu/null/v5"
-	"github.com/jackc/pgx/v5"
 )
 
 type CaseUseCaseRepository interface {
@@ -33,8 +32,8 @@ type CaseUseCaseRepository interface {
 	DeleteCaseManualEntity(context.Context, repositories.Executor, uuid.UUID, string, models.CaseEntityRef) (*models.CaseManualEntity, error)
 	ListOrganizationCases(ctx context.Context, tx repositories.Transaction, filters models.CaseFilters,
 		pagination models.PaginationAndSorting) ([]models.Case, error)
-	ListScreeningReviewCases(ctx context.Context, exec repositories.Executor, params models.ScreeningReviewCasesParams,
-		offsetCase *models.CaseMetadata) ([]models.Case, error)
+	ListScreeningReviewCases(ctx context.Context, exec repositories.Executor,
+		params models.ScreeningReviewCasesParams) ([]models.Case, error)
 	CountContinuousScreeningMatchesByCaseIds(ctx context.Context, exec repositories.Executor, orgId uuid.UUID,
 		caseIds []uuid.UUID) ([]models.ScreeningReviewCaseMatchCounts, error)
 	ListContinuousScreeningsWithMatchesByCaseIds(ctx context.Context, exec repositories.Executor, orgId uuid.UUID,
@@ -312,27 +311,10 @@ func (usecase *CaseUseCase) ListScreeningReviewCases(
 			return models.ScreeningReviewCasesPage{}, nil
 		}
 
-		var offsetCase *models.CaseMetadata
-		if params.OffsetId != "" {
-			meta, err := usecase.repository.GetCaseMetadataById(ctx, exec, params.OffsetId)
-			if errors.Is(err, pgx.ErrNoRows) {
-				return models.ScreeningReviewCasesPage{}, errors.Wrap(models.NotFoundError,
-					"No row found matching the provided offset case Id")
-			}
-			if err != nil {
-				return models.ScreeningReviewCasesPage{}, errors.Wrap(err, "Error fetching offset case")
-			}
-			if meta.OrganizationId != params.OrganizationId {
-				return models.ScreeningReviewCasesPage{}, errors.Wrap(models.ForbiddenError,
-					"offset case does not belong to the organization")
-			}
-			offsetCase = &meta
-		}
-
 		fetchParams := params
 		fetchParams.MaxCases = params.MaxCases + 1
 
-		cases, err := usecase.repository.ListScreeningReviewCases(ctx, exec, fetchParams, offsetCase)
+		cases, err := usecase.repository.ListScreeningReviewCases(ctx, exec, fetchParams)
 		if err != nil {
 			return models.ScreeningReviewCasesPage{}, err
 		}
@@ -396,10 +378,9 @@ func (usecase *CaseUseCase) ListScreeningReviewCases(
 		selectedCases := cases[:selectedCount]
 		selectedCaseUUIDs := caseUUIDs[:selectedCount]
 
-		var nextCursor *string
+		var nextCursor *models.ScreeningReviewCursor
 		if hasNextPage && len(selectedCases) > 0 {
-			lastId := selectedCases[len(selectedCases)-1].Id
-			nextCursor = &lastId
+			nextCursor = utils.Ptr(models.NewScreeningReviewCursor(selectedCases[len(selectedCases)-1]))
 		}
 
 		screenings, err := usecase.repository.ListContinuousScreeningsWithMatchesByCaseIds(

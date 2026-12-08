@@ -86,7 +86,7 @@ func TestListScreeningReviewCases_SlicesWholeCasesAtHitLimit(t *testing.T) {
 	}
 
 	repository := new(mocks.CaseRepository)
-	repository.On("ListScreeningReviewCases", ctx, exec, mock.Anything, (*models.CaseMetadata)(nil)).
+	repository.On("ListScreeningReviewCases", ctx, exec, mock.Anything).
 		Return(fetchedCases, nil)
 	repository.On("CountContinuousScreeningMatchesByCaseIds", ctx, exec, orgId, []uuid.UUID{case1Id, case2Id, case3Id}).
 		Return([]models.ScreeningReviewCaseMatchCounts{
@@ -134,53 +134,9 @@ func TestListScreeningReviewCases_SlicesWholeCasesAtHitLimit(t *testing.T) {
 	require.Len(t, page.Cases, 2)
 	require.True(t, page.HasNextPage)
 	require.NotNil(t, page.NextCursor)
-	require.Equal(t, case2Id.String(), *page.NextCursor)
+	require.Equal(t, case2Id.String(), page.NextCursor.Id)
 	require.Len(t, page.Cases[0].ContinuousScreenings, 1)
 	require.Len(t, page.Cases[0].ContinuousScreenings[0].Matches[0].Comments, 1)
 	require.Len(t, page.Cases[1].ContinuousScreenings, 1)
-	repository.AssertExpectations(t)
-}
-
-func TestListScreeningReviewCases_RejectsCrossOrgOffsetCase(t *testing.T) {
-	ctx := context.Background()
-	orgId := uuid.New()
-	otherOrgId := uuid.New()
-	inboxId := uuid.New()
-	offsetId := uuid.NewString()
-
-	exec := new(mocks.Executor)
-	executorFactory := new(mocks.ExecutorFactory)
-	executorFactory.On("NewExecutor").Return(exec)
-
-	inbox := models.Inbox{Id: inboxId, OrganizationId: orgId}
-	sec := new(mocks.EnforceSecurity)
-	sec.On("ReadInbox", inbox).Return(nil)
-	inboxRepository := new(mocks.InboxRepository)
-	inboxRepository.On("ListInboxes", ctx, exec, orgId, []uuid.UUID(nil), false).Return([]models.Inbox{inbox}, nil)
-
-	repository := new(mocks.CaseRepository)
-	repository.On("GetCaseMetadataById", ctx, exec, offsetId).
-		Return(models.CaseMetadata{Id: offsetId, OrganizationId: otherOrgId}, nil)
-
-	usecase := CaseUseCase{
-		enforceSecurity: sec,
-		repository:      repository,
-		inboxReader: inboxes.InboxReader{
-			EnforceSecurity: sec,
-			InboxRepository: inboxRepository,
-			Credentials:     models.Credentials{RoleBindings: models.NativeRoleBindings([]models.Role{models.ADMIN})},
-		},
-		executorFactory: executorFactory,
-	}
-
-	_, err := usecase.ListScreeningReviewCases(ctx, models.ScreeningReviewCasesParams{
-		OrganizationId: orgId,
-		AssigneeId:     models.UserId(uuid.NewString()),
-		Filter:         models.ScreeningReviewFilterToReview,
-		OffsetId:       offsetId,
-		Limit:          50,
-	})
-
-	require.ErrorIs(t, err, models.ForbiddenError)
 	repository.AssertExpectations(t)
 }

@@ -22,9 +22,9 @@ func (r *CaseRepository) ListOrganizationCases(ctx context.Context, tx repositor
 }
 
 func (r *CaseRepository) ListScreeningReviewCases(ctx context.Context, exec repositories.Executor,
-	params models.ScreeningReviewCasesParams, offsetCase *models.CaseMetadata,
+	params models.ScreeningReviewCasesParams,
 ) ([]models.Case, error) {
-	args := r.Called(ctx, exec, params, offsetCase)
+	args := r.Called(ctx, exec, params)
 	return args.Get(0).([]models.Case), args.Error(1)
 }
 
