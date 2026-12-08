@@ -287,3 +287,45 @@ func TestHydrateContinuousScreeningMatches(t *testing.T) {
 	assert.JSONEq(t, string(matchPayload), string(screenings[0].Matches[0].Payload))
 	assert.JSONEq(t, `{"score":0.2}`, string(screenings[0].Matches[1].Payload))
 }
+
+func TestHydrateContinuousScreeningsConcurrent(t *testing.T) {
+	ctx := context.Background()
+	rw := newFileOffloadedReadWriter(t)
+
+	orgId := uuid.New()
+	screenings := make([]models.ContinuousScreeningWithMatches, 6)
+	for i := range screenings {
+		csId := uuid.New()
+		entityPayload := []byte(`{"id":"entity-` + csId.String() + `"}`)
+		require.NoError(t, rw.OffloadContinuousScreeningEntityPayload(ctx, orgId, csId, entityPayload))
+
+		matches := make([]models.ContinuousScreeningMatch, 5)
+		for j := range matches {
+			matchId := uuid.New()
+			matchPayload := []byte(`{"score":0.8,"id":"` + matchId.String() + `"}`)
+			require.NoError(t, rw.OffloadContinuousScreeningMatchPayload(ctx, orgId, csId, matchId, matchPayload))
+			matches[j] = models.ContinuousScreeningMatch{
+				Id:                    matchId,
+				ContinuousScreeningId: csId,
+			}
+		}
+
+		screenings[i] = models.ContinuousScreeningWithMatches{
+			ContinuousScreening: models.ContinuousScreening{
+				Id:                   csId,
+				OrgId:                orgId,
+				OpenSanctionEntityId: utils.Ptr("entity-" + csId.String()),
+			},
+			Matches: matches,
+		}
+	}
+
+	require.NoError(t, rw.HydrateContinuousScreenings(ctx, screenings))
+
+	for i := range screenings {
+		assert.JSONEq(t, `{"id":"entity-`+screenings[i].Id.String()+`"}`, string(screenings[i].OpenSanctionEntityPayload))
+		for j := range screenings[i].Matches {
+			assert.JSONEq(t, `{"score":0.8,"id":"`+screenings[i].Matches[j].Id.String()+`"}`, string(screenings[i].Matches[j].Payload))
+		}
+	}
+}

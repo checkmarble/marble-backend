@@ -21,6 +21,27 @@ func (r *CaseRepository) ListOrganizationCases(ctx context.Context, tx repositor
 	return args.Get(0).([]models.Case), args.Error(1)
 }
 
+func (r *CaseRepository) ListScreeningReviewCases(ctx context.Context, exec repositories.Executor,
+	params models.ScreeningReviewCasesParams, offsetCase *models.CaseMetadata,
+) ([]models.Case, error) {
+	args := r.Called(ctx, exec, params, offsetCase)
+	return args.Get(0).([]models.Case), args.Error(1)
+}
+
+func (r *CaseRepository) CountContinuousScreeningMatchesByCaseIds(ctx context.Context, exec repositories.Executor,
+	orgId uuid.UUID, caseIds []uuid.UUID,
+) ([]models.ScreeningReviewCaseMatchCounts, error) {
+	args := r.Called(ctx, exec, orgId, caseIds)
+	return args.Get(0).([]models.ScreeningReviewCaseMatchCounts), args.Error(1)
+}
+
+func (r *CaseRepository) ListContinuousScreeningsWithMatchesByCaseIds(ctx context.Context, exec repositories.Executor,
+	orgId uuid.UUID, caseIds []uuid.UUID,
+) ([]models.ContinuousScreeningWithMatches, error) {
+	args := r.Called(ctx, exec, orgId, caseIds)
+	return args.Get(0).([]models.ContinuousScreeningWithMatches), args.Error(1)
+}
+
 func (r *CaseRepository) GetCaseById(ctx context.Context, exec repositories.Executor, caseId string) (models.Case, error) {
 	args := r.Called(ctx, exec, caseId)
 	return args.Get(0).(models.Case), args.Error(1)

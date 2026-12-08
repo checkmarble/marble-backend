@@ -272,6 +272,7 @@ func addRoutes(r *gin.Engine, conf Configuration, uc usecases.Usecases, auth uti
 	router.GET("/continuous-screenings/client-data-indexing", tom,
 		handleListContinuousScreeningClientDataIndexing(uc))
 	router.GET("/continuous-screenings", tom, handleListContinuousScreeningsForOrg(uc))
+	router.GET("/continuous-screenings/review-cases", tom, handleListScreeningReviewCases(uc))
 	router.PATCH("/continuous-screenings/:id/dismiss", tom,
 		handleDismissContinuousScreening(uc))
 	router.POST("/continuous-screenings/:id/load-more", tom,
