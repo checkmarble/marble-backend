@@ -717,7 +717,7 @@ type structuredFormat struct {
 	cite []core.ObjectRef
 }
 
-func (f *structuredFormat) ApplyStructured(_ core.TaskKind, doc *core.Document, _ json.RawMessage) error {
+func (f *structuredFormat) ApplyStructured(_ core.TaskKind, doc *core.Document, _ json.RawMessage, _ core.StructuredContext) error {
 	doc.AddItem("personnes.pp", "pp", f.cite...)
 	return nil
 }
@@ -757,7 +757,7 @@ type manualOverwriteFormat struct {
 	value string
 }
 
-func (f *manualOverwriteFormat) ApplyStructured(_ core.TaskKind, doc *core.Document, _ json.RawMessage) error {
+func (f *manualOverwriteFormat) ApplyStructured(_ core.TaskKind, doc *core.Document, _ json.RawMessage, _ core.StructuredContext) error {
 	doc.Values[f.path] = core.Value{Value: f.value, Origin: core.OriginLLM}
 	return nil
 }
