@@ -600,6 +600,8 @@ func (usecases *UsecasesWithCreds) NewSarGenerationWorker(timeout time.Duration,
 	if traceBucketUrl != "" {
 		traces = engine.BlobTraceStore{Blobs: usecases.Repositories.BlobRepository, BucketUrl: traceBucketUrl}
 	}
+	aiAgent := usecases.NewAiAgentUsecase()
+	prompts := engine.FSPrompts{FS: usecases.aiPromptsFS}
 	o := engine.NewOrchestrator(engine.Deps{
 		ExecutorFactory:    usecases.NewExecutorFactory(),
 		TransactionFactory: usecases.NewTransactionFactory(),
@@ -607,8 +609,8 @@ func (usecases *UsecasesWithCreds) NewSarGenerationWorker(timeout time.Duration,
 		Selection:          repo,
 		Generation:         repo,
 		DataModels:         utils.Ptr(usecases.NewDataModelUseCase()),
-		Runner:             engine.UnavailableRunner{}, // no LLM agent yet
-		Prompts:            engine.FSPrompts{FS: usecases.aiPromptsFS},
+		Runner:             engine.NewAgentRunner(engine.NewLlmberjackLLM(&aiAgent, usecases.aiAgentModelConfig), prompts, engine.AgentLimits{}),
+		Prompts:            prompts,
 		Traces:             traces,
 		FormatGetter:       formats.Get,
 		Parallelism:        parallelism,

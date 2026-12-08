@@ -94,6 +94,9 @@ type AiAccessChecker interface {
 // the organization feature access CaseAiAssist (license / entitlement).
 type caseReviewAiAccess interface {
 	HasAiCaseReviewEnabled(ctx context.Context, orgId uuid.UUID) (bool, error)
+	// CheckSarGenerationConfigured refuses (BadParameterError, English message) when the
+	// server AI configuration or the prompts cannot run a generation.
+	CheckSarGenerationConfigured() error
 }
 
 // AiAccessFromCaseReview adapts the case review access check to AiAccessChecker.
@@ -109,7 +112,7 @@ func (a aiAccessAdapter) CheckAiAccess(ctx context.Context, orgId uuid.UUID) err
 	if !ok {
 		return models.NewSarError(models.ForbiddenError, models.SarCodeAiUnavailable, "AI generation is not available for your organization")
 	}
-	return nil
+	return a.r.CheckSarGenerationConfigured()
 }
 
 // StartGeneration starts the `generate` job of a declaration.
