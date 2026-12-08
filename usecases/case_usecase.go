@@ -24,6 +24,7 @@ import (
 	"github.com/cockroachdb/errors"
 	"github.com/google/uuid"
 	"github.com/guregu/null/v5"
+	"github.com/jackc/pgx/v5"
 )
 
 type CaseUseCaseRepository interface {
@@ -32,6 +33,12 @@ type CaseUseCaseRepository interface {
 	DeleteCaseManualEntity(context.Context, repositories.Executor, uuid.UUID, string, models.CaseEntityRef) (*models.CaseManualEntity, error)
 	ListOrganizationCases(ctx context.Context, tx repositories.Transaction, filters models.CaseFilters,
 		pagination models.PaginationAndSorting) ([]models.Case, error)
+	ListScreeningReviewCases(ctx context.Context, exec repositories.Executor, params models.ScreeningReviewCasesParams,
+		offsetCase *models.CaseMetadata) ([]models.Case, error)
+	CountContinuousScreeningMatchesByCaseIds(ctx context.Context, exec repositories.Executor, orgId uuid.UUID,
+		caseIds []uuid.UUID) ([]models.ScreeningReviewCaseMatchCounts, error)
+	ListContinuousScreeningsWithMatchesByCaseIds(ctx context.Context, exec repositories.Executor, orgId uuid.UUID,
+		caseIds []uuid.UUID) ([]models.ContinuousScreeningWithMatches, error)
 	GetCaseById(ctx context.Context, exec repositories.Executor, caseId string) (models.Case, error)
 	GetCaseByIdForUpdate(ctx context.Context, exec repositories.Executor, caseId string) (models.CaseMetadata, error)
 	GetCaseMetadataById(ctx context.Context, exec repositories.Executor, caseId string) (models.CaseMetadata, error)
@@ -264,6 +271,199 @@ func (usecase *CaseUseCase) ListCases(
 			}, nil
 		},
 	)
+}
+
+func (usecase *CaseUseCase) ListScreeningReviewCases(
+	ctx context.Context,
+	params models.ScreeningReviewCasesParams,
+) (models.ScreeningReviewCasesPage, error) {
+	if params.Limit <= 0 {
+		params.Limit = models.DefaultScreeningReviewLimit
+	}
+	if params.Limit > models.MaxScreeningReviewLimit {
+		return models.ScreeningReviewCasesPage{}, errors.Wrapf(
+			models.BadParameterError,
+			"limit must be at most %d",
+			models.MaxScreeningReviewLimit,
+		)
+	}
+	if params.MaxCases <= 0 || params.MaxCases > models.MaxScreeningReviewMaxCases {
+		params.MaxCases = models.DefaultScreeningReviewMaxCases
+	}
+
+	run := func(exec repositories.Executor) (models.ScreeningReviewCasesPage, error) {
+		availableInboxIds, err := usecase.getAvailableInboxIds(ctx, exec, params.OrganizationId)
+		if err != nil {
+			return models.ScreeningReviewCasesPage{}, err
+		}
+		if len(params.InboxIds) > 0 {
+			for _, inboxId := range params.InboxIds {
+				if !slices.Contains(availableInboxIds, inboxId) {
+					return models.ScreeningReviewCasesPage{}, errors.Wrap(
+						models.ForbiddenError, fmt.Sprintf("inbox %s is not accessible", inboxId),
+					)
+				}
+			}
+		} else {
+			params.InboxIds = availableInboxIds
+		}
+
+		if len(params.InboxIds) == 0 {
+			return models.ScreeningReviewCasesPage{}, nil
+		}
+
+		var offsetCase *models.CaseMetadata
+		if params.OffsetId != "" {
+			meta, err := usecase.repository.GetCaseMetadataById(ctx, exec, params.OffsetId)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return models.ScreeningReviewCasesPage{}, errors.Wrap(models.NotFoundError,
+					"No row found matching the provided offset case Id")
+			}
+			if err != nil {
+				return models.ScreeningReviewCasesPage{}, errors.Wrap(err, "Error fetching offset case")
+			}
+			if meta.OrganizationId != params.OrganizationId {
+				return models.ScreeningReviewCasesPage{}, errors.Wrap(models.ForbiddenError,
+					"offset case does not belong to the organization")
+			}
+			offsetCase = &meta
+		}
+
+		fetchParams := params
+		fetchParams.MaxCases = params.MaxCases + 1
+
+		cases, err := usecase.repository.ListScreeningReviewCases(ctx, exec, fetchParams, offsetCase)
+		if err != nil {
+			return models.ScreeningReviewCasesPage{}, err
+		}
+		if len(cases) == 0 {
+			return models.ScreeningReviewCasesPage{}, nil
+		}
+
+		hasMoreRaw := len(cases) > params.MaxCases
+		if hasMoreRaw {
+			cases = cases[:params.MaxCases]
+		}
+
+		for _, c := range cases {
+			if err := usecase.enforceSecurity.ReadOrUpdateCase(c.GetMetadata(), availableInboxIds); err != nil {
+				return models.ScreeningReviewCasesPage{}, err
+			}
+		}
+
+		caseUUIDs := make([]uuid.UUID, len(cases))
+		for i, c := range cases {
+			parsed, err := uuid.Parse(c.Id)
+			if err != nil {
+				return models.ScreeningReviewCasesPage{}, errors.Wrap(err, "invalid case id")
+			}
+			caseUUIDs[i] = parsed
+		}
+
+		counts, err := usecase.repository.CountContinuousScreeningMatchesByCaseIds(ctx, exec, params.OrganizationId, caseUUIDs)
+		if err != nil {
+			return models.ScreeningReviewCasesPage{}, errors.Wrap(err, "failed to count continuous screening matches")
+		}
+		countsByCaseId := make(map[string]models.ScreeningReviewCaseMatchCounts, len(counts))
+		for _, count := range counts {
+			countsByCaseId[count.CaseId] = count
+		}
+
+		// Keep whole cases in cursor order until the filter's hit target is reached.
+		matchingCount := 0
+		selectedCount := 0
+		for i, c := range cases {
+			selectedCount = i + 1
+			stat := countsByCaseId[c.Id]
+			switch params.Filter {
+			case models.ScreeningReviewFilterToReview:
+				matchingCount += stat.PendingMatches
+			case models.ScreeningReviewFilterValidated:
+				if c.Status == models.CaseClosed {
+					matchingCount += stat.TotalMatches
+				} else {
+					matchingCount += stat.TotalMatches - stat.PendingMatches
+				}
+			default:
+				matchingCount += stat.TotalMatches
+			}
+			if matchingCount >= params.Limit {
+				break
+			}
+		}
+
+		hasNextPage := selectedCount < len(cases) || hasMoreRaw
+		selectedCases := cases[:selectedCount]
+		selectedCaseUUIDs := caseUUIDs[:selectedCount]
+
+		var nextCursor *string
+		if hasNextPage && len(selectedCases) > 0 {
+			lastId := selectedCases[len(selectedCases)-1].Id
+			nextCursor = &lastId
+		}
+
+		screenings, err := usecase.repository.ListContinuousScreeningsWithMatchesByCaseIds(
+			ctx, exec, params.OrganizationId, selectedCaseUUIDs,
+		)
+		if err != nil {
+			return models.ScreeningReviewCasesPage{}, errors.Wrap(err, "failed to load continuous screenings for review cases")
+		}
+
+		if err := usecase.offloadedReader.HydrateContinuousScreenings(ctx, screenings); err != nil {
+			return models.ScreeningReviewCasesPage{}, errors.Wrap(err, "failed to hydrate continuous screenings")
+		}
+
+		matchIdToMatch := make(map[string]*models.ContinuousScreeningMatch)
+		matchUUIDs := make([]uuid.UUID, 0)
+		for si := range screenings {
+			for mi := range screenings[si].Matches {
+				m := &screenings[si].Matches[mi]
+				matchIdToMatch[m.Id.String()] = m
+				matchUUIDs = append(matchUUIDs, m.Id)
+			}
+		}
+		if len(matchUUIDs) > 0 {
+			comments, err := usecase.repository.ListContinuousScreeningMatchCommentsByMatchIds(ctx, exec, matchUUIDs)
+			if err != nil {
+				return models.ScreeningReviewCasesPage{}, errors.Wrap(err, "failed to load continuous screening match comments")
+			}
+			for _, comment := range comments {
+				if m, ok := matchIdToMatch[comment.MatchId]; ok {
+					m.Comments = append(m.Comments, comment)
+				}
+			}
+		}
+
+		screeningsByCaseId := make(map[string][]models.ContinuousScreeningWithMatches, len(selectedCases))
+		for _, s := range screenings {
+			if s.CaseId != nil {
+				caseId := s.CaseId.String()
+				screeningsByCaseId[caseId] = append(screeningsByCaseId[caseId], s)
+			}
+		}
+		for i := range selectedCases {
+			selectedCases[i].ContinuousScreenings = screeningsByCaseId[selectedCases[i].Id]
+		}
+
+		return models.ScreeningReviewCasesPage{
+			Cases:       selectedCases,
+			HasNextPage: hasNextPage,
+			NextCursor:  nextCursor,
+		}, nil
+	}
+
+	// Only open a transaction when a name filter needs SET LOCAL pg_trgm.word_similarity_threshold.
+	if params.Name != "" {
+		return executor_factory.TransactionReturnValue(
+			ctx,
+			usecase.transactionFactory,
+			func(tx repositories.Transaction) (models.ScreeningReviewCasesPage, error) {
+				return run(tx)
+			},
+		)
+	}
+
+	return run(usecase.executorFactory.NewExecutor())
 }
 
 func (usecase *CaseUseCase) GetCasesReferents(ctx context.Context, caseIds []string) (map[string]models.CaseReferents, error) {
@@ -1490,13 +1690,8 @@ func (usecase *CaseUseCase) getCaseWithDetails(ctx context.Context, exec reposit
 			return models.Case{}, err
 		}
 
-		for i := range continuousScreeningsWithMatches {
-			if err := usecase.offloadedReader.HydrateContinuousScreeningEntity(ctx, &continuousScreeningsWithMatches[i]); err != nil {
-				return models.Case{}, errors.Wrap(err, "failed to hydrate continuous screening entity")
-			}
-			if err := usecase.offloadedReader.HydrateContinuousScreeningMatch(ctx, &continuousScreeningsWithMatches[i]); err != nil {
-				return models.Case{}, errors.Wrap(err, "failed to hydrate continuous screening match")
-			}
+		if err := usecase.offloadedReader.HydrateContinuousScreenings(ctx, continuousScreeningsWithMatches); err != nil {
+			return models.Case{}, errors.Wrap(err, "failed to hydrate continuous screenings")
 		}
 
 		err = models.AttachMatchComments(continuousScreeningsWithMatches, func(ids []uuid.UUID) ([]models.ScreeningMatchComment, error) {

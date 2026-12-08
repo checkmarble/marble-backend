@@ -75,7 +75,9 @@ func (c Case) GetMetadata() CaseMetadata {
 		OrganizationId: c.OrganizationId,
 		Status:         c.Status,
 		InboxId:        c.InboxId,
+		Outcome:        c.Outcome,
 		Type:           c.Type,
+		Boost:          c.Boost,
 	}
 }
 
@@ -95,6 +97,7 @@ type CaseMetadata struct {
 	InboxId        uuid.UUID
 	Outcome        CaseOutcome
 	Type           CaseType
+	Boost          *BoostReason
 }
 
 type CaseStatus string

@@ -414,7 +414,7 @@ func (repo *MarbleDbRepository) ListContinuousScreeningsWithMatchesByCaseId(
 	}
 
 	query := selectContinuousScreeningWithMatches().
-		Where(squirrel.Eq{"cs.case_id": caseId})
+		Where(squirrel.Eq{"cs.org_id": orgId, "cs.case_id": caseId})
 
 	return SqlToListOfModels(ctx, exec, query, dbmodels.AdaptContinuousScreeningWithMatches)
 }

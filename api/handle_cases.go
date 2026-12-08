@@ -67,6 +67,40 @@ func handleListCases(uc usecases.Usecases) func(c *gin.Context) {
 	}
 }
 
+func handleListScreeningReviewCases(uc usecases.Usecases) func(c *gin.Context) {
+	return func(c *gin.Context) {
+		ctx := c.Request.Context()
+		organizationId, err := utils.OrganizationIdFromRequest(c.Request)
+		if presentError(ctx, c, err) {
+			return
+		}
+		creds, found := utils.CredentialsFromCtx(ctx)
+		if !found {
+			presentError(ctx, c, errors.Errorf("no credentials in context"))
+			return
+		}
+
+		var query dto.ScreeningReviewCasesQuery
+		if err := c.ShouldBind(&query); err != nil {
+			presentError(ctx, c, errors.Wrap(models.BadParameterError, err.Error()))
+			return
+		}
+
+		params, err := query.Parse(organizationId, creds.ActorIdentity.UserId)
+		if presentError(ctx, c, err) {
+			return
+		}
+
+		usecase := usecasesWithCreds(ctx, uc).NewCaseUseCase()
+		page, err := usecase.ListScreeningReviewCases(ctx, params)
+		if presentError(ctx, c, err) {
+			return
+		}
+
+		c.JSON(http.StatusOK, dto.AdaptScreeningReviewCasesPageDto(page))
+	}
+}
+
 type CaseInput struct {
 	Id string `uri:"case_id" binding:"required,uuid"`
 }

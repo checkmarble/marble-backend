@@ -15,7 +15,10 @@ import (
 	"github.com/cockroachdb/errors"
 	"github.com/google/uuid"
 	"gocloud.dev/blob"
+	"golang.org/x/sync/errgroup"
 )
+
+const hydrateMaxConcurrency = 20
 
 type offloadableRepository interface {
 	GetOffloadedDecisionRuleKey(orgId uuid.UUID, decisionId, ruleId, outcome string, createdAt time.Time) string
@@ -584,6 +587,65 @@ func (uc OffloadedReadWriter) HydrateFreeformSearchResult(
 	return nil
 }
 
+// HydrateContinuousScreenings concurrently fills in offloaded entity and match payloads from
+// blob storage for a slice of continuous screenings. No-op when offloading is disabled.
+func (uc OffloadedReadWriter) HydrateContinuousScreenings(
+	ctx context.Context, screenings []models.ContinuousScreeningWithMatches,
+) error {
+	if !uc.IsOffloadingEnabled() || len(screenings) == 0 {
+		return nil
+	}
+
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(hydrateMaxConcurrency)
+
+	for i := range screenings {
+		screening := &screenings[i]
+		if screening.OpenSanctionEntityId != nil && len(screening.OpenSanctionEntityPayload) == 0 {
+			g.Go(func() error {
+				return uc.HydrateContinuousScreeningEntity(gctx, screening)
+			})
+		}
+
+		for j := range screening.Matches {
+			if len(screening.Matches[j].Payload) > 0 {
+				continue
+			}
+			match := &screening.Matches[j]
+			orgId := screening.OrgId
+			screeningId := screening.Id
+			g.Go(func() error {
+				return uc.hydrateSingleContinuousScreeningMatch(gctx, orgId, screeningId, match)
+			})
+		}
+	}
+
+	return g.Wait()
+}
+
+func (uc OffloadedReadWriter) hydrateSingleContinuousScreeningMatch(
+	ctx context.Context,
+	orgId, screeningId uuid.UUID,
+	match *models.ContinuousScreeningMatch,
+) error {
+	payload, err := uc.ReadOffloadedContinuousScreeningMatchPayload(ctx, orgId, screeningId, match.Id)
+	if err != nil {
+		return errors.Wrap(err, "failed to read continuous screening match payload")
+	}
+	if len(payload) == 0 {
+		utils.LoggerFromContext(ctx).WarnContext(ctx,
+			"continuous screening match payload is missing from both the DB column and blob storage",
+			"org_id", orgId,
+			"continuous_screening_id", screeningId,
+			"match_id", match.Id,
+		)
+		return nil
+	}
+
+	match.Payload = payload
+	return nil
+}
+
 // HydrateContinuousScreeningMatch fills in, from blob storage, the match payloads that
 // were offloaded (empty DB column) for the given screening. No-op when offloading is disabled.
 // A missing blob is logged and left empty rather than failing the read.
@@ -594,28 +656,25 @@ func (uc OffloadedReadWriter) HydrateContinuousScreeningMatch(
 		return nil
 	}
 
+	var toHydrate []*models.ContinuousScreeningMatch
 	for j := range screening.Matches {
-		if len(screening.Matches[j].Payload) > 0 {
-			continue
+		if len(screening.Matches[j].Payload) == 0 {
+			toHydrate = append(toHydrate, &screening.Matches[j])
 		}
-
-		payload, err := uc.ReadOffloadedContinuousScreeningMatchPayload(ctx, screening.OrgId,
-			screening.Id, screening.Matches[j].Id)
-		if err != nil {
-			return errors.Wrap(err, "failed to read continuous screening match payload")
-		}
-		if len(payload) == 0 {
-			utils.LoggerFromContext(ctx).WarnContext(ctx,
-				"continuous screening match payload is missing from both the DB column and blob storage",
-				"org_id", screening.OrgId,
-				"continuous_screening_id", screening.Id,
-				"match_id", screening.Matches[j].Id,
-			)
-			continue
-		}
-
-		screening.Matches[j].Payload = payload
+	}
+	if len(toHydrate) == 0 {
+		return nil
+	}
+	if len(toHydrate) == 1 {
+		return uc.hydrateSingleContinuousScreeningMatch(ctx, screening.OrgId, screening.Id, toHydrate[0])
 	}
 
-	return nil
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(hydrateMaxConcurrency)
+	for _, match := range toHydrate {
+		g.Go(func() error {
+			return uc.hydrateSingleContinuousScreeningMatch(gctx, screening.OrgId, screening.Id, match)
+		})
+	}
+	return g.Wait()
 }
