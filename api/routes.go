@@ -504,6 +504,7 @@ func addRoutes(r *gin.Engine, conf Configuration, uc usecases.Usecases, auth uti
 	router.POST("/sar-declarations/:id/review-check", tom, handleStartSarReview(uc))
 	router.GET("/sar-declarations/:id/questions", tom, handleListSarQuestions(uc))
 	router.POST("/sar-questions/:question_id/choose", tom, handleChooseSarQuestionOption(uc))
+	router.POST("/sar-questions/:question_id/answer", tom, handleAnswerSarQuestion(uc))
 	router.POST("/sar-questions/:question_id/dismiss", tom, handleDismissSarQuestion(uc))
 
 	if conf.AnalyticsProxyApiUrl == "" {

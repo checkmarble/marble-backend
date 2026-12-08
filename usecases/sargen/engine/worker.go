@@ -76,7 +76,8 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[models.SarGenerationAr
 		// The job was failed or finished elsewhere; a resume enqueues a new run.
 		return river.JobCancel(err)
 	}
-	if errors.Is(err, ErrPromptMissing) || errors.Is(err, ErrTooManyTasks) {
+	if errors.Is(err, ErrPromptMissing) || errors.Is(err, ErrLLMUnavailable) || errors.Is(err, ErrRateLimitedTooLong) ||
+		errors.Is(err, ErrTaskLimitReached) || errors.Is(err, ErrTooManyTasks) {
 		// The job is already marked failed; retrying cannot help.
 		return river.JobCancel(err)
 	}
@@ -90,7 +91,7 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[models.SarGenerationAr
 		dctx, cancel := detached(ctx)
 		defer cancel()
 		if _, serr := w.jobs.SetSarGenerationJobStatus(dctx, w.executorFactory.NewExecutor(), job.Args.JobId,
-			models.SarJobStatusFailed, err.Error()); serr != nil {
+			models.SarJobStatusFailed, PublicError(err)); serr != nil {
 			return errors.Wrap(err, "cannot mark job failed: "+serr.Error())
 		}
 	}
