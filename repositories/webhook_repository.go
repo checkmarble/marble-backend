@@ -383,7 +383,7 @@ type dbWebhookDeliveryWithEvent struct {
 
 // GetWebhookDeliveryWithEvent returns a delivery and the payload of its event.
 func (repo *MarbleDbRepository) GetWebhookDeliveryWithEvent(ctx context.Context, exec Executor, id uuid.UUID,
-) (models.WebhookDelivery, []byte, error) {
+) (models.WebhookDeliveryDetail, error) {
 	columns := append(columnsNames("d", dbmodels.WebhookDeliveryFields), "e.event_data")
 
 	query := NewQueryBuilder().
@@ -392,22 +392,14 @@ func (repo *MarbleDbRepository) GetWebhookDeliveryWithEvent(ctx context.Context,
 		Join(dbmodels.TABLE_WEBHOOK_EVENTS_V2 + " e ON e.id = d.webhook_event_id").
 		Where(squirrel.Eq{"d.id": id})
 
-	type result struct {
-		delivery  models.WebhookDelivery
-		eventData []byte
-	}
-	res, err := SqlToRow(ctx, exec, query, func(row pgx.CollectableRow) (result, error) {
+	return SqlToRow(ctx, exec, query, func(row pgx.CollectableRow) (models.WebhookDeliveryDetail, error) {
 		dbRow, err := pgx.RowToStructByName[dbWebhookDeliveryWithEvent](row)
 		if err != nil {
-			return result{}, errors.Wrap(err, "error scanning webhook delivery with event")
+			return models.WebhookDeliveryDetail{}, errors.Wrap(err, "error scanning webhook delivery with event")
 		}
 		delivery, err := dbmodels.AdaptWebhookDelivery(dbRow.DBWebhookDelivery)
-		return result{delivery: delivery, eventData: dbRow.EventData}, err
+		return models.WebhookDeliveryDetail{Delivery: delivery, EventData: dbRow.EventData}, err
 	})
-	if err != nil {
-		return models.WebhookDelivery{}, nil, err
-	}
-	return res.delivery, res.eventData, nil
 }
 
 func (repo *MarbleDbRepository) WebhookDeliveryExists(ctx context.Context, exec Executor, webhookEventId, webhookId uuid.UUID) (bool, error) {
@@ -461,19 +453,14 @@ func (repo *MarbleDbRepository) UpdateWebhookDeliveryFailed(ctx context.Context,
 		Update(dbmodels.TABLE_WEBHOOK_DELIVERIES).
 		Set("status", models.WebhookDeliveryStatusFailed).
 		Set("last_error", errMsg).
+		// A nil status (timeout, network error) writes NULL: the previous attempt's status must not stay.
+		Set("last_response_status", responseStatus).
 		Set("attempts", attempts).
 		Set("url", url).
 		Set("last_attempt_at", now).
 		Set("next_retry_at", nil).
 		Set("updated_at", now).
 		Where(squirrel.Eq{"id": id})
-
-	// A nil status (timeout, network error) must not keep the previous attempt's status.
-	if responseStatus != nil {
-		builder = builder.Set("last_response_status", *responseStatus)
-	} else {
-		builder = builder.Set("last_response_status", nil)
-	}
 
 	return ExecBuilder(ctx, exec, builder)
 }
@@ -487,17 +474,12 @@ func (repo *MarbleDbRepository) UpdateWebhookDeliveryAttempt(ctx context.Context
 		Set("attempts", attempts).
 		Set("url", url).
 		Set("last_error", errMsg).
+		// A nil status (timeout, network error) writes NULL: the previous attempt's status must not stay.
+		Set("last_response_status", responseStatus).
 		Set("next_retry_at", nextRetryAt).
 		Set("last_attempt_at", now).
 		Set("updated_at", now).
 		Where(squirrel.Eq{"id": id})
-
-	// A nil status (timeout, network error) must not keep the previous attempt's status.
-	if responseStatus != nil {
-		builder = builder.Set("last_response_status", *responseStatus)
-	} else {
-		builder = builder.Set("last_response_status", nil)
-	}
 
 	return ExecBuilder(ctx, exec, builder)
 }

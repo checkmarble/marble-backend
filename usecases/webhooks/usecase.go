@@ -29,7 +29,7 @@ type webhooksRepository interface {
 	CountPermanentWebhookSecrets(ctx context.Context, exec repositories.Executor, webhookId uuid.UUID) (int, error)
 	ListWebhookDeliveries(ctx context.Context, exec repositories.Executor, orgId uuid.UUID,
 		filters models.WebhookDeliveryFilters, offsetId *uuid.UUID, limit int) ([]models.WebhookDelivery, error)
-	GetWebhookDeliveryWithEvent(ctx context.Context, exec repositories.Executor, id uuid.UUID) (models.WebhookDelivery, []byte, error)
+	GetWebhookDeliveryWithEvent(ctx context.Context, exec repositories.Executor, id uuid.UUID) (models.WebhookDeliveryDetail, error)
 }
 
 type enforceSecurityWebhook interface {
@@ -527,18 +527,18 @@ func (usecase WebhooksUsecase) GetDelivery(
 	}
 
 	exec := usecase.executorFactory.NewExecutor()
-	delivery, eventData, err := usecase.webhookRepository.GetWebhookDeliveryWithEvent(ctx, exec, id)
+	detail, err := usecase.webhookRepository.GetWebhookDeliveryWithEvent(ctx, exec, id)
 	if err != nil {
 		return models.WebhookDeliveryDetail{}, errors.Wrap(err, "error getting webhook delivery")
 	}
 
 	// Deliveries created before the log columns existed have no organization and are not exposed.
-	if delivery.OrganizationId == nil {
+	if detail.Delivery.OrganizationId == nil {
 		return models.WebhookDeliveryDetail{}, errors.Wrap(models.NotFoundError, "webhook delivery not found")
 	}
-	if *delivery.OrganizationId != organizationId {
+	if *detail.Delivery.OrganizationId != organizationId {
 		return models.WebhookDeliveryDetail{}, models.ForbiddenError
 	}
 
-	return models.WebhookDeliveryDetail{Delivery: delivery, EventData: eventData}, nil
+	return detail, nil
 }

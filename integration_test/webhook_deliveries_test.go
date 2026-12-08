@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/checkmarble/marble-backend/models"
+	"github.com/checkmarble/marble-backend/pure_utils"
 )
 
 // seedWebhookOrg inserts a tenant, an organization and one webhook belonging to it.
@@ -249,11 +250,28 @@ func sortIdsDesc(ids []uuid.UUID) []uuid.UUID {
 }
 
 func deliveryIds(deliveries []models.WebhookDelivery) []uuid.UUID {
-	ids := make([]uuid.UUID, 0, len(deliveries))
-	for _, d := range deliveries {
-		ids = append(ids, d.Id)
+	return pure_utils.Map(deliveries, func(d models.WebhookDelivery) uuid.UUID { return d.Id })
+}
+
+// walkPages lists every page of deliveries with the given page size and returns the ids in the order seen.
+func walkPages(t *testing.T, orgId uuid.UUID, filters models.WebhookDeliveryFilters, limit int) []uuid.UUID {
+	t.Helper()
+	exec := testUsecases.NewExecutorFactory().NewExecutor()
+	repo := testUsecases.Repositories.MarbleDbRepository
+
+	var walked []uuid.UUID
+	var offsetId *uuid.UUID
+	for pages := 0; pages < 10; pages++ {
+		page, err := repo.ListWebhookDeliveries(context.Background(), exec, orgId, filters, offsetId, limit)
+		require.NoError(t, err)
+		walked = append(walked, deliveryIds(page)...)
+		if len(page) < limit {
+			break
+		}
+		last := page[len(page)-1].Id
+		offsetId = &last
 	}
-	return ids
+	return walked
 }
 
 func TestListWebhookDeliveries_OrderAndRange(t *testing.T) {
@@ -356,10 +374,7 @@ func TestListWebhookDeliveries_Filters(t *testing.T) {
 }
 
 func TestListWebhookDeliveries_PaginationAcrossTies(t *testing.T) {
-	bg := context.Background()
 	orgId, webhookId := seedWebhookOrg(t)
-	exec := testUsecases.NewExecutorFactory().NewExecutor()
-	repo := testUsecases.Repositories.MarbleDbRepository
 
 	base := time.Now().Add(-48 * time.Hour).Truncate(time.Second)
 	filters := models.WebhookDeliveryFilters{From: base.Add(-time.Hour), To: base.Add(time.Hour)}
@@ -373,19 +388,7 @@ func TestListWebhookDeliveries_PaginationAcrossTies(t *testing.T) {
 	newer := seedDelivery(t, orgId, webhookId, "success", "decision.created", base.Add(time.Minute))
 	all = append(all, newer)
 
-	const limit = 2
-	var walked []uuid.UUID
-	var offsetId *uuid.UUID
-	for pages := 0; pages < 10; pages++ {
-		page, err := repo.ListWebhookDeliveries(bg, exec, orgId, filters, offsetId, limit)
-		require.NoError(t, err)
-		walked = append(walked, deliveryIds(page)...)
-		if len(page) < limit {
-			break
-		}
-		last := page[len(page)-1].Id
-		offsetId = &last
-	}
+	walked := walkPages(t, orgId, filters, 2)
 
 	// Expected: newest timestamp first, then the tied rows by id DESC, each exactly once.
 	expected := append([]uuid.UUID{newer}, sortIdsDesc(all[:5])...)
@@ -482,8 +485,9 @@ func TestGetWebhookDeliveryWithEvent(t *testing.T) {
 	eventId := insertEvent(t, orgId, "decision.created", eventData, base)
 	deliveryId := insertDelivery(t, &orgId, webhookId, eventId, "failed", "decision.created", base)
 
-	delivery, payload, err := repo.GetWebhookDeliveryWithEvent(bg, exec, deliveryId)
+	detail, err := repo.GetWebhookDeliveryWithEvent(bg, exec, deliveryId)
 	require.NoError(t, err)
+	delivery := detail.Delivery
 
 	assert.Equal(t, deliveryId, delivery.Id)
 	assert.Equal(t, eventId, delivery.WebhookEventId)
@@ -493,7 +497,7 @@ func TestGetWebhookDeliveryWithEvent(t *testing.T) {
 	assert.Equal(t, orgId, *delivery.OrganizationId)
 	require.NotNil(t, delivery.EventType)
 	assert.Equal(t, "decision.created", *delivery.EventType)
-	assert.JSONEq(t, string(eventData), string(payload))
+	assert.JSONEq(t, string(eventData), string(detail.EventData))
 }
 
 func TestGetWebhookDeliveryWithEvent_NotFound(t *testing.T) {
@@ -501,16 +505,13 @@ func TestGetWebhookDeliveryWithEvent_NotFound(t *testing.T) {
 	exec := testUsecases.NewExecutorFactory().NewExecutor()
 	repo := testUsecases.Repositories.MarbleDbRepository
 
-	_, _, err := repo.GetWebhookDeliveryWithEvent(bg, exec, uuid.New())
+	_, err := repo.GetWebhookDeliveryWithEvent(bg, exec, uuid.New())
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, models.NotFoundError), "got: %v", err)
 }
 
 func TestListWebhookDeliveries_PaginationWithStatusFilter(t *testing.T) {
-	bg := context.Background()
 	orgId, webhookId := seedWebhookOrg(t)
-	exec := testUsecases.NewExecutorFactory().NewExecutor()
-	repo := testUsecases.Repositories.MarbleDbRepository
 
 	base := time.Now().Add(-48 * time.Hour).Truncate(time.Second)
 	status := models.WebhookDeliveryStatusFailed
@@ -522,19 +523,7 @@ func TestListWebhookDeliveries_PaginationWithStatusFilter(t *testing.T) {
 		seedDelivery(t, orgId, webhookId, "success", "decision.created", base.Add(-time.Duration(i)*time.Minute))
 	}
 
-	var walked []uuid.UUID
-	var offsetId *uuid.UUID
-	for pages := 0; pages < 10; pages++ {
-		page, err := repo.ListWebhookDeliveries(bg, exec, orgId, filters, offsetId, 2)
-		require.NoError(t, err)
-		walked = append(walked, deliveryIds(page)...)
-		if len(page) < 2 {
-			break
-		}
-		last := page[len(page)-1].Id
-		offsetId = &last
-	}
-	assert.Equal(t, failed, walked)
+	assert.Equal(t, failed, walkPages(t, orgId, filters, 2))
 }
 
 func TestListWebhookDeliveries_OffsetOlderThanFrom(t *testing.T) {

@@ -79,7 +79,7 @@ func (m *WebhooksRepository) ListWebhookDeliveries(ctx context.Context, exec rep
 	return args.Get(0).([]models.WebhookDelivery), args.Error(1)
 }
 
-func (m *WebhooksRepository) GetWebhookDeliveryWithEvent(ctx context.Context, exec repositories.Executor, id uuid.UUID) (models.WebhookDelivery, []byte, error) {
+func (m *WebhooksRepository) GetWebhookDeliveryWithEvent(ctx context.Context, exec repositories.Executor, id uuid.UUID) (models.WebhookDeliveryDetail, error) {
 	args := m.Called(ctx, exec, id)
-	return args.Get(0).(models.WebhookDelivery), args.Get(1).([]byte), args.Error(2)
+	return args.Get(0).(models.WebhookDeliveryDetail), args.Error(1)
 }

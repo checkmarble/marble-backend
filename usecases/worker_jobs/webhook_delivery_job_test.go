@@ -250,12 +250,14 @@ func deliveryJob(deliveryId uuid.UUID) *river.Job[models.WebhookDeliveryJobArgs]
 	}
 }
 
-func assertNoUpdateCalls(t *testing.T, repo *fakeDeliveryRepository) {
-	t.Helper()
-	assert.Empty(t, repo.successCalls, "UpdateWebhookDeliverySuccess must not be called")
-	assert.Empty(t, repo.failedCalls, "UpdateWebhookDeliveryFailed must not be called")
-	assert.Empty(t, repo.attemptCalls, "UpdateWebhookDeliveryAttempt must not be called")
-	assert.Empty(t, repo.abandonCalls, "AbandonWebhookDelivery must not be called")
+// updateCallCounts counts the delivery updates the worker made, by kind.
+func updateCallCounts(repo *fakeDeliveryRepository) map[string]int {
+	return map[string]int{
+		"success": len(repo.successCalls),
+		"failed":  len(repo.failedCalls),
+		"attempt": len(repo.attemptCalls),
+		"abandon": len(repo.abandonCalls),
+	}
 }
 
 func TestWorkSuccessRecordsAttemptAndUrl(t *testing.T) {
@@ -271,9 +273,7 @@ func TestWorkSuccessRecordsAttemptAndUrl(t *testing.T) {
 	assert.Equal(t, 1, call.attempts, "first try must record attempts == 1")
 	assert.Equal(t, f.webhook.Url, call.url)
 
-	assert.Empty(t, f.repo.failedCalls)
-	assert.Empty(t, f.repo.attemptCalls)
-	assert.Empty(t, f.repo.abandonCalls)
+	assert.Equal(t, map[string]int{"success": 1, "failed": 0, "attempt": 0, "abandon": 0}, updateCallCounts(f.repo))
 	assert.Empty(t, f.queue.enqueuedDeliveryIds, "no retry must be scheduled after a success")
 }
 
@@ -303,9 +303,7 @@ func TestWorkFailureRecordsUrlAndSchedulesRetry(t *testing.T) {
 	require.Len(t, f.queue.enqueuedAt, 1)
 	assert.Equal(t, call.nextRetryAt, f.queue.enqueuedAt[0])
 
-	assert.Empty(t, f.repo.successCalls)
-	assert.Empty(t, f.repo.failedCalls)
-	assert.Empty(t, f.repo.abandonCalls)
+	assert.Equal(t, map[string]int{"success": 0, "failed": 0, "attempt": 1, "abandon": 0}, updateCallCounts(f.repo))
 }
 
 func TestWorkExhaustedRecordsFinalAttempts(t *testing.T) {
@@ -324,46 +322,38 @@ func TestWorkExhaustedRecordsFinalAttempts(t *testing.T) {
 	assert.Equal(t, 12, call.attempts, "exhausted delivery must record attempts == 12")
 	assert.Equal(t, f.webhook.Url, call.url)
 
-	assert.Empty(t, f.repo.attemptCalls, "no retry must be recorded once exhausted")
+	assert.Equal(t, map[string]int{"success": 0, "failed": 1, "attempt": 0, "abandon": 0}, updateCallCounts(f.repo),
+		"no retry must be recorded once exhausted")
 	assert.Empty(t, f.queue.enqueuedDeliveryIds, "no retry must be scheduled once exhausted")
-	assert.Empty(t, f.repo.successCalls)
-	assert.Empty(t, f.repo.abandonCalls)
 }
 
-func TestWorkAbandonsWhenWebhookNotFound(t *testing.T) {
-	f := newDeliveryTestFixture(0, models.WebhookSendResult{StatusCode: 200})
-	f.repo.webhookErr = models.NotFoundError
+func TestWorkAbandonsWhenWebhookOrEventNotFound(t *testing.T) {
+	cases := []struct {
+		name       string
+		webhookErr error
+		eventErr   error
+	}{
+		{"webhook not found", models.NotFoundError, nil},
+		{"event not found", nil, models.NotFoundError},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newDeliveryTestFixture(0, models.WebhookSendResult{StatusCode: 200})
+			f.repo.webhookErr = tc.webhookErr
+			f.repo.eventErr = tc.eventErr
 
-	err := f.worker.Work(context.Background(), deliveryJob(f.delivery.Id))
-	require.NoError(t, err, "a missing webhook is terminal, so the job must not be retried")
+			err := f.worker.Work(context.Background(), deliveryJob(f.delivery.Id))
+			require.NoError(t, err, "a missing webhook or event is terminal, so the job must not be retried")
 
-	require.Len(t, f.repo.abandonCalls, 1)
-	assert.Equal(t, f.delivery.Id, f.repo.abandonCalls[0].id)
-	assert.NotEmpty(t, f.repo.abandonCalls[0].errMsg)
+			require.Len(t, f.repo.abandonCalls, 1)
+			assert.Equal(t, f.delivery.Id, f.repo.abandonCalls[0].id)
+			assert.NotEmpty(t, f.repo.abandonCalls[0].errMsg)
 
-	assert.Equal(t, 0, f.service.calls, "SendWebhook must not be called")
-	assert.Empty(t, f.repo.successCalls)
-	assert.Empty(t, f.repo.failedCalls)
-	assert.Empty(t, f.repo.attemptCalls)
-	assert.Empty(t, f.queue.enqueuedDeliveryIds)
-}
-
-func TestWorkAbandonsWhenEventNotFound(t *testing.T) {
-	f := newDeliveryTestFixture(0, models.WebhookSendResult{StatusCode: 200})
-	f.repo.eventErr = models.NotFoundError
-
-	err := f.worker.Work(context.Background(), deliveryJob(f.delivery.Id))
-	require.NoError(t, err, "a missing event is terminal, so the job must not be retried")
-
-	require.Len(t, f.repo.abandonCalls, 1)
-	assert.Equal(t, f.delivery.Id, f.repo.abandonCalls[0].id)
-	assert.NotEmpty(t, f.repo.abandonCalls[0].errMsg)
-
-	assert.Equal(t, 0, f.service.calls, "SendWebhook must not be called")
-	assert.Empty(t, f.repo.successCalls)
-	assert.Empty(t, f.repo.failedCalls)
-	assert.Empty(t, f.repo.attemptCalls)
-	assert.Empty(t, f.queue.enqueuedDeliveryIds)
+			assert.Equal(t, 0, f.service.calls, "SendWebhook must not be called")
+			assert.Equal(t, map[string]int{"success": 0, "failed": 0, "attempt": 0, "abandon": 1}, updateCallCounts(f.repo))
+			assert.Empty(t, f.queue.enqueuedDeliveryIds)
+		})
+	}
 }
 
 func TestWorkReturnsErrorOnWebhookLookupFailure(t *testing.T) {
@@ -374,6 +364,6 @@ func TestWorkReturnsErrorOnWebhookLookupFailure(t *testing.T) {
 	require.Error(t, err, "a transient lookup failure must be returned so River retries the job")
 
 	assert.Equal(t, 0, f.service.calls, "SendWebhook must not be called")
-	assertNoUpdateCalls(t, f.repo)
+	assert.Equal(t, map[string]int{"success": 0, "failed": 0, "attempt": 0, "abandon": 0}, updateCallCounts(f.repo))
 	assert.Empty(t, f.queue.enqueuedDeliveryIds)
 }

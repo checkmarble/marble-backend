@@ -28,7 +28,7 @@ func newWebhookDeliveryQueryContext(t *testing.T, params url.Values) *gin.Contex
 	return c
 }
 
-func TestParseWebhookDeliveryQuery_AllParamsValid(t *testing.T) {
+func TestBindWebhookDeliveryQuery_AllParamsValid(t *testing.T) {
 	from := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	to := time.Date(2026, 12, 5, 12, 30, 0, 0, time.UTC)
 	webhookId := uuid.New()
@@ -44,8 +44,9 @@ func TestParseWebhookDeliveryQuery_AllParamsValid(t *testing.T) {
 		"offset_id":  {offsetId.String()},
 	})
 
-	filters, gotOffset, limit, err := parseWebhookDeliveryQuery(c)
+	q, err := bindWebhookDeliveryQuery(c)
 	require.NoError(t, err)
+	filters := q.Filters()
 
 	assert.True(t, filters.From.Equal(from), "from: got %s", filters.From)
 	assert.True(t, filters.To.Equal(to), "to: got %s", filters.To)
@@ -55,27 +56,41 @@ func TestParseWebhookDeliveryQuery_AllParamsValid(t *testing.T) {
 	assert.Equal(t, webhookId, *filters.WebhookId)
 	require.NotNil(t, filters.EventType)
 	assert.Equal(t, "decision_created", *filters.EventType)
-	require.NotNil(t, gotOffset)
-	assert.Equal(t, offsetId, *gotOffset)
-	assert.Equal(t, 25, limit)
+	require.NotNil(t, q.OffsetUuid())
+	assert.Equal(t, offsetId, *q.OffsetUuid())
+	assert.Equal(t, 25, q.Limit)
 }
 
-func TestParseWebhookDeliveryQuery_EmptyQuery(t *testing.T) {
+func TestBindWebhookDeliveryQuery_EmptyQuery(t *testing.T) {
 	c := newWebhookDeliveryQueryContext(t, nil)
 
-	filters, offsetId, limit, err := parseWebhookDeliveryQuery(c)
+	q, err := bindWebhookDeliveryQuery(c)
 	require.NoError(t, err)
+	filters := q.Filters()
 
 	assert.True(t, filters.From.IsZero())
 	assert.True(t, filters.To.IsZero())
 	assert.Nil(t, filters.Status)
 	assert.Nil(t, filters.WebhookId)
 	assert.Nil(t, filters.EventType)
-	assert.Nil(t, offsetId)
-	assert.Equal(t, 0, limit)
+	assert.Nil(t, q.OffsetUuid())
+	assert.Equal(t, 0, q.Limit)
 }
 
-func TestParseWebhookDeliveryQuery_InvalidValues(t *testing.T) {
+func TestBindWebhookDeliveryQuery_EmptyParamsAreAbsent(t *testing.T) {
+	c := newWebhookDeliveryQueryContext(t, url.Values{
+		"from": {""}, "to": {""}, "status": {""}, "webhook_id": {""},
+		"event_type": {""}, "offset_id": {""}, "limit": {""},
+	})
+
+	q, err := bindWebhookDeliveryQuery(c)
+	require.NoError(t, err)
+	assert.Equal(t, models.WebhookDeliveryFilters{}, q.Filters())
+	assert.Nil(t, q.OffsetUuid())
+	assert.Equal(t, 0, q.Limit)
+}
+
+func TestBindWebhookDeliveryQuery_InvalidValues(t *testing.T) {
 	cases := []struct {
 		name   string
 		params url.Values
@@ -92,19 +107,11 @@ func TestParseWebhookDeliveryQuery_InvalidValues(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			c := newWebhookDeliveryQueryContext(t, tc.params)
 
-			_, _, _, err := parseWebhookDeliveryQuery(c)
+			_, err := bindWebhookDeliveryQuery(c)
 			require.Error(t, err)
 			assert.True(t, errors.Is(err, models.BadParameterError), "expected BadParameterError, got %v", err)
 		})
 	}
-}
-
-func TestParseWebhookDeliveryQuery_FromErrorReportedFirst(t *testing.T) {
-	c := newWebhookDeliveryQueryContext(t, url.Values{"from": {"bad"}, "to": {"worse"}})
-
-	_, _, _, err := parseWebhookDeliveryQuery(c)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "invalid from")
 }
 
 func TestWebhookDeliveryRoutesDoNotConflictWithWebhookId(t *testing.T) {

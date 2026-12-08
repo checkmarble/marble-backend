@@ -385,11 +385,12 @@ func newTestDeliveries(n int) []models.WebhookDelivery {
 }
 
 func deliveryIdsOf(deliveries []models.WebhookDelivery) []uuid.UUID {
-	ids := make([]uuid.UUID, 0, len(deliveries))
-	for _, d := range deliveries {
-		ids = append(ids, d.Id)
-	}
-	return ids
+	return pure_utils.Map(deliveries, func(d models.WebhookDelivery) uuid.UUID { return d.Id })
+}
+
+func (suite *WebhooksUsecaseTestSuite) assertListNotCalled() {
+	suite.webhookRepository.AssertNotCalled(suite.T(), "ListWebhookDeliveries", mock.Anything, mock.Anything,
+		mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 }
 
 // ListDeliveries tests
@@ -431,57 +432,29 @@ func (suite *WebhooksUsecaseTestSuite) Test_ListDeliveries_default_limit_fetches
 	suite.AssertExpectations()
 }
 
-func (suite *WebhooksUsecaseTestSuite) Test_ListDeliveries_range_over_30_days_rejected() {
-	suite.enforceSecurity.On("CanReadWebhookDeliveries", suite.ctx, suite.organizationId).Return(nil).Maybe()
+func (suite *WebhooksUsecaseTestSuite) Test_ListDeliveries_invalid_parameters_rejected() {
+	suite.enforceSecurity.On("CanReadWebhookDeliveries", suite.ctx, suite.organizationId).Return(nil)
 	suite.executorFactory.On("NewExecutor").Return(suite.exec).Maybe()
 
 	to := time.Now()
-	filters := models.WebhookDeliveryFilters{From: to.Add(-31 * 24 * time.Hour), To: to}
-
-	_, err := suite.makeUsecase().ListDeliveries(suite.ctx, suite.organizationId, filters, nil, 10)
-
-	t := suite.T()
-	assert.ErrorIs(t, err, models.BadParameterError)
-	suite.webhookRepository.AssertNotCalled(t, "ListWebhookDeliveries", mock.Anything, mock.Anything,
-		mock.Anything, mock.Anything, mock.Anything, mock.Anything)
-
-	suite.AssertExpectations()
-}
-
-func (suite *WebhooksUsecaseTestSuite) Test_ListDeliveries_from_not_before_to_rejected() {
-	suite.enforceSecurity.On("CanReadWebhookDeliveries", suite.ctx, suite.organizationId).Return(nil).Maybe()
-	suite.executorFactory.On("NewExecutor").Return(suite.exec).Maybe()
-
-	to := time.Now()
-	cases := map[string]time.Time{
-		"from equals to": to,
-		"from after to":  to.Add(time.Hour),
+	cases := []struct {
+		name    string
+		filters models.WebhookDeliveryFilters
+		limit   int
+	}{
+		{"range over 30 days", models.WebhookDeliveryFilters{From: to.Add(-31 * 24 * time.Hour), To: to}, 10},
+		{"from equals to", models.WebhookDeliveryFilters{From: to, To: to}, 10},
+		{"from after to", models.WebhookDeliveryFilters{From: to.Add(time.Hour), To: to}, 10},
+		{"limit over 100", models.WebhookDeliveryFilters{}, 101},
+		{"negative limit", models.WebhookDeliveryFilters{}, -1},
 	}
-	for name, from := range cases {
-		filters := models.WebhookDeliveryFilters{From: from, To: to}
+	for _, tc := range cases {
+		_, err := suite.makeUsecase().ListDeliveries(suite.ctx, suite.organizationId, tc.filters, nil, tc.limit)
 
-		_, err := suite.makeUsecase().ListDeliveries(suite.ctx, suite.organizationId, filters, nil, 10)
-
-		assert.ErrorIs(suite.T(), err, models.BadParameterError, name)
+		assert.ErrorIs(suite.T(), err, models.BadParameterError, tc.name)
 	}
 
-	suite.webhookRepository.AssertNotCalled(suite.T(), "ListWebhookDeliveries", mock.Anything, mock.Anything,
-		mock.Anything, mock.Anything, mock.Anything, mock.Anything)
-	suite.AssertExpectations()
-}
-
-func (suite *WebhooksUsecaseTestSuite) Test_ListDeliveries_limit_over_100_rejected() {
-	suite.enforceSecurity.On("CanReadWebhookDeliveries", suite.ctx, suite.organizationId).Return(nil).Maybe()
-	suite.executorFactory.On("NewExecutor").Return(suite.exec).Maybe()
-
-	_, err := suite.makeUsecase().ListDeliveries(suite.ctx, suite.organizationId,
-		models.WebhookDeliveryFilters{}, nil, 101)
-
-	t := suite.T()
-	assert.ErrorIs(t, err, models.BadParameterError)
-	suite.webhookRepository.AssertNotCalled(t, "ListWebhookDeliveries", mock.Anything, mock.Anything,
-		mock.Anything, mock.Anything, mock.Anything, mock.Anything)
-
+	suite.assertListNotCalled()
 	suite.AssertExpectations()
 }
 
@@ -534,8 +507,7 @@ func (suite *WebhooksUsecaseTestSuite) Test_ListDeliveries_foreign_webhook_id_fo
 
 	t := suite.T()
 	assert.ErrorIs(t, err, models.ForbiddenError)
-	suite.webhookRepository.AssertNotCalled(t, "ListWebhookDeliveries", mock.Anything, mock.Anything,
-		mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+	suite.assertListNotCalled()
 
 	suite.AssertExpectations()
 }
@@ -550,8 +522,7 @@ func (suite *WebhooksUsecaseTestSuite) Test_ListDeliveries_missing_permission() 
 
 	t := suite.T()
 	assert.ErrorIs(t, err, suite.securityError)
-	suite.webhookRepository.AssertNotCalled(t, "ListWebhookDeliveries", mock.Anything, mock.Anything,
-		mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+	suite.assertListNotCalled()
 
 	suite.AssertExpectations()
 }
@@ -568,22 +539,7 @@ func (suite *WebhooksUsecaseTestSuite) Test_ListDeliveries_webhook_not_found() {
 
 	t := suite.T()
 	assert.ErrorIs(t, err, models.NotFoundError)
-	suite.webhookRepository.AssertNotCalled(t, "ListWebhookDeliveries", mock.Anything, mock.Anything,
-		mock.Anything, mock.Anything, mock.Anything, mock.Anything)
-	suite.AssertExpectations()
-}
-
-func (suite *WebhooksUsecaseTestSuite) Test_ListDeliveries_negative_limit_rejected() {
-	suite.enforceSecurity.On("CanReadWebhookDeliveries", suite.ctx, suite.organizationId).Return(nil)
-	suite.executorFactory.On("NewExecutor").Return(suite.exec).Maybe()
-
-	_, err := suite.makeUsecase().ListDeliveries(suite.ctx, suite.organizationId,
-		models.WebhookDeliveryFilters{}, nil, -1)
-
-	t := suite.T()
-	assert.ErrorIs(t, err, models.BadParameterError)
-	suite.webhookRepository.AssertNotCalled(t, "ListWebhookDeliveries", mock.Anything, mock.Anything,
-		mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+	suite.assertListNotCalled()
 	suite.AssertExpectations()
 }
 
@@ -614,7 +570,7 @@ func (suite *WebhooksUsecaseTestSuite) Test_GetDelivery_null_organization_not_fo
 	suite.enforceSecurity.On("CanReadWebhookDeliveries", suite.ctx, suite.organizationId).Return(nil)
 	suite.executorFactory.On("NewExecutor").Return(suite.exec)
 	suite.webhookRepository.On("GetWebhookDeliveryWithEvent", suite.ctx, suite.exec, deliveryId).
-		Return(delivery, []byte(`{}`), nil)
+		Return(models.WebhookDeliveryDetail{Delivery: delivery, EventData: []byte(`{}`)}, nil)
 
 	_, err := suite.makeUsecase().GetDelivery(suite.ctx, suite.organizationId, deliveryId)
 
@@ -629,7 +585,7 @@ func (suite *WebhooksUsecaseTestSuite) Test_GetDelivery_other_organization_forbi
 	suite.enforceSecurity.On("CanReadWebhookDeliveries", suite.ctx, suite.organizationId).Return(nil)
 	suite.executorFactory.On("NewExecutor").Return(suite.exec)
 	suite.webhookRepository.On("GetWebhookDeliveryWithEvent", suite.ctx, suite.exec, deliveryId).
-		Return(delivery, []byte(`{}`), nil)
+		Return(models.WebhookDeliveryDetail{Delivery: delivery, EventData: []byte(`{}`)}, nil)
 
 	_, err := suite.makeUsecase().GetDelivery(suite.ctx, suite.organizationId, deliveryId)
 
@@ -645,7 +601,7 @@ func (suite *WebhooksUsecaseTestSuite) Test_GetDelivery_same_organization() {
 	suite.enforceSecurity.On("CanReadWebhookDeliveries", suite.ctx, suite.organizationId).Return(nil)
 	suite.executorFactory.On("NewExecutor").Return(suite.exec)
 	suite.webhookRepository.On("GetWebhookDeliveryWithEvent", suite.ctx, suite.exec, deliveryId).
-		Return(delivery, eventData, nil)
+		Return(models.WebhookDeliveryDetail{Delivery: delivery, EventData: eventData}, nil)
 
 	detail, err := suite.makeUsecase().GetDelivery(suite.ctx, suite.organizationId, deliveryId)
 
