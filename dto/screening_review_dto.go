@@ -1,6 +1,8 @@
 package dto
 
 import (
+	"encoding/base64"
+	"encoding/json"
 	"time"
 
 	"github.com/checkmarble/marble-backend/models"
@@ -15,7 +17,7 @@ type ScreeningReviewCasesQuery struct {
 	AssigneeId models.UserId `form:"assignee_id"`
 	Filter     string        `form:"filter"`
 	Name       string        `form:"name"`
-	OffsetId   string        `form:"offset_id"`
+	Cursor     string        `form:"cursor"`
 	Limit      int           `form:"limit"`
 }
 
@@ -30,10 +32,13 @@ func (q ScreeningReviewCasesQuery) Parse(organizationId uuid.UUID, callerUserId 
 		return models.ScreeningReviewCasesParams{}, err
 	}
 
-	if q.OffsetId != "" {
-		if _, err := uuid.Parse(q.OffsetId); err != nil {
-			return models.ScreeningReviewCasesParams{}, errors.Wrap(models.BadParameterError, "invalid offset_id")
+	var cursor *models.ScreeningReviewCursor
+	if q.Cursor != "" {
+		decoded, err := DecodeScreeningReviewCursor(q.Cursor)
+		if err != nil {
+			return models.ScreeningReviewCasesParams{}, err
 		}
+		cursor = &decoded
 	}
 
 	limit := q.Limit
@@ -51,6 +56,8 @@ func (q ScreeningReviewCasesQuery) Parse(organizationId uuid.UUID, callerUserId 
 	assigneeId := q.AssigneeId
 	if assigneeId == "" {
 		assigneeId = callerUserId
+	} else if _, err := uuid.Parse(string(assigneeId)); err != nil {
+		return models.ScreeningReviewCasesParams{}, errors.Wrap(models.BadParameterError, "invalid assignee_id")
 	}
 
 	return models.ScreeningReviewCasesParams{
@@ -59,7 +66,7 @@ func (q ScreeningReviewCasesQuery) Parse(organizationId uuid.UUID, callerUserId 
 		InboxIds:       inboxIds,
 		Filter:         filter,
 		Name:           q.Name,
-		OffsetId:       q.OffsetId,
+		Cursor:         cursor,
 		Limit:          limit,
 		MaxCases:       models.DefaultScreeningReviewMaxCases,
 	}, nil
@@ -112,6 +119,34 @@ func AdaptScreeningReviewCasesPageDto(page models.ScreeningReviewCasesPage) Scre
 	return ScreeningReviewCasesPageDto{
 		Items:       pure_utils.Map(page.Cases, AdaptScreeningReviewCaseDto),
 		HasNextPage: page.HasNextPage,
-		NextCursor:  page.NextCursor,
+		NextCursor:  encodeScreeningReviewCursor(page.NextCursor),
 	}
+}
+
+func encodeScreeningReviewCursor(cursor *models.ScreeningReviewCursor) *string {
+	if cursor == nil {
+		return nil
+	}
+	raw, err := json.Marshal(cursor)
+	if err != nil {
+		// Marshalling a bool, a time and a string cannot fail.
+		panic(err)
+	}
+	return utils.Ptr(base64.RawURLEncoding.EncodeToString(raw))
+}
+
+func DecodeScreeningReviewCursor(encoded string) (models.ScreeningReviewCursor, error) {
+	invalid := errors.Wrap(models.BadParameterError, "invalid cursor")
+	raw, err := base64.RawURLEncoding.DecodeString(encoded)
+	if err != nil {
+		return models.ScreeningReviewCursor{}, invalid
+	}
+	var cursor models.ScreeningReviewCursor
+	if err := json.Unmarshal(raw, &cursor); err != nil {
+		return models.ScreeningReviewCursor{}, invalid
+	}
+	if _, err := uuid.Parse(cursor.Id); err != nil || cursor.CreatedAt.IsZero() {
+		return models.ScreeningReviewCursor{}, invalid
+	}
+	return cursor, nil
 }

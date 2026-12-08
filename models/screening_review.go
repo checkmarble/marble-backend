@@ -1,6 +1,8 @@
 package models
 
 import (
+	"time"
+
 	"github.com/cockroachdb/errors"
 	"github.com/google/uuid"
 )
@@ -38,9 +40,22 @@ type ScreeningReviewCasesParams struct {
 	InboxIds       []uuid.UUID
 	Filter         ScreeningReviewFilter
 	Name           string
-	OffsetId       string
+	Cursor         *ScreeningReviewCursor
 	Limit          int
 	MaxCases       int
+}
+
+// ScreeningReviewCursor is the (boost IS NULL, created_at, id) ordering tuple of the last case on a page.
+// It is captured when the page is served: reviewing a case unboosts it, so the tuple cannot be rebuilt
+// from the case row later without skipping boosted cases that follow it.
+type ScreeningReviewCursor struct {
+	BoostIsNull bool      `json:"b"`
+	CreatedAt   time.Time `json:"t"`
+	Id          string    `json:"i"`
+}
+
+func NewScreeningReviewCursor(c Case) ScreeningReviewCursor {
+	return ScreeningReviewCursor{BoostIsNull: c.Boost == nil, CreatedAt: c.CreatedAt, Id: c.Id}
 }
 
 type ScreeningReviewCaseMatchCounts struct {
@@ -52,5 +67,5 @@ type ScreeningReviewCaseMatchCounts struct {
 type ScreeningReviewCasesPage struct {
 	Cases       []Case
 	HasNextPage bool
-	NextCursor  *string
+	NextCursor  *ScreeningReviewCursor
 }
