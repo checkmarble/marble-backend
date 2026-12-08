@@ -129,7 +129,7 @@ IndexDeletion:
 				}
 			}
 
-			logger.DebugContext(ctx, fmt.Sprintf("index %s.%s.%s is candidate for deletion",
+			logger.InfoContext(ctx, fmt.Sprintf("index %s.%s.%s is candidate for deletion",
 				exec.DatabaseSchema().Schema, index.TableName, index.Name()),
 				"schema", exec.DatabaseSchema().Schema,
 				"table", index.TableName,
