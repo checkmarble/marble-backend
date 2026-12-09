@@ -87,7 +87,7 @@ services:
     volumes:
       - ./contrib/dex/config.yaml:/etc/dex/config.yaml:ro
   motiva:
-    image: ghcr.io/apognu/motiva:v0.10.1
+    image: ghcr.io/apognu/motiva:v0.13.1
     platform: linux/x86_64
     ports:
       - "8000:8000"
