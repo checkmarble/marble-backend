@@ -27,6 +27,7 @@ const (
 	SarCodeNotFound                  SarErrorCode = "sar_not_found"
 	SarCodeForbidden                 SarErrorCode = "sar_forbidden"
 	SarCodeAiUnavailable             SarErrorCode = "sar_ai_unavailable"
+	SarCodeAiNotConfigured           SarErrorCode = "sar_ai_not_configured"
 	SarCodeInvalidRequest            SarErrorCode = "sar_invalid_request"
 	SarCodeNotGenerated              SarErrorCode = "sar_not_generated"
 	SarCodeQuestionClosed            SarErrorCode = "sar_question_closed"

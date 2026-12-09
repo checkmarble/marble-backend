@@ -81,6 +81,7 @@ const (
 // as is.
 var AiAgentOptionalFiles = []string{
 	SarGenerationTracfinFormatPromptPath,
+	SarGenerationTracfinNarrativePromptPath,
 	SarGenerationTracfinUnderstandingPromptPath,
 	SarGenerationTracfinPlacementPromptPath,
 	SarGenerationTracfinFillPersonPromptPath,

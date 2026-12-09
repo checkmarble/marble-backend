@@ -37,9 +37,19 @@ func TestCheckSarGenerationConfigured(t *testing.T) {
 				require.NoError(t, err)
 				return
 			}
-			require.ErrorIs(t, err, models.BadParameterError)
+			requireNotConfigured(t, err)
 		})
 	}
+}
+
+// requireNotConfigured checks the refusal reaches the front as its own code, not
+// as a generic invalid request.
+func requireNotConfigured(t *testing.T, err error) {
+	t.Helper()
+	require.ErrorIs(t, err, models.BadParameterError)
+	var sarErr *models.SarError
+	require.ErrorAs(t, err, &sarErr)
+	require.Equal(t, models.SarCodeAiNotConfigured, sarErr.Code)
 }
 
 func allSarPrompts() fs.FS {
@@ -69,7 +79,7 @@ func TestCheckSarGenerationConfigured_MissingPrompts(t *testing.T) {
 			uc := &AiAgentUsecase{aiAgentModelConfig: cfg, promptsFS: fsys}
 			uc.config.MainAgentProviderType = infra.AIAgentProviderTypeOpenAI
 			err := uc.CheckSarGenerationConfigured()
-			require.ErrorIs(t, err, models.BadParameterError)
+			requireNotConfigured(t, err)
 			require.Contains(t, err.Error(), "declaration generation prompts missing")
 		})
 	}
