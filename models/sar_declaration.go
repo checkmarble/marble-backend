@@ -18,6 +18,7 @@ const (
 	SarCodeInvalidField    SarErrorCode = "sar_invalid_field"
 	SarCodeUnknownFormat   SarErrorCode = "sar_unknown_format"
 	SarCodeFormatRetired   SarErrorCode = "sar_format_retired"
+	SarCodeFormatNotActive SarErrorCode = "sar_format_not_active"
 	SarCodeNotFound        SarErrorCode = "sar_not_found"
 	SarCodeForbidden       SarErrorCode = "sar_forbidden"
 	SarCodeInvalidRequest  SarErrorCode = "sar_invalid_request"

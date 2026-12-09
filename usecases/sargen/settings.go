@@ -13,7 +13,8 @@ import (
 )
 
 // settingsSpec returns the spec used to validate the settings of a family: the
-// most recent active version of the family.
+// most recent active version of the family. An unknown family is a
+// NotFoundError (the family is a path parameter of the settings routes).
 func (uc *Usecase) settingsSpec(family string) (*core.Spec, error) {
 	var best core.Format
 	for _, f := range formats.List() {
@@ -25,7 +26,7 @@ func (uc *Usecase) settingsSpec(family string) (*core.Spec, error) {
 		}
 	}
 	if best == nil {
-		return nil, models.NewSarErrorf(models.BadParameterError, models.SarCodeUnknownFormat, "unknown format family: %s", family)
+		return nil, models.NewSarErrorf(models.NotFoundError, models.SarCodeUnknownFormat, "unknown format family: %s", family)
 	}
 	return best.Spec(), nil
 }
