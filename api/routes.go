@@ -101,7 +101,9 @@ func addRoutes(r *gin.Engine, conf Configuration, uc usecases.Usecases, auth uti
 		auth.AuthedBy(utils.PublicApiKey, utils.ApiKeyAsBearerToken),
 		allowedNetworksGuard.Guard(usecases.AllowedNetworksOther))
 	infra.RouteWithFeatureFlag(mcpGroup, infra.MCP_FEATURE_FLAG, func(sub gin.IRoutes) {
-		sub.POST("/mcp", timeoutMiddleware(conf.AnalyticsTimeout), gin.WrapH(mcp.NewHandler(uc)))
+		mcpHandler := gin.WrapH(mcp.NewHandler(uc))
+		sub.POST("/mcp", timeoutMiddleware(conf.AnalyticsTimeout), mcpHandler)
+		sub.GET("/mcp", mcpHandler)
 	})
 
 	// Screening Indexer endpoints
