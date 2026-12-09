@@ -154,25 +154,9 @@ func (r *jobRun) optionWritesCleanly(doc *core.Document, op core.QuestionOption,
 		fills[i] = f
 	}
 	res := core.ApplyFills(spec, clone, fills, core.ApplyOptions{
-		AllowedPrefixes: containerPrefixes(paths), Overwrite: core.OverwriteAll,
+		AllowedPrefixes: paths, Overwrite: core.OverwriteAll,
 	})
 	return len(res.Rejected) == 0
-}
-
-// containerPrefixes cuts each provisional item segment of the paths to its
-// container (`a.b[+x].c` -> `a.b`).
-func containerPrefixes(paths []core.Path) []core.Path {
-	out := make([]core.Path, len(paths))
-	for i, p := range paths {
-		out[i] = p
-		for j := 0; j+1 < len(p); j++ {
-			if p[j] == '[' && p[j+1] == '+' {
-				out[i] = p[:j]
-				break
-			}
-		}
-	}
-	return out
 }
 
 // askBackendQuestions creates the backend questions before the final review (a
