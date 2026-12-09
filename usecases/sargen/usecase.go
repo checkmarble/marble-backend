@@ -284,7 +284,7 @@ func (uc *Usecase) buildState(ctx context.Context, exec repositories.Executor, d
 }
 
 // CreateDeclaration checks case access, the format (unknown -> BadParameterError;
-// status other than active -> BadParameterError), creates the empty document, applies Spec.Defaults (OriginComputed; the marker `{case_id}`
+// status other than active -> BadParameterError, sar_format_not_active), creates the empty document, applies Spec.Defaults (OriginComputed; the marker `{case_id}`
 // is replaced by the case id), then the org settings (OriginOrgSetting).
 func (uc *Usecase) CreateDeclaration(ctx context.Context, caseId uuid.UUID, formatKey string) (DeclarationState, error) {
 	orgId, err := credsOrg(ctx)
@@ -304,7 +304,7 @@ func (uc *Usecase) CreateDeclaration(ctx context.Context, caseId uuid.UUID, form
 		return DeclarationState{}, models.NewSarErrorf(models.BadParameterError, models.SarCodeUnknownFormat, "unknown format: %s", formatKey)
 	}
 	if format.Status() != core.VersionActive {
-		return DeclarationState{}, models.NewSarError(models.BadParameterError, models.SarCodeFormatRetired,
+		return DeclarationState{}, models.NewSarError(models.BadParameterError, models.SarCodeFormatNotActive,
 			"this format version no longer accepts new declarations")
 	}
 	spec := format.Spec()

@@ -94,9 +94,12 @@ type SarSourceRefDto struct {
 	RawValue string `json:"raw_value"`
 }
 
+// SarComputationDto is the computation behind a computed value. Result is set
+// when the analyst corrected the value: it is what the computation gave.
 type SarComputationDto struct {
 	Name   string   `json:"name"`
 	Inputs []string `json:"inputs"`
+	Result string   `json:"result,omitempty"`
 }
 
 // SarValueDto is one stored value of the document. A manual-clear tombstone
@@ -163,6 +166,7 @@ func adaptSarValueDto(v core.Value) SarValueDto {
 		out.Computation = &SarComputationDto{
 			Name:   v.Computation.Name,
 			Inputs: pure_utils.Map(v.Computation.Inputs, func(p core.Path) string { return string(p) }),
+			Result: v.Computation.Result,
 		}
 	}
 	return out

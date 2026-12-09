@@ -22,6 +22,16 @@ func TestAdaptSarDocumentDto_ItemsAndSources(t *testing.T) {
 	assert.NotContains(t, out.ItemSources, string(withoutSources))
 }
 
+// A corrected computed value shows the result of its computation next to the
+// value the analyst entered.
+func TestAdaptSarValueDto_ComputationResult(t *testing.T) {
+	out := adaptSarValueDto(core.Value{
+		Value: "950", Origin: core.OriginManual,
+		Computation: &core.Computation{Name: "total", Inputs: []core.Path{"a"}, Result: "1000"},
+	})
+	assert.Equal(t, &SarComputationDto{Name: "total", Inputs: []string{"a"}, Result: "1000"}, out.Computation)
+}
+
 // Every value the analyst clears, from the form or with a question option,
 // has the manual origin and an empty value: the DTO shows it as cleared.
 func TestAdaptSarValueDto_ManualClearIsCleared(t *testing.T) {

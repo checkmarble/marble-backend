@@ -110,7 +110,7 @@ func presentSarError(c *gin.Context, err error) bool {
 	}{
 		{models.BadParameterError, http.StatusBadRequest, models.SarCodeInvalidRequest, "invalid request"},
 		{models.UnprocessableEntityError, http.StatusUnprocessableEntity, models.SarCodeUnprocessable, "request cannot be processed"},
-		{models.UnAuthorizedError, http.StatusUnauthorized, models.SarCodeUnauthorized, "authentification requise"},
+		{models.UnAuthorizedError, http.StatusUnauthorized, models.SarCodeUnauthorized, "authentication required"},
 		{models.ForbiddenError, http.StatusForbidden, models.SarCodeForbidden, "access denied"},
 		{models.MissingLicenseEntitlementError, http.StatusForbidden, models.SarCodeForbidden, "access denied"},
 		{models.NotFoundError, http.StatusNotFound, models.SarCodeNotFound, "item not found"},

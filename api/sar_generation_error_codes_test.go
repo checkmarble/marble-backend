@@ -130,6 +130,9 @@ func TestSarErrorCodes_BareSentinelsFromLowerLayers(t *testing.T) {
 		{"unprocessable",
 			errors.Wrap(models.UnprocessableEntityError, "some go detail"),
 			http.StatusUnprocessableEntity, "sar_unprocessable", "request cannot be processed"},
+		{"unauthorized",
+			errors.Wrap(models.UnAuthorizedError, "some go detail"),
+			http.StatusUnauthorized, "sar_unauthorized", "authentication required"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := &fakeSarGenerationUsecase{}

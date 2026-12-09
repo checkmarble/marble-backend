@@ -116,6 +116,9 @@ func TestCreateDeclaration_NonActiveVersionRefused(t *testing.T) {
 
 	_, err := uc.CreateDeclaration(f.Ctx, f.CaseId, tracfinFormatKey)
 	require.ErrorIs(t, err, models.BadParameterError)
+	var sarErr *models.SarError
+	require.ErrorAs(t, err, &sarErr)
+	require.Equal(t, models.SarCodeFormatNotActive, sarErr.Code)
 	require.Len(t, f.Repo.Declarations, 1, "no new declaration may be created on a deprecated version")
 
 	st, err := uc.GetDeclaration(f.Ctx, existing.Id)
@@ -399,6 +402,19 @@ func TestPutOrgSettings_RejectsNonSettingPath(t *testing.T) {
 	require.ErrorIs(t, err, models.BadParameterError)
 	_, stored := f.Repo.Settings[settingsKey(f.OrgId, tracfinFamily)]
 	require.False(t, stored, "a rejected settings write must not be stored")
+}
+
+// The family is a path parameter of the settings routes: an unknown one is a
+// 404, like an unknown format key of the spec route.
+func TestOrgSettings_UnknownFamilyNotFound(t *testing.T) {
+	uc, f := newTestUsecase(t)
+
+	_, _, err := uc.GetOrgSettings(f.Ctx, "unknown")
+	require.ErrorIs(t, err, models.NotFoundError)
+
+	_, _, err = uc.PutOrgSettings(f.Ctx, "unknown", map[string]string{})
+	require.ErrorIs(t, err, models.NotFoundError)
+	require.Empty(t, f.Repo.Settings, "nothing is stored for an unknown family")
 }
 
 func TestMarkReviewed_SetsReviewed(t *testing.T) {
