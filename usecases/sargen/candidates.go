@@ -255,7 +255,8 @@ func (l linkInfo) reaches(fromData, targetData map[string]any) bool {
 func toManyName(o models.NavigationOption) string { return o.TargetTableName + "." + o.FilterFieldName }
 
 // linksOf lists the links followable from a table: to-single links of the
-// data model and navigation options with a valid index.
+// data model and navigation options with a valid index on a String or Float
+// field.
 func linksOf(dm models.DataModel, table string) []linkInfo {
 	t, ok := dm.Tables[table]
 	if !ok {
@@ -278,6 +279,13 @@ func linksOf(dm models.DataModel, table string) []linkInfo {
 	for _, o := range t.NavigationOptions {
 		name := toManyName(o)
 		if o.Status != models.IndexStatusValid || seen[name] {
+			continue
+		}
+		// The ingested reader filters only on a String or Float field
+		// (ReadIngestedClientObjects): an option on another type would always
+		// fail, so it is not offered.
+		if target, ok := dm.Tables[o.TargetTableName]; !ok ||
+			!slices.Contains([]models.DataType{models.String, models.Float}, target.Fields[o.FilterFieldName].DataType) {
 			continue
 		}
 		seen[name] = true
@@ -339,7 +347,7 @@ func (uc *Usecase) ListCandidates(ctx context.Context, id uuid.UUID) ([]core.Can
 // type of the source value.
 func filterValue(dataType models.DataType, v any) (models.StringOrNumber, error) {
 	switch dataType {
-	case models.Float, models.Int:
+	case models.Float:
 		switch x := v.(type) {
 		case float64:
 			return models.StringOrNumber{FloatValue: &x}, nil

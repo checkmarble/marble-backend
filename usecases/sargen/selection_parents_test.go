@@ -69,8 +69,10 @@ func selectedTables(f *fakes) map[string]bool {
 
 func exclusionTables(f *fakes) map[string]bool {
 	out := map[string]bool{}
-	for _, r := range f.Selection.Exclusions {
-		out[r.TableName+"/"+r.ObjectId] = true
+	for _, refs := range f.Selection.Exclusions {
+		for _, r := range refs {
+			out[r.TableName+"/"+r.ObjectId] = true
+		}
 	}
 	return out
 }
@@ -252,7 +254,7 @@ func TestAutoParents_ExclusionSurvivesLaterAddition(t *testing.T) {
 	// The analyst unchecks the auto-added account.
 	st, err = uc.UpdateSelection(f.Ctx, declId, st.Declaration.Version, nil, []core.ObjectRef{selRef("accounts", "a1")})
 	require.NoError(t, err)
-	require.Len(t, f.Selection.Exclusions, 1)
+	require.Len(t, f.Selection.Exclusions[declId], 1)
 	assert.Equal(t, map[string]bool{"transactions/t1": false}, selectedTables(f))
 
 	before := f.Ingested.Reads
@@ -530,4 +532,30 @@ func TestAutoParents_RemovedAnalystParentDoesNotComeBack(t *testing.T) {
 	autoAdded, selected := selectedTables(f)["accounts/a1"]
 	assert.True(t, selected)
 	assert.False(t, autoAdded, "an analyst choice again")
+}
+
+// A request that changes nothing (the object is already an analyst choice)
+// writes nothing: no version bump, and no recomputation of the parents. A
+// parent ingested since joins at the next real change.
+func TestUpdateSelection_NoOpRequestDoesNotRecomputeParents(t *testing.T) {
+	uc, f, declId := selSetup(t)
+	parentsModel(f)
+	addTrigger(f, "t1", "a1") // the account is not ingested yet
+
+	st, err := uc.UpdateSelection(f.Ctx, declId, 1, []core.SelectionAdd{{Ref: selRef("transactions", "t1")}}, nil)
+	require.NoError(t, err)
+	require.Equal(t, 2, st.Declaration.Version)
+	require.NotContains(t, selectedTables(f), "accounts/a1")
+
+	putChain(f) // the account is ingested now
+	st, err = uc.UpdateSelection(f.Ctx, declId, 2, []core.SelectionAdd{{Ref: selRef("transactions", "t1")}}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 2, st.Declaration.Version, "nothing changed: no version bump")
+	assert.NotContains(t, selectedTables(f), "accounts/a1", "nothing changed: the parents are not recomputed")
+
+	addTrigger(f, "t2", "a1")
+	st, err = uc.UpdateSelection(f.Ctx, declId, 2, []core.SelectionAdd{{Ref: selRef("transactions", "t2")}}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 3, st.Declaration.Version)
+	assert.Equal(t, true, selectedTables(f)["accounts/a1"], "the next change brings the parent, auto-added")
 }

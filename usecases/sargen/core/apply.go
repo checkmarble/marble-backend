@@ -524,8 +524,10 @@ func checkEmptyItemMax(spec *Spec, doc *Document, real Path, f Fill, opts ApplyO
 	return nil
 }
 
-// countItems counts the items of a container as the validator does: all items
+// CountItems counts the items of a container as the validator does: all items
 // of a group container, only filled ones for a field container.
+func CountItems(doc *Document, n *Node, container Path) int { return countItems(doc, n, container) }
+
 func countItems(doc *Document, n *Node, container Path) int {
 	keys := doc.ItemKeys(container)
 	if n.Kind != NodeField {

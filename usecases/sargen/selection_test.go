@@ -154,12 +154,13 @@ func TestUpdateSelection_IngestedObjectHasNoSourceDecision(t *testing.T) {
 func TestSnapshotSurvivesSourceDeletion(t *testing.T) {
 	uc, f, declId := selSetup(t)
 	selAddCaseEntity(f, "accounts", "a1", map[string]any{"object_id": "a1", "name": "Acme"})
+	f.Ingested.Put("transactions", "t1", map[string]any{"object_id": "t1", "account_id": "a1"}, time.Now())
 
 	_, err := uc.UpdateSelection(f.Ctx, declId, 1, []core.SelectionAdd{{Ref: selRef("accounts", "a1")}}, nil)
 	require.NoError(t, err)
 
-	// The client data disappears after the selection.
-	f.Ingested.SetDeleted(true)
+	// The selected account disappears from the client data; its transaction stays.
+	f.Ingested.Remove("accounts", "a1")
 
 	rows, err := uc.selectionRepo.ListSarSelection(f.Ctx, nil, declId)
 	require.NoError(t, err)
@@ -179,9 +180,10 @@ func TestSnapshotSurvivesSourceDeletion(t *testing.T) {
 			assert.True(t, c.Selected)
 		}
 	}
-	_, _, err = uc.Navigate(f.Ctx, declId, selRef("accounts", "a1"), "transactions.account_id", nil, 10)
-	require.Error(t, err, "reading the deleted source fails, but the selected object is accepted as origin")
-	assert.NotErrorIs(t, err, models.ForbiddenError)
+	got, _, err := uc.Navigate(f.Ctx, declId, selRef("accounts", "a1"), "transactions.account_id", nil, 10)
+	require.NoError(t, err, "the selected account is navigated from its frozen copy")
+	require.Len(t, got, 1)
+	assert.Equal(t, selRef("transactions", "t1"), got[0].Ref)
 }
 
 func TestUpdateSelection_IncrementsVersionAndStaleVersionConflicts(t *testing.T) {

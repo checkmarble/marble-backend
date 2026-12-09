@@ -319,12 +319,14 @@ func handleDownloadSarExport(uc usecases.Usecases) gin.HandlerFunc {
 			return
 		}
 		defer blob.ReadCloser.Close()
-		c.Header("Content-Disposition", `attachment; filename="`+id.String()+"-"+exportId.String()+`.xml"`)
-		c.Header("Content-Type", "application/xml")
-		c.Status(http.StatusOK)
-		if _, err := io.Copy(c.Writer, blob.ReadCloser); err != nil {
-			_ = c.Error(err)
+		// Read the whole file before answering (a few KB to a few MB): a read
+		// error is then an error response, never a 200 with a truncated XML.
+		content, err := io.ReadAll(blob.ReadCloser)
+		if presentSarError(c, errors.Wrap(err, "cannot read the export file")) {
+			return
 		}
+		c.Header("Content-Disposition", `attachment; filename="`+id.String()+"-"+exportId.String()+`.xml"`)
+		c.Data(http.StatusOK, "application/xml", content)
 	}
 }
 
