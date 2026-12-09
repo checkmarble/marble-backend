@@ -1,10 +1,14 @@
 package dto
 
 import (
+	"encoding/json"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
+	"github.com/checkmarble/marble-backend/models"
 	"github.com/checkmarble/marble-backend/usecases/sargen/core"
 )
 
@@ -38,4 +42,23 @@ func TestAdaptSarValueDto_ManualClearIsCleared(t *testing.T) {
 	assert.True(t, adaptSarValueDto(core.Value{Origin: core.OriginManual, Reviewed: true}).Cleared)
 	assert.False(t, adaptSarValueDto(core.Value{Value: "x", Origin: core.OriginManual}).Cleared)
 	assert.False(t, adaptSarValueDto(core.Value{Origin: core.OriginLLM}).Cleared)
+}
+
+// A selected object copied from a decision names that decision; one read from
+// the ingested data has source_decision_id null.
+func TestAdaptSarSelectedObjectDto_SourceDecision(t *testing.T) {
+	decisionId := uuid.New()
+	fromDecision := AdaptSarSelectedObjectDto(models.SarSelectedObject{
+		TableName: "transactions", ObjectId: "t1", Origin: models.SarOriginKindDecision, SourceDecisionId: &decisionId,
+	})
+	raw, err := json.Marshal(fromDecision)
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), `"source_decision_id":"`+decisionId.String()+`"`)
+
+	ingested := AdaptSarSelectedObjectDto(models.SarSelectedObject{
+		TableName: "accounts", ObjectId: "a1", Origin: models.SarOriginKindIngested,
+	})
+	raw, err = json.Marshal(ingested)
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), `"source_decision_id":null`)
 }

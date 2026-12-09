@@ -41,7 +41,8 @@ func (repo *MarbleDbRepository) AddSarSelection(
 	}
 	query := NewQueryBuilder().
 		Insert(dbmodels.TABLE_SAR_DECLARATION_SELECTIONS).
-		Columns("id", "declaration_id", "table_name", "object_id", "snapshot", "origin", "reached_from", "auto_added", "created_at")
+		Columns("id", "declaration_id", "table_name", "object_id", "snapshot", "origin", "source_decision_id",
+			"reached_from", "auto_added", "created_at")
 	now := time.Now()
 	for _, o := range objs {
 		snapshot, err := json.Marshal(o.Snapshot)
@@ -61,7 +62,7 @@ func (repo *MarbleDbRepository) AddSarSelection(
 			createdAt = now
 		}
 		query = query.Values(o.Id, o.DeclarationId, o.TableName, o.ObjectId,
-			json.RawMessage(snapshot), string(o.Origin), reached, o.AutoAdded, createdAt)
+			json.RawMessage(snapshot), string(o.Origin), o.SourceDecisionId, reached, o.AutoAdded, createdAt)
 	}
 	err := ExecBuilder(ctx, exec, query)
 	if IsUniqueViolationError(err) {

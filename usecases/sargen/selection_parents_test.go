@@ -114,6 +114,7 @@ func TestAutoParents_OnlyDirectParentsAreAdded(t *testing.T) {
 		"the account is a direct parent; its holder is the analyst's choice")
 	a := rowsByKey(f)["accounts/a1"]
 	assert.Equal(t, models.SarOriginKindIngested, a.Origin)
+	assert.Nil(t, a.SourceDecisionId, "read from the ingested data, not from a decision")
 	require.NotNil(t, a.ReachedFrom)
 	assert.Equal(t, models.SarReachedFrom{TableName: "transactions", ObjectId: "t1", Link: "accounts"}, *a.ReachedFrom)
 }
@@ -403,7 +404,7 @@ func TestAutoParents_DirectCandidateParentIsContextOnly(t *testing.T) {
 	putChain(f)
 	addTrigger(f, "t1", "a1")
 	// The account is also the trigger object of another decision of the case.
-	f.Decisions.Add(f.OrgId, "accounts", map[string]any{"object_id": "a1", "person_id": "p1", "from": "decision"}, time.Now())
+	accountDecision := f.Decisions.Add(f.OrgId, "accounts", map[string]any{"object_id": "a1", "person_id": "p1", "from": "decision"}, time.Now())
 
 	_, err := uc.UpdateSelection(f.Ctx, declId, 1, []SelectionAdd{{Ref: selRef("transactions", "t1")}}, nil)
 	require.NoError(t, err)
@@ -411,6 +412,8 @@ func TestAutoParents_DirectCandidateParentIsContextOnly(t *testing.T) {
 	assert.True(t, a.AutoAdded, "context only: the analyst did not select it")
 	assert.Equal(t, models.SarOriginKindDecision, a.Origin, "snapshot like an analyst choice")
 	assert.Equal(t, "decision", a.Snapshot["from"])
+	require.NotNil(t, a.SourceDecisionId)
+	assert.Equal(t, accountDecision, *a.SourceDecisionId)
 	assert.False(t, rowsByKey(f)["transactions/t1"].AutoAdded)
 }
 

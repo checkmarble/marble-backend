@@ -15,7 +15,8 @@ const (
 	// payload stored in the decision (the most recent one when several decisions
 	// share the object). This data may never have been ingested in the client
 	// database; it is used for every trigger object, ingested or not, because it
-	// is what the scenario evaluated.
+	// is what the scenario evaluated. The decision is recorded in
+	// SarSelectedObject.SourceDecisionId.
 	SarOriginKindDecision SarSnapshotOrigin = "decision"
 	// SarOriginKindIngested: an object read from the client database (ingested
 	// data) at selection time: any selected object that is not a decision
@@ -34,7 +35,10 @@ type SarSelectedObject struct {
 	ObjectId      string
 	Snapshot      map[string]any
 	Origin        SarSnapshotOrigin
-	ReachedFrom   *SarReachedFrom // nil for a direct candidate
+	// SourceDecisionId is the decision the snapshot was copied from: set when
+	// Origin is SarOriginKindDecision, nil otherwise.
+	SourceDecisionId *uuid.UUID
+	ReachedFrom      *SarReachedFrom // nil for a direct candidate
 	// AutoAdded is true when the server added the object on its own as a
 	// direct parent (one to-single link away) of an analyst choice. Such an
 	// object is context to read and cite, never declared on its own: only an
