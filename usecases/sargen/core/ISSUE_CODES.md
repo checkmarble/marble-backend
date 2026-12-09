@@ -69,8 +69,8 @@ A write (a generation fill, a manual edit, an option chosen by the analyst) is c
 | `out_of_scope` | path outside the part assigned to the generation task | none |
 | `missing_origin` | the write has no origin | none |
 | `unknown_origin` | the origin is not one of llm, org_setting, computed, manual | `origin` |
-| `bad_confidence` | the confidence is not low, medium or high | `confidence` |
-| `bad_ref` | reference to a provisional item not created in the same write | `value` |
+| `bad_confidence` | the confidence is set and is not low, medium or high | `confidence` |
+| `bad_ref` | reference to a provisional item not created earlier in the same write | `value` |
 | `dangling_ref` | reference to an item that does not exist | `value` |
 | `not_writable_by_llm` | the LLM writes a field it may not fill (setting, computed, analyst text) | none |
 | `origin_not_allowed` | an organization setting written by an origin other than org_setting or manual, or the org_setting origin on a field that is not a setting | `origin` |

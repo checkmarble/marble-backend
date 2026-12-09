@@ -240,9 +240,11 @@ func ApplyFills(spec *Spec, doc *Document, fills []Fill, opts ApplyOptions) Appl
 					res.Conflicts = append(res.Conflicts, Conflict{Path: real, Before: before, After: f})
 					continue
 				}
-				if computedField && f.Origin == OriginManual {
-					f.Computation = correctedComputation(before)
-				}
+			}
+			// A manual value on a computed field is a correction of the stored
+			// computation, also when the stored value is a manual clear.
+			if computedField && f.Origin == OriginManual {
+				f.Computation = correctedComputation(before)
 			}
 		} else {
 			real, _, _ = walkPath(spec, doc, f.Path, opts, resolved, true)
@@ -351,7 +353,9 @@ func correctedComputation(before Value) *Computation {
 
 // isTombstone reports a manual clear: an empty value written by the analyst,
 // kept so that nothing recomputes or refills the field. A tombstone counts as
-// absent everywhere a value is read.
+// absent everywhere a value is read. Only a field that holds a value gets one:
+// clearing a field without value does nothing, so a later generation may still
+// fill it.
 func isTombstone(v Value) bool { return v.Value == "" && v.Origin == OriginManual }
 
 func write(doc *Document, p Path, f Fill) {
