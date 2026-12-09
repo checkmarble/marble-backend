@@ -22,8 +22,8 @@ import (
 )
 
 // HTTP handlers of the SAR declarations. Rulings: the request DTO maps only path+value to core.Fill; every error goes
-// through presentSarError, which writes a stable error_code and a clean English message (and details.issues when the
-// refusal carries issues): Conflict 409, BadParameter 400, Forbidden 403, NotFound 404, invalid UUID 400.
+// through presentSarError: a SarError gets its stable error_code and clean English message (and details.issues when
+// the refusal carries issues), any other error is presented by presentError.
 
 const (
 	sarNavigateDefaultLimit = 100
@@ -69,8 +69,9 @@ type sarIssuesCarrier interface {
 // carrying issues is a 400 with details.issues (same shape for every endpoint);
 // any other SarError is written with its own status (from the sentinel it
 // wraps), its stable error_code and its clean English message, never with
-// wrapper text of the layers it crossed (transaction, sentinel). Other errors
-// fall back to presentError, so unexpected failures stay a 500.
+// wrapper text of the layers it crossed (transaction, sentinel). Every other
+// error, bare sentinels from the layers below included, goes to presentError
+// like on the other routes.
 func presentSarError(c *gin.Context, err error) bool {
 	if err == nil {
 		return false
@@ -90,33 +91,6 @@ func presentSarError(c *gin.Context, err error) bool {
 	if errors.As(err, &sarErr) {
 		if status, ok := sarStatusOf(sarErr); ok {
 			sarRefusal(c, status, sarErr.Code, sarErr.Message, err)
-			return true
-		}
-		// A kind that maps to no status: never leak the detail.
-		utils.LoggerFromContext(ctx).ErrorContext(ctx, "SAR generation error of an unmapped kind", "error", err.Error())
-		sarRefusal(c, http.StatusInternalServerError, models.SarCodeInternal,
-			"an unexpected error occurred; retry or contact support", err)
-		return true
-	}
-	// Bare sentinels coming from the layers below (repositories, case security):
-	// same status as presentError, but a code and a generic English message, never
-	// the wrapped Go chain.
-	for _, b := range []struct {
-		kind    error
-		status  int
-		code    models.SarErrorCode
-		message string
-	}{
-		{models.BadParameterError, http.StatusBadRequest, models.SarCodeInvalidRequest, "invalid request"},
-		{models.UnprocessableEntityError, http.StatusUnprocessableEntity, models.SarCodeUnprocessable, "request cannot be processed"},
-		{models.UnAuthorizedError, http.StatusUnauthorized, models.SarCodeUnauthorized, "authentication required"},
-		{models.ForbiddenError, http.StatusForbidden, models.SarCodeForbidden, "access denied"},
-		{models.MissingLicenseEntitlementError, http.StatusForbidden, models.SarCodeForbidden, "access denied"},
-		{models.NotFoundError, http.StatusNotFound, models.SarCodeNotFound, "item not found"},
-		{models.ConflictError, http.StatusConflict, models.SarCodeConflict, "conflict with the current state of the declaration"},
-	} {
-		if errors.Is(err, b.kind) {
-			sarRefusal(c, b.status, b.code, b.message, err)
 			return true
 		}
 	}

@@ -24,9 +24,6 @@ const (
 	SarCodeInvalidRequest  SarErrorCode = "sar_invalid_request"
 	SarCodeConflict        SarErrorCode = "sar_conflict"
 	SarCodeAlreadySelected SarErrorCode = "sar_already_selected"
-	SarCodeUnauthorized    SarErrorCode = "sar_unauthorized"
-	SarCodeUnprocessable   SarErrorCode = "sar_unprocessable"
-	SarCodeInternal        SarErrorCode = "sar_internal"
 )
 
 // SarError is a refusal of a SAR generation operation: a stable Code the front
