@@ -44,7 +44,9 @@ type SourceRef struct {
 	RawValue string `json:"raw_value"`
 }
 
-// Computation is the proof of an OriginComputed value.
+// Computation is how a computed value was obtained. It is kept on a manual
+// correction of a computed field and on a manual clear of one (see
+// ApplyFills), with Result set.
 type Computation struct {
 	// Name is the name of the computation that produced the value.
 	Name string `json:"name"`
@@ -61,8 +63,10 @@ type Computation struct {
 type Value struct {
 	Value  string `json:"value"`
 	Origin Origin `json:"origin"`
-	// Sources are the object fields the value was read from (LLM values,
-	// question options); a manual, setting or computed value has none.
+	// Sources are the object fields the value was read from: LLM values, and
+	// manual values written from a question option, which keep the option's
+	// sources. Settings, computed values and values typed by the analyst have
+	// none.
 	Sources []SourceRef `json:"sources,omitempty"`
 	// RuleIDs are the memory rules (instructions given to the generation, not
 	// format rules) the LLM cites as the reason for the value.
@@ -73,10 +77,12 @@ type Value struct {
 	// Confidence is the LLM's confidence in a justified value; the engine forces
 	// it to low when it cannot prove the correspondence. Empty when not given.
 	Confidence Confidence `json:"confidence,omitempty"`
-	// Reviewed is true once the analyst wrote or confirmed the value; an
-	// unreviewed low-confidence or computed value is listed for review.
+	// Reviewed is true once the analyst confirmed the value (MarkReviewed).
+	// Typing a value or answering a question does not review it. An unreviewed
+	// low-confidence or computed value is listed for review.
 	Reviewed bool `json:"reviewed"`
-	// Computation is the proof of an OriginComputed value; nil for other origins.
+	// Computation is set on a computed value, and kept on a manual correction
+	// or a manual clear of a computed field; nil otherwise.
 	Computation *Computation `json:"computation,omitempty"`
 	// TaskID is the generation task that wrote the value; nil when it was not
 	// written by a task.
