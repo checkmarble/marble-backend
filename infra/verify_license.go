@@ -1,6 +1,7 @@
 package infra
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"log"
@@ -21,7 +22,16 @@ const (
 
 // If config.KillIfReadLicenseError is true, the program will exit if there is an unexpected error while verifying
 // the license or reading the GCP project id
-func VerifyLicense(config models.LicenseConfiguration, deploymentId string) models.LicenseValidation {
+func VerifyLicense(ctx context.Context, config models.LicenseConfiguration, deploymentId string) models.LicenseValidation {
+	if config.OfflineLicense != "" {
+		license, err := verifyOfflineLicense(ctx, config.OfflineLicense, offlineLicenseKeys(), revokedOfflineLicenses)
+		if err != nil && config.KillIfReadLicenseError {
+			log.Fatalf("Error while verifying offline license: %v, exiting", err)
+		}
+
+		return license
+	}
+
 	if config.LicenseKey == "" {
 		isMarbleSaasProject := IsMarbleSaasProject()
 		if config.KillIfReadLicenseError && !isMarbleSaasProject {
