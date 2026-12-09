@@ -395,3 +395,64 @@ func (d SarIssuesDetails) MarshalJSON() ([]byte, error) {
 	type plain SarIssuesDetails
 	return json.Marshal(plain(d))
 }
+
+func AdaptSarDeclarationDto(st core.DeclarationState) SarDeclarationDto {
+	d := st.Declaration
+	out := SarDeclarationDto{
+		Id: d.Id, CaseId: d.CaseId, FormatKey: d.FormatKey,
+		Version: d.Version, Analysis: d.Analysis, ExtraInfo: d.ExtraInfo,
+		ExportsCount: st.ExportsCount, LastExportAt: st.LastExportAt,
+		Document: AdaptSarDocumentDto(st.Doc),
+		Issues:   pure_utils.Map(st.Issues, AdaptSarIssueDto),
+		Todo: pure_utils.Map(st.Todo, func(t core.TodoItem) SarTodoDto {
+			return SarTodoDto{
+				Kind: string(t.Kind), Severity: string(t.Severity), Message: t.Message, RefId: t.RefId,
+				Paths: pure_utils.Map(t.Paths, func(p core.Path) string { return string(p) }),
+			}
+		}),
+	}
+	if st.Format != nil {
+		out.FormatStatus = string(st.Format.Status())
+	}
+	if len(st.Resolved) > 0 {
+		out.Resolved = make(map[string]string, len(st.Resolved))
+		for k, v := range st.Resolved {
+			out.Resolved[string(k)] = string(v)
+		}
+	}
+	return out
+}
+
+func AdaptSarCandidateDto(c core.Candidate) SarCandidateDto {
+	return SarCandidateDto{
+		Table: c.Ref.Table, ObjectId: c.Ref.ObjectID, Reason: c.Reason, Data: c.Data, Selected: c.Selected,
+		AutoAdded: c.AutoAdded, ReachedFrom: AdaptSarReachedFromDto(c.ReachedFrom),
+		Links: pure_utils.Map(c.Links, func(l core.LinkOption) SarLinkOptionDto {
+			return SarLinkOptionDto{Name: l.Name, Kind: l.Kind, TargetTable: l.TargetTable}
+		}),
+	}
+}
+
+func AdaptSarNavigateResponse(objs []core.Candidate, next *string) SarNavigateResponse {
+	return SarNavigateResponse{Objects: pure_utils.Map(objs, AdaptSarCandidateDto), NextCursor: next}
+}
+
+func AdaptSarSelectionAdds(in []SarSelectionAddInput) []core.SelectionAdd {
+	return pure_utils.Map(in, func(a SarSelectionAddInput) core.SelectionAdd {
+		out := core.SelectionAdd{Ref: core.ObjectRef{Table: a.Table, ObjectID: a.ObjectId}}
+		if a.ReachedFrom != nil {
+			out.ReachedFrom = &models.SarReachedFrom{
+				TableName: a.ReachedFrom.Table, ObjectId: a.ReachedFrom.ObjectId, Link: a.ReachedFrom.Link,
+			}
+		}
+		return out
+	})
+}
+
+func AdaptSarOrgSettingsDto(s models.SarOrgFormatSettings, issues []core.Issue) SarOrgSettingsDto {
+	values := s.Values
+	if values == nil {
+		values = map[string]string{}
+	}
+	return SarOrgSettingsDto{Values: values, Issues: pure_utils.Map(issues, AdaptSarIssueDto)}
+}

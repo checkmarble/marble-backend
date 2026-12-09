@@ -89,7 +89,7 @@ func TestUpdateSelection_UnreachableObjectForbidden(t *testing.T) {
 	// a9 exists in the ingested data but is neither a candidate nor reached through a link.
 	f.Ingested.Put("accounts", "a9", map[string]any{"object_id": "a9"}, time.Now())
 
-	_, err := uc.UpdateSelection(f.Ctx, declId, 1, []SelectionAdd{{Ref: selRef("accounts", "a9")}}, nil)
+	_, err := uc.UpdateSelection(f.Ctx, declId, 1, []core.SelectionAdd{{Ref: selRef("accounts", "a9")}}, nil)
 	require.Error(t, err)
 	assert.ErrorIs(t, err, models.ForbiddenError)
 
@@ -105,7 +105,7 @@ func TestUpdateSelection_TriggerObjectSnapshotComesFromDecision(t *testing.T) {
 	decisionId := f.Decisions.Add(f.OrgId, "transactions",
 		map[string]any{"object_id": "t1", "amount": 42}, time.Now())
 
-	st, err := uc.UpdateSelection(f.Ctx, declId, 1, []SelectionAdd{{Ref: selRef("transactions", "t1")}}, nil)
+	st, err := uc.UpdateSelection(f.Ctx, declId, 1, []core.SelectionAdd{{Ref: selRef("transactions", "t1")}}, nil)
 	require.NoError(t, err)
 
 	require.Len(t, f.Selection.Rows, 1)
@@ -128,7 +128,7 @@ func TestUpdateSelection_SameTriggerObjectInTwoDecisionsUsesLatest(t *testing.T)
 	latest := f.Decisions.Add(f.OrgId, "transactions", map[string]any{"object_id": "t1", "amount": 2}, now)
 	f.Decisions.Add(f.OrgId, "transactions", map[string]any{"object_id": "t1", "amount": 1}, now.Add(-time.Hour))
 
-	_, err := uc.UpdateSelection(f.Ctx, declId, 1, []SelectionAdd{{Ref: selRef("transactions", "t1")}}, nil)
+	_, err := uc.UpdateSelection(f.Ctx, declId, 1, []core.SelectionAdd{{Ref: selRef("transactions", "t1")}}, nil)
 	require.NoError(t, err)
 
 	require.Len(t, f.Selection.Rows, 1)
@@ -143,7 +143,7 @@ func TestUpdateSelection_IngestedObjectHasNoSourceDecision(t *testing.T) {
 	uc, f, declId := selSetup(t)
 	selAddCaseEntity(f, "accounts", "a1", map[string]any{"object_id": "a1", "name": "Acme"})
 
-	_, err := uc.UpdateSelection(f.Ctx, declId, 1, []SelectionAdd{{Ref: selRef("accounts", "a1")}}, nil)
+	_, err := uc.UpdateSelection(f.Ctx, declId, 1, []core.SelectionAdd{{Ref: selRef("accounts", "a1")}}, nil)
 	require.NoError(t, err)
 
 	require.Len(t, f.Selection.Rows, 1)
@@ -155,7 +155,7 @@ func TestSnapshotSurvivesSourceDeletion(t *testing.T) {
 	uc, f, declId := selSetup(t)
 	selAddCaseEntity(f, "accounts", "a1", map[string]any{"object_id": "a1", "name": "Acme"})
 
-	_, err := uc.UpdateSelection(f.Ctx, declId, 1, []SelectionAdd{{Ref: selRef("accounts", "a1")}}, nil)
+	_, err := uc.UpdateSelection(f.Ctx, declId, 1, []core.SelectionAdd{{Ref: selRef("accounts", "a1")}}, nil)
 	require.NoError(t, err)
 
 	// The client data disappears after the selection.
@@ -189,17 +189,17 @@ func TestUpdateSelection_IncrementsVersionAndStaleVersionConflicts(t *testing.T)
 	selAddCaseEntity(f, "accounts", "a1", map[string]any{"object_id": "a1"})
 	selAddCaseEntity(f, "accounts", "a2", map[string]any{"object_id": "a2"})
 
-	st, err := uc.UpdateSelection(f.Ctx, declId, 1, []SelectionAdd{{Ref: selRef("accounts", "a1")}}, nil)
+	st, err := uc.UpdateSelection(f.Ctx, declId, 1, []core.SelectionAdd{{Ref: selRef("accounts", "a1")}}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, 2, st.Declaration.Version)
 
 	// Version 1 is stale now.
-	_, err = uc.UpdateSelection(f.Ctx, declId, 1, []SelectionAdd{{Ref: selRef("accounts", "a2")}}, nil)
+	_, err = uc.UpdateSelection(f.Ctx, declId, 1, []core.SelectionAdd{{Ref: selRef("accounts", "a2")}}, nil)
 	require.Error(t, err)
 	assert.ErrorIs(t, err, models.ConflictError)
 	assert.Len(t, f.Selection.Rows, 1, "a stale update must not write anything")
 
-	st, err = uc.UpdateSelection(f.Ctx, declId, 2, []SelectionAdd{{Ref: selRef("accounts", "a2")}}, nil)
+	st, err = uc.UpdateSelection(f.Ctx, declId, 2, []core.SelectionAdd{{Ref: selRef("accounts", "a2")}}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, 3, st.Declaration.Version)
 	assert.Len(t, f.Selection.Rows, 2)
@@ -214,7 +214,7 @@ func TestUpdateSelection_ReachedThroughLink(t *testing.T) {
 
 	reached := &models.SarReachedFrom{TableName: "transactions", ObjectId: "t1", Link: "account"}
 	st, err := uc.UpdateSelection(f.Ctx, declId, 1,
-		[]SelectionAdd{{Ref: selRef("accounts", "a1"), ReachedFrom: reached}}, nil)
+		[]core.SelectionAdd{{Ref: selRef("accounts", "a1"), ReachedFrom: reached}}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, 2, st.Declaration.Version)
 
@@ -232,7 +232,7 @@ func TestUpdateSelection_RemoveObject(t *testing.T) {
 	uc, f, declId := selSetup(t)
 	selAddCaseEntity(f, "accounts", "a1", map[string]any{"object_id": "a1"})
 
-	st, err := uc.UpdateSelection(f.Ctx, declId, 1, []SelectionAdd{{Ref: selRef("accounts", "a1")}}, nil)
+	st, err := uc.UpdateSelection(f.Ctx, declId, 1, []core.SelectionAdd{{Ref: selRef("accounts", "a1")}}, nil)
 	require.NoError(t, err)
 	require.Len(t, f.Selection.Rows, 1)
 
@@ -272,41 +272,41 @@ func TestUpdateSelection_NegativeLinkCases(t *testing.T) {
 	now := time.Now()
 	cases := []struct {
 		name       string
-		add        func(f *fakes) SelectionAdd
+		add        func(f *fakes) core.SelectionAdd
 		wantErr    error
 		wantNoRead bool
 	}{
 		{
 			name:       "reached from an object that is neither candidate nor selected",
 			wantNoRead: true,
-			add: func(f *fakes) SelectionAdd {
+			add: func(f *fakes) core.SelectionAdd {
 				f.Ingested.Put("transactions", "t9", map[string]any{"object_id": "t9", "account_id": "a1"}, now)
-				return SelectionAdd{Ref: selRef("accounts", "a1"),
+				return core.SelectionAdd{Ref: selRef("accounts", "a1"),
 					ReachedFrom: &models.SarReachedFrom{TableName: "transactions", ObjectId: "t9", Link: "account"}}
 			},
 			wantErr: models.ForbiddenError,
 		},
 		{
 			name: "unknown link name",
-			add: func(f *fakes) SelectionAdd {
-				return SelectionAdd{Ref: selRef("accounts", "a1"),
+			add: func(f *fakes) core.SelectionAdd {
+				return core.SelectionAdd{Ref: selRef("accounts", "a1"),
 					ReachedFrom: &models.SarReachedFrom{TableName: "transactions", ObjectId: "t1", Link: "nope"}}
 			},
 			wantErr: models.ForbiddenError,
 		},
 		{
 			name: "link not targeting the table of the object",
-			add: func(f *fakes) SelectionAdd {
+			add: func(f *fakes) core.SelectionAdd {
 				f.Ingested.Put("customers", "c1", map[string]any{"object_id": "c1"}, now)
-				return SelectionAdd{Ref: selRef("customers", "c1"),
+				return core.SelectionAdd{Ref: selRef("customers", "c1"),
 					ReachedFrom: &models.SarReachedFrom{TableName: "transactions", ObjectId: "t1", Link: "account"}}
 			},
 			wantErr: models.ForbiddenError,
 		},
 		{
 			name: "object exists but is not the one the link leads to",
-			add: func(f *fakes) SelectionAdd {
-				return SelectionAdd{Ref: selRef("accounts", "a2"),
+			add: func(f *fakes) core.SelectionAdd {
+				return core.SelectionAdd{Ref: selRef("accounts", "a2"),
 					ReachedFrom: &models.SarReachedFrom{TableName: "transactions", ObjectId: "t1", Link: "account"}}
 			},
 			wantErr: models.ForbiddenError,
@@ -321,7 +321,7 @@ func TestUpdateSelection_NegativeLinkCases(t *testing.T) {
 			f.Ingested.Put("accounts", "a2", map[string]any{"object_id": "a2"}, now)
 			add := tc.add(f)
 
-			_, err := uc.UpdateSelection(f.Ctx, declId, 1, []SelectionAdd{add}, nil)
+			_, err := uc.UpdateSelection(f.Ctx, declId, 1, []core.SelectionAdd{add}, nil)
 			require.Error(t, err)
 			assert.ErrorIs(t, err, tc.wantErr)
 			if tc.wantNoRead {
@@ -337,7 +337,7 @@ func TestUpdateSelection_OtherOrgForbidden(t *testing.T) {
 	uc, f, declId := selSetup(t)
 	selAddCaseEntity(f, "accounts", "a1", map[string]any{"object_id": "a1"})
 
-	_, err := uc.UpdateSelection(selOtherOrgCtx(), declId, 1, []SelectionAdd{{Ref: selRef("accounts", "a1")}}, nil)
+	_, err := uc.UpdateSelection(selOtherOrgCtx(), declId, 1, []core.SelectionAdd{{Ref: selRef("accounts", "a1")}}, nil)
 	require.Error(t, err)
 	assert.ErrorIs(t, err, models.ForbiddenError)
 	assert.Empty(t, f.Selection.Rows)
@@ -348,11 +348,11 @@ func TestUpdateSelection_DedupesAddAndRejectsAddRemoveOfSameRef(t *testing.T) {
 	selAddCaseEntity(f, "accounts", "a1", map[string]any{"object_id": "a1"})
 	ref := selRef("accounts", "a1")
 
-	_, err := uc.UpdateSelection(f.Ctx, declId, 1, []SelectionAdd{{Ref: ref}, {Ref: ref}}, nil)
+	_, err := uc.UpdateSelection(f.Ctx, declId, 1, []core.SelectionAdd{{Ref: ref}, {Ref: ref}}, nil)
 	require.NoError(t, err)
 	assert.Len(t, f.Selection.Rows, 1)
 
-	_, err = uc.UpdateSelection(f.Ctx, declId, 2, []SelectionAdd{{Ref: ref}}, []core.ObjectRef{ref})
+	_, err = uc.UpdateSelection(f.Ctx, declId, 2, []core.SelectionAdd{{Ref: ref}}, []core.ObjectRef{ref})
 	require.Error(t, err)
 	assert.ErrorIs(t, err, models.BadParameterError)
 	assert.Equal(t, 2, f.Repo.Declarations[declId].Version)
@@ -393,7 +393,7 @@ func TestAnalystLeaf(t *testing.T) {
 func TestUpdateSelection_NothingToChangeKeepsVersion(t *testing.T) {
 	uc, f, declId := selSetup(t)
 	selAddCaseEntity(f, "accounts", "a1", map[string]any{"object_id": "a1"})
-	st, err := uc.UpdateSelection(f.Ctx, declId, 1, []SelectionAdd{{Ref: selRef("accounts", "a1")}}, nil)
+	st, err := uc.UpdateSelection(f.Ctx, declId, 1, []core.SelectionAdd{{Ref: selRef("accounts", "a1")}}, nil)
 	require.NoError(t, err)
 	require.Equal(t, 2, st.Declaration.Version)
 
@@ -401,7 +401,7 @@ func TestUpdateSelection_NothingToChangeKeepsVersion(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 2, st.Declaration.Version, "an empty update must not bump the version")
 
-	st, err = uc.UpdateSelection(f.Ctx, declId, 2, []SelectionAdd{{Ref: selRef("accounts", "a1")}}, nil)
+	st, err = uc.UpdateSelection(f.Ctx, declId, 2, []core.SelectionAdd{{Ref: selRef("accounts", "a1")}}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, 2, st.Declaration.Version, "re-adding a selected object changes nothing")
 	assert.Equal(t, 2, f.Repo.Declarations[declId].Version)
@@ -410,7 +410,7 @@ func TestUpdateSelection_NothingToChangeKeepsVersion(t *testing.T) {
 func TestGetSelection_OtherOrgForbiddenAndFrozenAfterSourceChange(t *testing.T) {
 	uc, f, declId := selSetup(t)
 	selAddCaseEntity(f, "accounts", "a1", map[string]any{"object_id": "a1", "name": "Acme", "balance": 10})
-	_, err := uc.UpdateSelection(f.Ctx, declId, 1, []SelectionAdd{{Ref: selRef("accounts", "a1")}}, nil)
+	_, err := uc.UpdateSelection(f.Ctx, declId, 1, []core.SelectionAdd{{Ref: selRef("accounts", "a1")}}, nil)
 	require.NoError(t, err)
 
 	// The source changes after the selection.
@@ -433,7 +433,7 @@ func TestUpdateSelection_DoesNotLoadRulesOfEveryCaseDecision(t *testing.T) {
 	uc, f, declId := selSetup(t)
 	f.Decisions.Add(f.OrgId, "transactions", map[string]any{"object_id": "t1"}, time.Now())
 
-	_, err := uc.UpdateSelection(f.Ctx, declId, 1, []SelectionAdd{{Ref: selRef("transactions", "t1")}}, nil)
+	_, err := uc.UpdateSelection(f.Ctx, declId, 1, []core.SelectionAdd{{Ref: selRef("transactions", "t1")}}, nil)
 	require.NoError(t, err)
 	assert.Positive(t, f.Decisions.LightCalls, "selection reads the case decisions through the light reader")
 }
@@ -448,11 +448,11 @@ func TestUpdateSelection_ReachedFromUsesFrozenCopy(t *testing.T) {
 	f.Ingested.Put("accounts", "a1", map[string]any{"object_id": "a1"}, base)
 	f.Ingested.Put("accounts", "a2", map[string]any{"object_id": "a2"}, base)
 
-	st, err := uc.UpdateSelection(f.Ctx, declId, 1, []SelectionAdd{{Ref: selRef("transactions", "t1")}}, nil)
+	st, err := uc.UpdateSelection(f.Ctx, declId, 1, []core.SelectionAdd{{Ref: selRef("transactions", "t1")}}, nil)
 	require.NoError(t, err)
 	f.Decisions.Add(f.OrgId, "transactions", map[string]any{"object_id": "t1", "account_id": "a2"}, time.Now())
 
-	_, err = uc.UpdateSelection(f.Ctx, declId, st.Declaration.Version, []SelectionAdd{{
+	_, err = uc.UpdateSelection(f.Ctx, declId, st.Declaration.Version, []core.SelectionAdd{{
 		Ref:         selRef("accounts", "a2"),
 		ReachedFrom: &models.SarReachedFrom{TableName: "transactions", ObjectId: "t1", Link: "account"},
 	}}, nil)
@@ -480,7 +480,7 @@ func TestUpdateSelection_FrozenSnapshotTimesAreUTC(t *testing.T) {
 		"list":       []any{updatedAt},
 	}, updatedAt)
 
-	_, err := uc.UpdateSelection(f.Ctx, declId, 1, []SelectionAdd{{
+	_, err := uc.UpdateSelection(f.Ctx, declId, 1, []core.SelectionAdd{{
 		Ref:         selRef("accounts", "a1"),
 		ReachedFrom: &models.SarReachedFrom{TableName: "transactions", ObjectId: "t1", Link: "account"},
 	}}, nil)

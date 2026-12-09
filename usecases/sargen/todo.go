@@ -7,17 +7,17 @@ import (
 	"github.com/checkmarble/marble-backend/usecases/sargen/core"
 )
 
-// buildTodo returns one TodoIssue entry per issue plus one TodoLowConfidence
+// buildTodo returns one core.TodoIssue entry per issue plus one core.TodoLowConfidence
 // entry (severity review) per ConfidenceLow value that is not Reviewed.
 // Sorted: blocking, review, warning.
-func buildTodo(issues []core.Issue, doc *core.Document) []TodoItem {
-	var todo []TodoItem
+func buildTodo(issues []core.Issue, doc *core.Document) []core.TodoItem {
+	var todo []core.TodoItem
 	for _, i := range issues {
-		sev := TodoWarning
+		sev := core.TodoWarning
 		if i.Severity == core.SeverityBlocking {
-			sev = TodoBlocking
+			sev = core.TodoBlocking
 		}
-		todo = append(todo, TodoItem{Kind: TodoIssue, Severity: sev, Paths: []core.Path{i.Path}, Message: i.Message})
+		todo = append(todo, core.TodoItem{Kind: core.TodoIssue, Severity: sev, Paths: []core.Path{i.Path}, Message: i.Message})
 	}
 	if doc != nil {
 		var low []core.Path
@@ -28,13 +28,13 @@ func buildTodo(issues []core.Issue, doc *core.Document) []TodoItem {
 		}
 		slices.Sort(low)
 		for _, p := range low {
-			todo = append(todo, TodoItem{
-				Kind: TodoLowConfidence, Severity: TodoReview, Paths: []core.Path{p},
+			todo = append(todo, core.TodoItem{
+				Kind: core.TodoLowConfidence, Severity: core.TodoReview, Paths: []core.Path{p},
 				Message: "low-confidence value, to review",
 			})
 		}
 	}
-	rank := map[TodoSeverity]int{TodoBlocking: 0, TodoReview: 1, TodoWarning: 2}
-	slices.SortStableFunc(todo, func(a, b TodoItem) int { return cmp.Compare(rank[a.Severity], rank[b.Severity]) })
+	rank := map[core.TodoSeverity]int{core.TodoBlocking: 0, core.TodoReview: 1, core.TodoWarning: 2}
+	slices.SortStableFunc(todo, func(a, b core.TodoItem) int { return cmp.Compare(rank[a.Severity], rank[b.Severity]) })
 	return todo
 }

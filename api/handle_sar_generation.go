@@ -15,7 +15,6 @@ import (
 	"github.com/checkmarble/marble-backend/models"
 	"github.com/checkmarble/marble-backend/pure_utils"
 	"github.com/checkmarble/marble-backend/usecases"
-	"github.com/checkmarble/marble-backend/usecases/sargen"
 	"github.com/checkmarble/marble-backend/usecases/sargen/core"
 	"github.com/checkmarble/marble-backend/usecases/sargen/formats"
 	"github.com/checkmarble/marble-backend/utils"
@@ -117,11 +116,11 @@ func sarRefusal(c *gin.Context, status int, code models.SarErrorCode, message st
 	c.JSON(status, dto.APIErrorResponse{Message: message, ErrorCode: dto.ErrorCode(code)})
 }
 
-func sarState(c *gin.Context, code int, st sargen.DeclarationState, err error) {
+func sarState(c *gin.Context, code int, st core.DeclarationState, err error) {
 	if presentSarError(c, err) {
 		return
 	}
-	c.JSON(code, adaptSarDeclarationDto(st))
+	c.JSON(code, dto.AdaptSarDeclarationDto(st))
 }
 
 func handleListSarFormats(_ usecases.Usecases) gin.HandlerFunc {
@@ -152,7 +151,7 @@ func handleGetSarOrgSettings(uc usecases.Usecases) gin.HandlerFunc {
 		if presentSarError(c, err) {
 			return
 		}
-		c.JSON(http.StatusOK, adaptSarOrgSettingsDto(s, issues))
+		c.JSON(http.StatusOK, dto.AdaptSarOrgSettingsDto(s, issues))
 	}
 }
 
@@ -166,7 +165,7 @@ func handlePutSarOrgSettings(uc usecases.Usecases) gin.HandlerFunc {
 		if presentSarError(c, err) {
 			return
 		}
-		c.JSON(http.StatusOK, adaptSarOrgSettingsDto(s, issues))
+		c.JSON(http.StatusOK, dto.AdaptSarOrgSettingsDto(s, issues))
 	}
 }
 
@@ -239,7 +238,7 @@ func handleAddSarItem(uc usecases.Usecases) gin.HandlerFunc {
 		if presentSarError(c, err) {
 			return
 		}
-		c.JSON(http.StatusCreated, dto.SarAddItemResponse{Item: string(item), State: adaptSarDeclarationDto(st)})
+		c.JSON(http.StatusCreated, dto.SarAddItemResponse{Item: string(item), State: dto.AdaptSarDeclarationDto(st)})
 	}
 }
 
@@ -354,7 +353,7 @@ func handleListSarCandidates(uc usecases.Usecases) gin.HandlerFunc {
 		if presentSarError(c, err) {
 			return
 		}
-		c.JSON(http.StatusOK, pure_utils.Map(cs, adaptSarCandidateDto))
+		c.JSON(http.StatusOK, pure_utils.Map(cs, dto.AdaptSarCandidateDto))
 	}
 }
 
@@ -388,7 +387,7 @@ func handleNavigateSar(uc usecases.Usecases) gin.HandlerFunc {
 		if presentSarError(c, err) {
 			return
 		}
-		c.JSON(http.StatusOK, adaptSarNavigateResponse(objs, next))
+		c.JSON(http.StatusOK, dto.AdaptSarNavigateResponse(objs, next))
 	}
 }
 
@@ -417,7 +416,7 @@ func handleUpdateSarSelection(uc usecases.Usecases) gin.HandlerFunc {
 			return
 		}
 		st, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().UpdateSelection(c.Request.Context(), id, in.Version,
-			adaptSarSelectionAdds(in.Add), dto.AdaptSarSelectionRemovals(in.Remove))
+			dto.AdaptSarSelectionAdds(in.Add), dto.AdaptSarSelectionRemovals(in.Remove))
 		sarState(c, http.StatusOK, st, err)
 	}
 }

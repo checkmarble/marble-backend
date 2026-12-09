@@ -27,13 +27,6 @@ type SarSelectionRepository interface {
 	RemoveSarSelectionExclusions(ctx context.Context, exec repositories.Executor, declarationId uuid.UUID, refs []models.CaseEntityRef) error
 }
 
-// SelectionAdd asks to select Ref; ReachedFrom is set when Ref was reached by
-// navigating a link rather than being a direct candidate.
-type SelectionAdd struct {
-	Ref         core.ObjectRef
-	ReachedFrom *models.SarReachedFrom
-}
-
 func caseEntityRef(r core.ObjectRef) models.CaseEntityRef {
 	return models.CaseEntityRef{TableName: r.Table, ObjectId: r.ObjectID}
 }
@@ -61,17 +54,17 @@ func rowRef(o models.SarSelectedObject) core.ObjectRef {
 // object. Auto-added objects no analyst object leads to any more are removed
 // with their last child.
 func (uc *Usecase) UpdateSelection(ctx context.Context, id uuid.UUID, version int,
-	add []SelectionAdd, remove []core.ObjectRef,
-) (DeclarationState, error) {
+	add []core.SelectionAdd, remove []core.ObjectRef,
+) (core.DeclarationState, error) {
 	removed := make(map[core.ObjectRef]bool, len(remove))
 	for _, r := range remove {
 		removed[r] = true
 	}
 	seenAdd := make(map[core.ObjectRef]bool, len(add))
-	uniqueAdd := make([]SelectionAdd, 0, len(add))
+	uniqueAdd := make([]core.SelectionAdd, 0, len(add))
 	for _, a := range add {
 		if removed[a.Ref] {
-			return DeclarationState{}, models.NewSarErrorf(models.BadParameterError, models.SarCodeInvalidRequest,
+			return core.DeclarationState{}, models.NewSarErrorf(models.BadParameterError, models.SarCodeInvalidRequest,
 				"object %s/%s cannot be added and removed at the same time", a.Ref.Table, a.Ref.ObjectID)
 		}
 		if seenAdd[a.Ref] {
@@ -85,10 +78,10 @@ func (uc *Usecase) UpdateSelection(ctx context.Context, id uuid.UUID, version in
 	exec := uc.executorFactory.NewExecutor()
 	d, err := uc.loadDeclaration(ctx, exec, id)
 	if err != nil {
-		return DeclarationState{}, err
+		return core.DeclarationState{}, err
 	}
 	if d.Version != version {
-		return DeclarationState{}, models.ErrSarVersionConflict
+		return core.DeclarationState{}, models.ErrSarVersionConflict
 	}
 	orgId := d.OrganizationId // checked equal to the credentials' organization
 
@@ -100,11 +93,11 @@ func (uc *Usecase) UpdateSelection(ctx context.Context, id uuid.UUID, version in
 	// read again from the source) and data model.
 	ctxData, err := uc.loadSelectionContext(ctx, exec, orgId, d)
 	if err != nil {
-		return DeclarationState{}, err
+		return core.DeclarationState{}, err
 	}
 	exclusionList, err := uc.selectionRepo.ListSarSelectionExclusions(ctx, exec, id)
 	if err != nil {
-		return DeclarationState{}, err
+		return core.DeclarationState{}, err
 	}
 	excluded := make(map[core.ObjectRef]bool, len(exclusionList))
 	for _, e := range exclusionList {
@@ -151,7 +144,7 @@ func (uc *Usecase) UpdateSelection(ctx context.Context, id uuid.UUID, version in
 		}
 		row, err := uc.snapshotFor(ctx, orgId, ctxData, a)
 		if err != nil {
-			return DeclarationState{}, err
+			return core.DeclarationState{}, err
 		}
 		row.Id = pure_utils.NewId()
 		row.DeclarationId = id
@@ -163,7 +156,7 @@ func (uc *Usecase) UpdateSelection(ctx context.Context, id uuid.UUID, version in
 	// a parent nothing leads to any more leaves, a new one joins.
 	parents, err := uc.recomputeAutoParents(ctx, orgId, ctxData, id, remaining, excluded)
 	if err != nil {
-		return DeclarationState{}, err
+		return core.DeclarationState{}, err
 	}
 	for _, o := range parents.dead {
 		removeRefs = append(removeRefs, caseEntityRef(rowRef(o)))
@@ -219,14 +212,14 @@ func (uc *Usecase) UpdateSelection(ctx context.Context, id uuid.UUID, version in
 		return nil
 	})
 	if err != nil {
-		return DeclarationState{}, err
+		return core.DeclarationState{}, err
 	}
 	return uc.buildState(ctx, exec, saved)
 }
 
 // snapshotFor checks that the object is reachable and takes its frozen copy.
 func (uc *Usecase) snapshotFor(ctx context.Context, orgId uuid.UUID, c selectionContext,
-	a SelectionAdd,
+	a core.SelectionAdd,
 ) (models.SarSelectedObject, error) {
 	row := models.SarSelectedObject{TableName: a.Ref.Table, ObjectId: a.Ref.ObjectID}
 
