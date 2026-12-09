@@ -36,6 +36,8 @@ func TestSarInputs_StrictBodies(t *testing.T) {
 		{"missing version", http.MethodPost, "/sar-declarations/" + id + "/exports", map[string]any{}},
 		{"zero version", http.MethodPost, "/sar-declarations/" + id + "/exports", map[string]any{"version": 0}},
 		{"nil settings values", http.MethodPut, "/sar-format-settings/tracfin", map[string]any{}},
+		{"missing option index", http.MethodPost, "/sar-questions/" + id + "/choose", map[string]any{"version": 1}},
+		{"negative option index", http.MethodPost, "/sar-questions/" + id + "/choose", map[string]any{"version": 1, "option_index": -1}},
 		{"too many fields", http.MethodPatch, "/sar-declarations/" + id + "/fields", map[string]any{"version": 1, "fields": many(501)}},
 		{"too many adds", http.MethodPatch, "/sar-declarations/" + id + "/selection", map[string]any{"version": 1, "add": manyRefs(201)}},
 		{"too many removes", http.MethodPatch, "/sar-declarations/" + id + "/selection", map[string]any{"version": 1, "remove": manyRefs(201)}},
@@ -48,6 +50,14 @@ func TestSarInputs_StrictBodies(t *testing.T) {
 			assert.Empty(t, f.Calls)
 		})
 	}
+}
+
+func TestSarInputs_OptionIndexZeroAccepted(t *testing.T) {
+	f := &fakeSarGenerationUsecase{State: sarHTTPState(uuid.New(), uuid.New())}
+	w := doSarRequest(newSarTestRouter(t, f), http.MethodPost, "/sar-questions/"+uuid.New().String()+"/choose",
+		map[string]any{"version": 1, "option_index": 0})
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Equal(t, 0, f.Called("ChooseQuestionOption")[0].Args[2])
 }
 
 func TestHandlePutSettings_ValidationRefusedListsIssues(t *testing.T) {

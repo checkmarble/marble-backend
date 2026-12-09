@@ -179,7 +179,11 @@ func handleGetSarOrgSettings(uc usecases.Usecases) gin.HandlerFunc {
 		if presentSarError(c, err) {
 			return
 		}
-		c.JSON(http.StatusOK, adaptSarOrgSettingsDto(s, issues))
+		ready, err := newSarGenerationUsecase(c, uc).SettingsReadiness(c.Request.Context(), c.Param("family"), s.Values)
+		if presentSarError(c, err) {
+			return
+		}
+		c.JSON(http.StatusOK, adaptSarOrgSettingsDto(s, issues, ready))
 	}
 }
 
@@ -193,7 +197,11 @@ func handlePutSarOrgSettings(uc usecases.Usecases) gin.HandlerFunc {
 		if presentSarError(c, err) {
 			return
 		}
-		c.JSON(http.StatusOK, adaptSarOrgSettingsDto(s, issues))
+		ready, err := newSarGenerationUsecase(c, uc).SettingsReadiness(c.Request.Context(), c.Param("family"), s.Values)
+		if presentSarError(c, err) {
+			return
+		}
+		c.JSON(http.StatusOK, adaptSarOrgSettingsDto(s, issues, ready))
 	}
 }
 
@@ -446,5 +454,110 @@ func handleUpdateSarSelection(uc usecases.Usecases) gin.HandlerFunc {
 		st, err := newSarGenerationUsecase(c, uc).UpdateSelection(c.Request.Context(), id, in.Version,
 			adaptSarSelectionAdds(in.Add), dto.AdaptSarSelectionRemovals(in.Remove))
 		sarState(c, http.StatusOK, st, err)
+	}
+}
+
+func sarJob(c *gin.Context, j models.SarGenerationJob, err error) {
+	if presentSarError(c, err) {
+		return
+	}
+	c.JSON(http.StatusAccepted, dto.AdaptSarJobDto(j, sargen.GenerationMaxAttempts))
+}
+
+func handleGenerateSar(uc usecases.Usecases) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, ok := sarUuidParam(c, "id")
+		if !ok {
+			return
+		}
+		j, err := newSarGenerationUsecase(c, uc).StartGeneration(c.Request.Context(), id)
+		sarJob(c, j, err)
+	}
+}
+
+func handleGetSarJob(uc usecases.Usecases) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, ok := sarUuidParam(c, "job_id")
+		if !ok {
+			return
+		}
+		s, err := newSarGenerationUsecase(c, uc).GetJob(c.Request.Context(), id)
+		if presentSarError(c, err) {
+			return
+		}
+		c.JSON(http.StatusOK, adaptSarJobStateDto(s))
+	}
+}
+
+func handleResumeSarJob(uc usecases.Usecases) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, ok := sarUuidParam(c, "job_id")
+		if !ok {
+			return
+		}
+		j, err := newSarGenerationUsecase(c, uc).ResumeJob(c.Request.Context(), id)
+		sarJob(c, j, err)
+	}
+}
+
+func handleStartSarReview(uc usecases.Usecases) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, ok := sarUuidParam(c, "id")
+		if !ok {
+			return
+		}
+		j, err := newSarGenerationUsecase(c, uc).StartReview(c.Request.Context(), id)
+		sarJob(c, j, err)
+	}
+}
+
+func handleListSarQuestions(uc usecases.Usecases) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, ok := sarUuidParam(c, "id")
+		if !ok {
+			return
+		}
+		qs, err := newSarGenerationUsecase(c, uc).ListQuestions(c.Request.Context(), id)
+		if presentSarError(c, err) {
+			return
+		}
+		c.JSON(http.StatusOK, pure_utils.Map(qs, adaptSarQuestionDto))
+	}
+}
+
+// handleChooseSarQuestionOption applies an option of a question. Version
+// contract: choosing an option that writes (including one that adds a list item)
+// bumps the declaration version. Choosing the option that declines an addition,
+// or an addition whose value the list already holds, closes the question as
+// resolved without writing: the response is 200 and keeps the same version, so
+// the client must not expect it to grow. The client still sends the version it
+// saw: a stale one is a 409, like for any option. Unlike dismiss, which takes
+// no version.
+func handleChooseSarQuestionOption(uc usecases.Usecases) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, ok := sarUuidParam(c, "question_id")
+		if !ok {
+			return
+		}
+		var in dto.SarChooseOptionInput
+		if !sarBindJSON(c, &in) {
+			return
+		}
+		st, err := newSarGenerationUsecase(c, uc).ChooseQuestionOption(c.Request.Context(), id, in.Version, *in.OptionIndex)
+		sarState(c, http.StatusOK, st, err)
+	}
+}
+
+func handleDismissSarQuestion(uc usecases.Usecases) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, ok := sarUuidParam(c, "question_id")
+		if !ok {
+			return
+		}
+		err := newSarGenerationUsecase(c, uc).DismissQuestion(c.Request.Context(), id)
+		if presentSarError(c, err) {
+			return
+		}
+		c.Status(http.StatusNoContent)
 	}
 }

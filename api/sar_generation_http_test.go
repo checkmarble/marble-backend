@@ -179,6 +179,34 @@ func TestHandleGetSpec_UnknownFormat404(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, w.Code, w.Body.String())
 }
 
+func TestHandleGenerate_ReturnsJob(t *testing.T) {
+	id := uuid.New()
+	jobId := uuid.New()
+	f := &fakeSarGenerationUsecase{Job: models.SarGenerationJob{
+		Id: jobId, DeclarationId: id, Status: models.SarJobStatusPending,
+	}}
+	r := newSarTestRouter(t, f)
+
+	w := doSarRequest(r, http.MethodPost, "/sar-declarations/"+id.String()+"/generate", nil)
+
+	require.Equal(t, http.StatusAccepted, w.Code, w.Body.String())
+	body := sarHTTPDecode(t, w)
+	assert.Equal(t, jobId.String(), body["id"])
+	assert.Equal(t, id.String(), body["declaration_id"])
+	assert.Equal(t, string(models.SarJobStatusPending), body["status"])
+}
+
+func TestHandleGenerate_ActiveJobConflict409(t *testing.T) {
+	id := uuid.New()
+	f := &fakeSarGenerationUsecase{}
+	f.Fail("StartGeneration", models.ErrSarJobAlreadyActive)
+	r := newSarTestRouter(t, f)
+
+	w := doSarRequest(r, http.MethodPost, "/sar-declarations/"+id.String()+"/generate", nil)
+
+	assert.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+}
+
 func TestHandleNavigate_Forbidden403(t *testing.T) {
 	id := uuid.New()
 	f := &fakeSarGenerationUsecase{}
@@ -205,6 +233,43 @@ func TestHandleNavigate_LimitCapped(t *testing.T) {
 	assert.Equal(t, core.ObjectRef{Table: "transactions", ObjectID: "tx-1"}, calls[0].Args[1])
 	assert.Equal(t, "account", calls[0].Args[2])
 	assert.Equal(t, 100, calls[0].Args[4], "limit must be capped to 100")
+}
+
+func TestHandleChooseOption_Conflict409(t *testing.T) {
+	qid := uuid.New()
+	f := &fakeSarGenerationUsecase{}
+	f.Fail("ChooseQuestionOption", models.ErrSarVersionConflict)
+	r := newSarTestRouter(t, f)
+
+	w := doSarRequest(r, http.MethodPost, "/sar-questions/"+qid.String()+"/choose",
+		map[string]any{"version": 3, "option_index": 0})
+
+	assert.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+}
+
+func TestHandleGetJob_HidesTaskInternals(t *testing.T) {
+	jobId := uuid.New()
+	f := &fakeSarGenerationUsecase{JobState: sargen.JobState{
+		Job: models.SarGenerationJob{
+			Id: jobId, DeclarationId: uuid.New(), Status: models.SarJobStatusRunning,
+			Input: []byte(`{"secret_input":"do-not-leak"}`),
+		},
+		Tasks: []sargen.TaskSummary{{
+			Id: uuid.New(), Kind: "fill", TargetPath: "a.b", Status: models.SarJobStatusDone, Attempts: 1,
+		}},
+		Done: 1, Total: 2, Attempt: 1, MaxAttempts: sargen.GenerationMaxAttempts,
+	}}
+	r := newSarTestRouter(t, f)
+
+	w := doSarRequest(r, http.MethodGet, "/sar-generation-jobs/"+jobId.String(), nil)
+
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	body := sarHTTPDecode(t, w)
+	banned := map[string]bool{"input": true, "output": true, "trace": true}
+	assert.Empty(t, sarHTTPFindKeys(body, banned, "$"))
+	assert.NotContains(t, w.Body.String(), "do-not-leak")
+	assert.EqualValues(t, 1, body["done"])
+	assert.EqualValues(t, 2, body["total"])
 }
 
 func TestHandleInvalidUUID_400(t *testing.T) {

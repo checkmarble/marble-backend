@@ -28,4 +28,11 @@ func addSarGenerationRoutes(router gin.IRoutes, tom gin.HandlerFunc, uc usecases
 	router.GET("/sar-declarations/:id/navigate", tom, handleNavigateSar(uc))
 	router.GET("/sar-declarations/:id/selection", tom, handleGetSarSelection(uc))
 	router.PATCH("/sar-declarations/:id/selection", tom, handleUpdateSarSelection(uc))
+	router.POST("/sar-declarations/:id/generate", tom, handleGenerateSar(uc))
+	router.GET("/sar-generation-jobs/:job_id", tom, handleGetSarJob(uc))
+	router.POST("/sar-generation-jobs/:job_id/resume", tom, handleResumeSarJob(uc))
+	router.POST("/sar-declarations/:id/review-check", tom, handleStartSarReview(uc))
+	router.GET("/sar-declarations/:id/questions", tom, handleListSarQuestions(uc))
+	router.POST("/sar-questions/:question_id/choose", tom, handleChooseSarQuestionOption(uc))
+	router.POST("/sar-questions/:question_id/dismiss", tom, handleDismissSarQuestion(uc))
 }

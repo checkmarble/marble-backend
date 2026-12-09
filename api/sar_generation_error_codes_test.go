@@ -78,6 +78,14 @@ func TestSarErrorCodes_OtherRefusals(t *testing.T) {
 		status                      int
 		code                        string
 	}{
+		{"generation in progress", http.MethodPost, "/sar-declarations/" + id + "/generate", "StartGeneration", nil,
+			sargen.ErrGenerationInProgress, http.StatusConflict, "sar_generation_in_progress"},
+		{"job already active", http.MethodPost, "/sar-declarations/" + id + "/generate", "StartGeneration", nil,
+			errors.Wrap(models.ErrSarJobAlreadyActive, "Error executing transaction"), http.StatusConflict, "sar_generation_in_progress"},
+		{"already generated", http.MethodPost, "/sar-declarations/" + id + "/generate", "StartGeneration", nil,
+			sargen.ErrAlreadyGenerated, http.StatusConflict, "sar_already_generated"},
+		{"selection frozen", http.MethodPatch, "/sar-declarations/" + id + "/selection", "UpdateSelection",
+			map[string]any{"version": 1}, sargen.ErrSelectionFrozen, http.StatusConflict, "sar_selection_frozen"},
 		{"not found", http.MethodPost, "/sar-declarations/" + id + "/items", "AddItem",
 			map[string]any{"version": 1, "container": "a.b"},
 			models.NewSarError(models.NotFoundError, models.SarCodeNotFound, "the item does not exist"),
@@ -100,6 +108,41 @@ func TestSarErrorCodes_OtherRefusals(t *testing.T) {
 			assert.Equal(t, tc.code, body["error_code"])
 			assert.NotContains(t, body["message"], "Error executing transaction")
 			assert.NotContains(t, body["message"], "conflict")
+		})
+	}
+}
+
+// Generation preconditions are refused at once, as issues of three kinds.
+func TestSarErrorCodes_GenerationPreconditions(t *testing.T) {
+	issues := []core.Issue{
+		{Path: sargen.PreconditionAnalysisPath, Code: sargen.CodePreconditionAnalysisEmpty, Severity: core.SeverityBlocking,
+			Message: "the analysis is empty: fill it in before generating"},
+		{Path: sargen.PreconditionSelectionPath, Code: sargen.CodePreconditionSelectionEmpty, Severity: core.SeverityBlocking,
+			Message: "the selection is empty: select objects before generating"},
+		{Path: "organisme.libelle", Code: sargen.CodePreconditionSettingMissing, Severity: core.SeverityBlocking,
+			Message: "missing organization setting"},
+	}
+	for _, route := range []struct{ name, method, path, usecase string }{
+		{"generate", http.MethodPost, "/sar-declarations/" + uuid.NewString() + "/generate", "StartGeneration"},
+		{"resume", http.MethodPost, "/sar-generation-jobs/" + uuid.NewString() + "/resume", "ResumeJob"},
+	} {
+		t.Run(route.name, func(t *testing.T) {
+			f := &fakeSarGenerationUsecase{}
+			f.Fail(route.usecase, errors.Wrap(
+				sargen.NewIssuesErrorWithMessage(models.SarCodeGenerationPrecondition, "la génération est impossible", issues),
+				"Error executing transaction"))
+			w := doSarRequest(newSarTestRouter(t, f), route.method, route.path, nil)
+
+			require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+			body := sarHTTPDecode(t, w)
+			assert.Equal(t, "sar_generation_preconditions", body["error_code"])
+			got := body["details"].(map[string]any)["issues"].([]any)
+			require.Len(t, got, 3)
+			var paths []any
+			for _, i := range got {
+				paths = append(paths, i.(map[string]any)["path"])
+			}
+			assert.Equal(t, []any{"analysis", "selection", "organisme.libelle"}, paths)
 		})
 	}
 }
