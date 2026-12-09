@@ -165,7 +165,7 @@ func TestNavigate_ToManyUsesNavigationOption(t *testing.T) {
 
 	cands, err := uc.ListCandidates(f.Ctx, declId)
 	require.NoError(t, err)
-	var link *LinkOption
+	var link *core.LinkOption
 	for _, c := range cands {
 		if c.Ref != selRef("accounts", "a1") {
 			continue
@@ -255,7 +255,7 @@ func TestNavigate_FromSelectedObjectNoLongerCandidate(t *testing.T) {
 	selAddCaseEntity(f, "accounts", "a1", map[string]any{"object_id": "a1"})
 	f.Ingested.Put("transactions", "t1", map[string]any{"object_id": "t1", "account_id": "a1"}, time.Now())
 	from := selRef("accounts", "a1")
-	_, err := uc.UpdateSelection(f.Ctx, declId, 1, []SelectionAdd{{Ref: from}}, nil)
+	_, err := uc.UpdateSelection(f.Ctx, declId, 1, []core.SelectionAdd{{Ref: from}}, nil)
 	require.NoError(t, err)
 
 	f.CaseEntities.Refs = nil // a1 is not a candidate anymore, only selected
@@ -364,7 +364,7 @@ func TestNavigate_SelectedObjectUsesFrozenCopy(t *testing.T) {
 	f.Ingested.Put("accounts", "a1", map[string]any{"object_id": "a1", "name": "Acme"}, base)
 	f.Ingested.Put("accounts", "a2", map[string]any{"object_id": "a2", "name": "Autre"}, base)
 
-	_, err := uc.UpdateSelection(f.Ctx, declId, 1, []SelectionAdd{{Ref: selRef("transactions", "t1")}}, nil)
+	_, err := uc.UpdateSelection(f.Ctx, declId, 1, []core.SelectionAdd{{Ref: selRef("transactions", "t1")}}, nil)
 	require.NoError(t, err)
 	f.Decisions.Add(f.OrgId, "transactions", map[string]any{"object_id": "t1", "account_id": "a2"}, time.Now())
 

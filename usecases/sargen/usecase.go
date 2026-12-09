@@ -129,45 +129,6 @@ func NewUsecase(d Deps) *Usecase {
 	}
 }
 
-type TodoKind string
-
-const (
-	TodoIssue         TodoKind = "issue"
-	TodoLowConfidence TodoKind = "low_confidence"
-)
-
-type TodoSeverity string
-
-const (
-	TodoBlocking TodoSeverity = "blocking"
-	TodoReview   TodoSeverity = "review"
-	TodoWarning  TodoSeverity = "warning"
-)
-
-type TodoItem struct {
-	Kind     TodoKind
-	Severity TodoSeverity
-	Paths    []core.Path
-	Message  string
-	RefId    *uuid.UUID
-}
-
-type DeclarationState struct {
-	Declaration models.SarDeclaration
-	Format      core.Format
-	Doc         *core.Document
-	Issues      []core.Issue
-	Todo        []TodoItem
-	// ExportsCount and LastExportAt come from GetSarDeclarationExportsSummary.
-	ExportsCount int
-	LastExportAt *time.Time
-	// Resolved maps each provisional item prefix written in the fills of an
-	// UpdateFields call to the real item path it was given (core.ApplyResult.
-	// Resolved). Set by UpdateFields only. AddItem returns the created item path itself,
-	// so it needs no mapping.
-	Resolved map[core.Path]core.Path
-}
-
 // credsOrg returns the organization of the credentials in ctx.
 func credsOrg(ctx context.Context) (uuid.UUID, error) {
 	creds, ok := utils.CredentialsFromCtx(ctx)
@@ -258,21 +219,21 @@ func decodeDocument(raw []byte) (*core.Document, error) {
 	return doc, nil
 }
 
-func (uc *Usecase) buildState(ctx context.Context, exec repositories.Executor, d models.SarDeclaration) (DeclarationState, error) {
+func (uc *Usecase) buildState(ctx context.Context, exec repositories.Executor, d models.SarDeclaration) (core.DeclarationState, error) {
 	format, err := uc.formatOf(d)
 	if err != nil {
-		return DeclarationState{}, err
+		return core.DeclarationState{}, err
 	}
 	doc, err := decodeDocument(d.Document)
 	if err != nil {
-		return DeclarationState{}, err
+		return core.DeclarationState{}, err
 	}
 	issues := format.Validate(doc)
 	count, last, err := uc.repository.GetSarDeclarationExportsSummary(ctx, exec, d.Id)
 	if err != nil {
-		return DeclarationState{}, err
+		return core.DeclarationState{}, err
 	}
-	return DeclarationState{
+	return core.DeclarationState{
 		Declaration:  d,
 		Format:       format,
 		Doc:          doc,
@@ -286,25 +247,25 @@ func (uc *Usecase) buildState(ctx context.Context, exec repositories.Executor, d
 // CreateDeclaration checks case access, the format (unknown -> BadParameterError;
 // status other than active -> BadParameterError, sar_format_not_active), creates the empty document, applies Spec.Defaults (OriginComputed; the marker `{case_id}`
 // is replaced by the case id), then the org settings (OriginOrgSetting).
-func (uc *Usecase) CreateDeclaration(ctx context.Context, caseId uuid.UUID, formatKey string) (DeclarationState, error) {
+func (uc *Usecase) CreateDeclaration(ctx context.Context, caseId uuid.UUID, formatKey string) (core.DeclarationState, error) {
 	orgId, err := credsOrg(ctx)
 	if err != nil {
-		return DeclarationState{}, err
+		return core.DeclarationState{}, err
 	}
 	exec := uc.executorFactory.NewExecutor()
 	if err := uc.checkCaseAccess(ctx, exec, orgId, caseId); err != nil {
-		return DeclarationState{}, err
+		return core.DeclarationState{}, err
 	}
 	key, err := core.ParseFormatKey(formatKey)
 	if err != nil {
-		return DeclarationState{}, models.NewSarError(models.BadParameterError, models.SarCodeUnknownFormat, err.Error())
+		return core.DeclarationState{}, models.NewSarError(models.BadParameterError, models.SarCodeUnknownFormat, err.Error())
 	}
 	format, ok := uc.formatGetter(key)
 	if !ok {
-		return DeclarationState{}, models.NewSarErrorf(models.BadParameterError, models.SarCodeUnknownFormat, "unknown format: %s", formatKey)
+		return core.DeclarationState{}, models.NewSarErrorf(models.BadParameterError, models.SarCodeUnknownFormat, "unknown format: %s", formatKey)
 	}
 	if format.Status() != core.VersionActive {
-		return DeclarationState{}, models.NewSarError(models.BadParameterError, models.SarCodeFormatNotActive,
+		return core.DeclarationState{}, models.NewSarError(models.BadParameterError, models.SarCodeFormatNotActive,
 			"this format version no longer accepts new declarations")
 	}
 	spec := format.Spec()
@@ -331,7 +292,7 @@ func (uc *Usecase) CreateDeclaration(ctx context.Context, caseId uuid.UUID, form
 
 	settings, err := uc.repository.GetSarOrgFormatSettings(ctx, exec, orgId, key.Family)
 	if err != nil {
-		return DeclarationState{}, err
+		return core.DeclarationState{}, err
 	}
 	if settings != nil {
 		spaths := make([]string, 0, len(settings.Values))
@@ -352,7 +313,7 @@ func (uc *Usecase) CreateDeclaration(ctx context.Context, caseId uuid.UUID, form
 
 	raw, err := json.Marshal(doc)
 	if err != nil {
-		return DeclarationState{}, errors.Wrap(err, "cannot encode declaration document")
+		return core.DeclarationState{}, errors.Wrap(err, "cannot encode declaration document")
 	}
 	d := models.SarDeclaration{
 		Id:             pure_utils.NewId(),
@@ -364,20 +325,20 @@ func (uc *Usecase) CreateDeclaration(ctx context.Context, caseId uuid.UUID, form
 		CreatedBy:      actorId(ctx),
 	}
 	if err := uc.repository.CreateSarDeclaration(ctx, exec, d); err != nil {
-		return DeclarationState{}, err
+		return core.DeclarationState{}, err
 	}
 	d, err = uc.repository.GetSarDeclaration(ctx, exec, d.Id)
 	if err != nil {
-		return DeclarationState{}, err
+		return core.DeclarationState{}, err
 	}
 	return uc.buildState(ctx, exec, d)
 }
 
-func (uc *Usecase) GetDeclaration(ctx context.Context, id uuid.UUID) (DeclarationState, error) {
+func (uc *Usecase) GetDeclaration(ctx context.Context, id uuid.UUID) (core.DeclarationState, error) {
 	exec := uc.executorFactory.NewExecutor()
 	d, err := uc.loadDeclaration(ctx, exec, id)
 	if err != nil {
-		return DeclarationState{}, err
+		return core.DeclarationState{}, err
 	}
 	return uc.buildState(ctx, exec, d)
 }
@@ -421,11 +382,11 @@ type declarationEdit struct {
 // nothing writes nothing and keeps the version.
 func (uc *Usecase) editDeclaration(ctx context.Context, id uuid.UUID, version int,
 	fn func(e *declarationEdit) error,
-) (DeclarationState, error) {
+) (core.DeclarationState, error) {
 	exec := uc.executorFactory.NewExecutor()
 	// Fail early (404 / 403) before taking the row lock.
 	if _, err := uc.loadDeclaration(ctx, exec, id); err != nil {
-		return DeclarationState{}, err
+		return core.DeclarationState{}, err
 	}
 	var saved models.SarDeclaration
 	err := uc.transactionFactory.Transaction(ctx, func(tx repositories.Transaction) error {
@@ -473,7 +434,7 @@ func (uc *Usecase) editDeclaration(ctx context.Context, id uuid.UUID, version in
 		return nil
 	})
 	if err != nil {
-		return DeclarationState{}, err
+		return core.DeclarationState{}, err
 	}
 	return uc.buildState(ctx, exec, saved)
 }
@@ -537,7 +498,7 @@ func issuesToError(issues []core.Issue) error {
 
 // UpdateFields applies fills with OriginManual and OverwriteAll, all-or-nothing.
 // Computed fields inside a repeatable item are rejected (computed_line).
-func (uc *Usecase) UpdateFields(ctx context.Context, id uuid.UUID, version int, fills []core.Fill) (DeclarationState, error) {
+func (uc *Usecase) UpdateFields(ctx context.Context, id uuid.UUID, version int, fills []core.Fill) (core.DeclarationState, error) {
 	var resolved map[core.Path]core.Path
 	st, err := uc.editDeclaration(ctx, id, version, func(e *declarationEdit) error {
 		spec := e.Format.Spec()
@@ -576,13 +537,13 @@ func (uc *Usecase) UpdateFields(ctx context.Context, id uuid.UUID, version int, 
 		return nil
 	})
 	if err != nil {
-		return DeclarationState{}, err
+		return core.DeclarationState{}, err
 	}
 	st.Resolved = resolved
 	return st, nil
 }
 
-func (uc *Usecase) AddItem(ctx context.Context, id uuid.UUID, version int, container core.Path) (core.Path, DeclarationState, error) {
+func (uc *Usecase) AddItem(ctx context.Context, id uuid.UUID, version int, container core.Path) (core.Path, core.DeclarationState, error) {
 	var item core.Path
 	st, err := uc.editDeclaration(ctx, id, version, func(e *declarationEdit) error {
 		n := e.Format.Spec().NodeAt(container.Template() + "[]")
@@ -609,12 +570,12 @@ func (uc *Usecase) AddItem(ctx context.Context, id uuid.UUID, version int, conta
 		return nil
 	})
 	if err != nil {
-		return "", DeclarationState{}, err
+		return "", core.DeclarationState{}, err
 	}
 	return item, st, nil
 }
 
-func (uc *Usecase) RemoveItem(ctx context.Context, id uuid.UUID, version int, item core.Path) (DeclarationState, error) {
+func (uc *Usecase) RemoveItem(ctx context.Context, id uuid.UUID, version int, item core.Path) (core.DeclarationState, error) {
 	return uc.editDeclaration(ctx, id, version, func(e *declarationEdit) error {
 		if !strings.HasSuffix(string(item), "]") {
 			return models.NewSarErrorf(models.BadParameterError, models.SarCodeInvalidRequest, "%s is not a list item", item)
@@ -635,7 +596,7 @@ func (uc *Usecase) RemoveItem(ctx context.Context, id uuid.UUID, version int, it
 	})
 }
 
-func (uc *Usecase) MarkReviewed(ctx context.Context, id uuid.UUID, version int, paths []core.Path) (DeclarationState, error) {
+func (uc *Usecase) MarkReviewed(ctx context.Context, id uuid.UUID, version int, paths []core.Path) (core.DeclarationState, error) {
 	return uc.editDeclaration(ctx, id, version, func(e *declarationEdit) error {
 		if issues := core.MarkReviewed(e.Format.Spec(), e.Doc, paths); len(issues) > 0 {
 			return issuesToError(issues)
@@ -648,7 +609,7 @@ func (uc *Usecase) MarkReviewed(ctx context.Context, id uuid.UUID, version int, 
 // `analyse` field (OriginManual, OverwriteAll).
 func (uc *Usecase) UpdateAnalysis(ctx context.Context, id uuid.UUID, version int,
 	analysis, extraInfo string,
-) (DeclarationState, error) {
+) (core.DeclarationState, error) {
 	return uc.editDeclaration(ctx, id, version, func(e *declarationEdit) error {
 		e.Analysis, e.ExtraInfo = analysis, extraInfo
 		path, err := analystLeaf(e.Format.Spec())

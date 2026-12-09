@@ -100,7 +100,7 @@ func TestSecurity_UpdateSelectionLockedRowOfAnotherOrgForbidden(t *testing.T) {
 	f.Decisions.Add(f.OrgId, "transactions", map[string]any{"object_id": "t1"}, time.Now())
 	f.Repo.OnLock = func(_ *fakeRepo, d *models.SarDeclaration) { d.OrganizationId = f.OtherOrgId }
 
-	_, err := uc.UpdateSelection(f.Ctx, declId, 1, []SelectionAdd{{Ref: selRef("transactions", "t1")}}, nil)
+	_, err := uc.UpdateSelection(f.Ctx, declId, 1, []core.SelectionAdd{{Ref: selRef("transactions", "t1")}}, nil)
 	require.ErrorIs(t, err, models.ForbiddenError)
 	assert.Empty(t, f.Selection.Rows, "no object may be selected when the locked row is refused")
 	assert.Equal(t, 1, f.Repo.Declarations[declId].Version)
@@ -118,7 +118,7 @@ func TestSecurity_UpdateSelectionStaleLockedVersionWritesNothing(t *testing.T) {
 		d.Version = stored.Version
 	}
 
-	_, err := uc.UpdateSelection(f.Ctx, declId, 1, []SelectionAdd{{Ref: selRef("transactions", "t1")}}, nil)
+	_, err := uc.UpdateSelection(f.Ctx, declId, 1, []core.SelectionAdd{{Ref: selRef("transactions", "t1")}}, nil)
 	require.ErrorIs(t, err, models.ErrSarVersionConflict)
 	assert.Empty(t, f.Selection.Rows, "a stale write must not leave selected rows behind")
 	assert.Equal(t, 2, f.Repo.Declarations[declId].Version)
@@ -157,11 +157,11 @@ func TestSecurity_ReadersUseDeclarationOrganization(t *testing.T) {
 	f.Decisions.Add(f.OrgId, "transactions", map[string]any{"object_id": "t1", "account_id": "a1"}, base)
 	f.Ingested.Put("accounts", "a1", map[string]any{"object_id": "a1", "name": "Acme"}, base)
 
-	st, err := uc.UpdateSelection(f.Ctx, declId, 1, []SelectionAdd{{Ref: selRef("transactions", "t1")}}, nil)
+	st, err := uc.UpdateSelection(f.Ctx, declId, 1, []core.SelectionAdd{{Ref: selRef("transactions", "t1")}}, nil)
 	require.NoError(t, err)
 	_, _, err = uc.Navigate(f.Ctx, declId, selRef("transactions", "t1"), "account", nil, 10)
 	require.NoError(t, err)
-	_, err = uc.UpdateSelection(f.Ctx, declId, st.Declaration.Version, []SelectionAdd{{
+	_, err = uc.UpdateSelection(f.Ctx, declId, st.Declaration.Version, []core.SelectionAdd{{
 		Ref:         selRef("accounts", "a1"),
 		ReachedFrom: &models.SarReachedFrom{TableName: "transactions", ObjectId: "t1", Link: "account"},
 	}}, nil)

@@ -29,30 +29,6 @@ const (
 	MaxNavigateLimit = 100
 )
 
-// Candidate is an object the analyst may select.
-type Candidate struct {
-	Ref    core.ObjectRef
-	Reason string
-	// Data is the object's data when it was read, shown to the analyst to
-	// choose: the payload of the decision for a trigger object, the client
-	// database otherwise. It is not the frozen copy, taken only on selection.
-	Data     map[string]any
-	Links    []LinkOption
-	Selected bool
-	// AutoAdded and ReachedFrom describe a selected candidate the server added
-	// on its own as a parent of another selected object (the object and link
-	// it was reached through).
-	AutoAdded   bool
-	ReachedFrom *models.SarReachedFrom
-}
-
-// LinkOption is a link that can be followed from a candidate.
-type LinkOption struct {
-	Name        string
-	Kind        string
-	TargetTable string
-}
-
 // DecisionReader is the subset of the decision repository used to list the
 // objects behind a case.
 type DecisionReader interface {
@@ -242,7 +218,7 @@ func (uc *Usecase) loadSelectionContext(ctx context.Context, exec repositories.E
 
 // linkInfo is a followable link with what is needed to follow it.
 type linkInfo struct {
-	LinkOption
+	core.LinkOption
 	single *models.LinkToSingle
 	nav    *models.NavigationOption
 }
@@ -322,14 +298,14 @@ func findLink(dm models.DataModel, table, name string) (linkInfo, bool) {
 	return linkInfo{}, false
 }
 
-func (uc *Usecase) toCandidate(c selectionContext, ref core.ObjectRef, reason string, data map[string]any) Candidate {
+func (uc *Usecase) toCandidate(c selectionContext, ref core.ObjectRef, reason string, data map[string]any) core.Candidate {
 	links := linksOf(c.dataModel, ref.Table)
-	opts := make([]LinkOption, len(links))
+	opts := make([]core.LinkOption, len(links))
 	for i, l := range links {
 		opts[i] = l.LinkOption
 	}
 	sel, selected := c.selected[ref]
-	cand := Candidate{Ref: ref, Reason: reason, Data: data, Links: opts, Selected: selected}
+	cand := core.Candidate{Ref: ref, Reason: reason, Data: data, Links: opts, Selected: selected}
 	if selected {
 		cand.AutoAdded, cand.ReachedFrom = sel.AutoAdded, sel.ReachedFrom
 	}
@@ -340,7 +316,7 @@ func (uc *Usecase) toCandidate(c selectionContext, ref core.ObjectRef, reason st
 // recent decision first), the pivot objects and the case entities (each by table
 // then object id), deduplicated by ObjectRef: the same case always gives the
 // same order.
-func (uc *Usecase) ListCandidates(ctx context.Context, id uuid.UUID) ([]Candidate, error) {
+func (uc *Usecase) ListCandidates(ctx context.Context, id uuid.UUID) ([]core.Candidate, error) {
 	exec := uc.executorFactory.NewExecutor()
 	d, err := uc.loadDeclaration(ctx, exec, id)
 	if err != nil {
@@ -350,7 +326,7 @@ func (uc *Usecase) ListCandidates(ctx context.Context, id uuid.UUID) ([]Candidat
 	if err != nil {
 		return nil, err
 	}
-	out := make([]Candidate, 0, len(c.order))
+	out := make([]core.Candidate, 0, len(c.order))
 	for _, ref := range c.order {
 		cand := c.candidates[ref]
 		out = append(out, uc.toCandidate(c, ref, cand.reason, cand.data))
@@ -395,7 +371,7 @@ func filterValue(dataType models.DataType, v any) (models.StringOrNumber, error)
 // Navigate follows link from an object that is a candidate or already selected.
 func (uc *Usecase) Navigate(ctx context.Context, id uuid.UUID, from core.ObjectRef, link string,
 	cursor *string, limit int,
-) ([]Candidate, *string, error) {
+) ([]core.Candidate, *string, error) {
 	exec := uc.executorFactory.NewExecutor()
 	d, err := uc.loadDeclaration(ctx, exec, id)
 	if err != nil {
@@ -419,7 +395,7 @@ func (uc *Usecase) Navigate(ctx context.Context, id uuid.UUID, from core.ObjectR
 	if l.single != nil {
 		value, ok := valueString(fromData[l.single.ChildFieldName])
 		if !ok {
-			return []Candidate{}, nil, nil
+			return []core.Candidate{}, nil, nil
 		}
 		objs, err := uc.ingestedReader.GetIngestedObject(ctx, orgId, &c.dataModel,
 			l.single.ParentTableName, value, l.single.ParentFieldName)
@@ -427,15 +403,15 @@ func (uc *Usecase) Navigate(ctx context.Context, id uuid.UUID, from core.ObjectR
 			return nil, nil, err
 		}
 		if err != nil || len(objs) == 0 {
-			return []Candidate{}, nil, nil
+			return []core.Candidate{}, nil, nil
 		}
 		obj := objs[len(objs)-1]
 		objId, ok := objectIdOf(obj.Data)
 		if !ok {
-			return []Candidate{}, nil, nil
+			return []core.Candidate{}, nil, nil
 		}
 		ref := core.ObjectRef{Table: l.single.ParentTableName, ObjectID: objId}
-		return []Candidate{uc.toCandidate(c, ref, ReasonLinked, obj.Data)}, nil, nil
+		return []core.Candidate{uc.toCandidate(c, ref, ReasonLinked, obj.Data)}, nil, nil
 	}
 
 	if limit <= 0 || limit > MaxNavigateLimit {
@@ -443,7 +419,7 @@ func (uc *Usecase) Navigate(ctx context.Context, id uuid.UUID, from core.ObjectR
 	}
 	sourceValue, ok := fromData[l.nav.SourceFieldName]
 	if !ok || sourceValue == nil {
-		return []Candidate{}, nil, nil
+		return []core.Candidate{}, nil, nil
 	}
 	targetField, ok := c.dataModel.Tables[l.nav.TargetTableName].Fields[l.nav.FilterFieldName]
 	if !ok {
@@ -468,7 +444,7 @@ func (uc *Usecase) Navigate(ctx context.Context, id uuid.UUID, from core.ObjectR
 	if err != nil {
 		return nil, nil, err
 	}
-	out := make([]Candidate, 0, len(objs))
+	out := make([]core.Candidate, 0, len(objs))
 	for _, o := range objs {
 		objId, ok := objectIdOf(o.Data)
 		if !ok {

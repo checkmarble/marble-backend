@@ -59,7 +59,7 @@ func useFormat(t *testing.T, uc *Usecase, wrap testFormat) {
 }
 
 // createFresh creates an empty TRACFIN declaration on the test case.
-func createFresh(t *testing.T, uc *Usecase, f *fakes) DeclarationState {
+func createFresh(t *testing.T, uc *Usecase, f *fakes) core.DeclarationState {
 	t.Helper()
 	st, err := uc.CreateDeclaration(f.Ctx, f.CaseId, tracfinFormatKey)
 	require.NoError(t, err)
