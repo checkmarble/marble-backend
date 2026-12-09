@@ -7,7 +7,7 @@ import (
 )
 
 // addSarGenerationRoutes registers the SAR declaration routes (flat paths, all
-// with the timeout middleware). Also used by the handler tests.
+// with the timeout middleware).
 func addSarGenerationRoutes(router gin.IRoutes, tom gin.HandlerFunc, uc usecases.Usecases) {
 	router.GET("/sar-formats", tom, handleListSarFormats(uc))
 	router.GET("/sar-formats/:format_key/spec", tom, handleGetSarFormatSpec(uc))
