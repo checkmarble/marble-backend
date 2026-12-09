@@ -56,7 +56,7 @@ The other `rule:<id>` issues of TRACFIN come from `constraints.json` (generic ru
 
 ## Write codes (ApplyFills)
 
-A write (a generation fill, a manual edit, an option chosen by the analyst) is checked by `ApplyFills` before the value is stored. A refused fill carries one of the value codes above (from `ValidateValue`) or one of these, all blocking:
+A write (a generation fill, a manual edit, an option chosen by the analyst) is checked by `ApplyFills` before the value is stored. A refused fill carries one of the value codes above (from `ValidateValue`) or one of these, all blocking. A valid fill that would replace a protected value is not refused with a code: `ApplyFills` reports it in `Conflicts`, and the caller decides (a question to the analyst, or nothing for a computation).
 
 | code | when | params |
 |---|---|---|
@@ -65,7 +65,7 @@ A write (a generation fill, a manual edit, an option chosen by the analyst) is c
 | `empty_new_item` | clearing a value of an item that does not exist yet | none |
 | `unknown_item` | the path goes through an item that does not exist | `item` (the keyed segment) |
 | `bad_provisional_key` | a provisional key `[+x]` on a node that is not repeatable | none |
-| `too_many_items` | creating an item would exceed the maximum | `max` |
+| `too_many_items` | creating an item, or filling an item whose value was cleared, would exceed the maximum | `max` |
 | `out_of_scope` | path outside the part assigned to the generation task | none |
 | `missing_origin` | the write has no origin | none |
 | `unknown_origin` | the origin is not one of llm, org_setting, computed, manual | `origin` |

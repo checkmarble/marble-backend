@@ -201,7 +201,7 @@ func TestApplyFills_EmptyValueClears(t *testing.T) {
 	assert.Empty(t, res.Rejected)
 	assert.Empty(t, res.Conflicts)
 	assert.Equal(t, []core.Path{path}, res.Applied)
-	assert.Equal(t, "", valueOf(doc, path))
+	assert.NotContains(t, doc.Values, path, "a clear by the LLM leaves no entry")
 }
 
 func TestApplyFills_ProvisionalKeyCreatesNestedItem(t *testing.T) {
