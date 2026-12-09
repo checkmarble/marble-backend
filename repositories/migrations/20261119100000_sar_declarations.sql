@@ -39,6 +39,8 @@ CREATE TABLE sar_declaration_exports (
 CREATE INDEX sar_declaration_exports_declaration_idx ON sar_declaration_exports (declaration_id);
 
 -- Objects selected for a declaration, each with its frozen snapshot.
+-- source_decision_id: the decision the snapshot of a trigger object was copied
+-- from (origin 'decision' only; no foreign key, the decision may be purged).
 -- auto_added: the server added the object as a direct parent of an analyst
 -- choice; it is context to read and cite, never declared on its own.
 CREATE TABLE sar_declaration_selections (
@@ -48,10 +50,12 @@ CREATE TABLE sar_declaration_selections (
     object_id text NOT NULL,
     snapshot jsonb NOT NULL,
     origin text NOT NULL CHECK (origin IN ('decision', 'ingested')),
+    source_decision_id uuid,
     reached_from jsonb,
     auto_added boolean NOT NULL DEFAULT false,
     created_at timestamp with time zone NOT NULL DEFAULT now(),
-    CONSTRAINT sar_declaration_selections_object_unique UNIQUE (declaration_id, table_name, object_id)
+    CONSTRAINT sar_declaration_selections_object_unique UNIQUE (declaration_id, table_name, object_id),
+    CONSTRAINT sar_declaration_selections_source_decision CHECK ((origin = 'decision') = (source_decision_id IS NOT NULL))
 );
 
 -- Objects the analyst removed although the server had added them on its own:

@@ -352,11 +352,14 @@ func AdaptSarSelectionRemovals(in []SarSelectionRemoveInput) []core.ObjectRef {
 }
 
 type SarSelectedObjectDto struct {
-	Table       string             `json:"table"`
-	ObjectId    string             `json:"object_id"`
-	Snapshot    map[string]any     `json:"snapshot"`
-	Origin      string             `json:"origin"`
-	ReachedFrom *SarReachedFromDto `json:"reached_from"`
+	Table    string         `json:"table"`
+	ObjectId string         `json:"object_id"`
+	Snapshot map[string]any `json:"snapshot"`
+	Origin   string         `json:"origin"`
+	// SourceDecisionId is the decision the snapshot was copied from (origin
+	// "decision"); null for an object read from the ingested data.
+	SourceDecisionId *uuid.UUID         `json:"source_decision_id"`
+	ReachedFrom      *SarReachedFromDto `json:"reached_from"`
 	// AutoAdded: selected by the system as a direct parent of another selected
 	// object (not an analyst choice): context to read and cite, never declared
 	// on its own. ReachedFrom tells which object and link led to it.
@@ -376,7 +379,8 @@ func AdaptSarReachedFromDto(r *models.SarReachedFrom) *SarReachedFromDto {
 func AdaptSarSelectedObjectDto(o models.SarSelectedObject) SarSelectedObjectDto {
 	out := SarSelectedObjectDto{
 		Table: o.TableName, ObjectId: o.ObjectId, Snapshot: o.Snapshot, Origin: string(o.Origin),
-		ReachedFrom: AdaptSarReachedFromDto(o.ReachedFrom), AutoAdded: o.AutoAdded, CreatedAt: o.CreatedAt,
+		SourceDecisionId: o.SourceDecisionId,
+		ReachedFrom:      AdaptSarReachedFromDto(o.ReachedFrom), AutoAdded: o.AutoAdded, CreatedAt: o.CreatedAt,
 	}
 	return out
 }

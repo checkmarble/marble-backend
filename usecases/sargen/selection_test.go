@@ -102,7 +102,7 @@ func TestUpdateSelection_UnreachableObjectForbidden(t *testing.T) {
 func TestUpdateSelection_TriggerObjectSnapshotComesFromDecision(t *testing.T) {
 	uc, f, declId := selSetup(t)
 	// The trigger object is NOT in the ingested data: the snapshot must come from the decision.
-	f.Decisions.Add(f.OrgId, "transactions",
+	decisionId := f.Decisions.Add(f.OrgId, "transactions",
 		map[string]any{"object_id": "t1", "amount": 42}, time.Now())
 
 	st, err := uc.UpdateSelection(f.Ctx, declId, 1, []SelectionAdd{{Ref: selRef("transactions", "t1")}}, nil)
@@ -115,14 +115,18 @@ func TestUpdateSelection_TriggerObjectSnapshotComesFromDecision(t *testing.T) {
 	assert.EqualValues(t, 42, row.Snapshot["amount"])
 	assert.Equal(t, "t1", row.Snapshot["object_id"])
 	assert.Equal(t, models.SarOriginKindDecision, row.Origin)
+	require.NotNil(t, row.SourceDecisionId, "the decision the snapshot comes from is recorded")
+	assert.Equal(t, decisionId, *row.SourceDecisionId)
 	assert.Equal(t, 2, st.Declaration.Version)
 }
 
 func TestUpdateSelection_SameTriggerObjectInTwoDecisionsUsesLatest(t *testing.T) {
 	uc, f, declId := selSetup(t)
 	now := time.Now()
+	// The most recent decision is read first, then an older one: the order
+	// of the decisions read must not matter.
+	latest := f.Decisions.Add(f.OrgId, "transactions", map[string]any{"object_id": "t1", "amount": 2}, now)
 	f.Decisions.Add(f.OrgId, "transactions", map[string]any{"object_id": "t1", "amount": 1}, now.Add(-time.Hour))
-	f.Decisions.Add(f.OrgId, "transactions", map[string]any{"object_id": "t1", "amount": 2}, now)
 
 	_, err := uc.UpdateSelection(f.Ctx, declId, 1, []SelectionAdd{{Ref: selRef("transactions", "t1")}}, nil)
 	require.NoError(t, err)
@@ -131,6 +135,20 @@ func TestUpdateSelection_SameTriggerObjectInTwoDecisionsUsesLatest(t *testing.T)
 	row := f.Selection.Rows[0]
 	assert.EqualValues(t, 2, row.Snapshot["amount"], "the most recent decision must provide the snapshot")
 	assert.Equal(t, models.SarOriginKindDecision, row.Origin)
+	require.NotNil(t, row.SourceDecisionId)
+	assert.Equal(t, latest, *row.SourceDecisionId, "the recorded decision is the one the snapshot comes from")
+}
+
+func TestUpdateSelection_IngestedObjectHasNoSourceDecision(t *testing.T) {
+	uc, f, declId := selSetup(t)
+	selAddCaseEntity(f, "accounts", "a1", map[string]any{"object_id": "a1", "name": "Acme"})
+
+	_, err := uc.UpdateSelection(f.Ctx, declId, 1, []SelectionAdd{{Ref: selRef("accounts", "a1")}}, nil)
+	require.NoError(t, err)
+
+	require.Len(t, f.Selection.Rows, 1)
+	assert.Equal(t, models.SarOriginKindIngested, f.Selection.Rows[0].Origin)
+	assert.Nil(t, f.Selection.Rows[0].SourceDecisionId)
 }
 
 func TestSnapshotSurvivesSourceDeletion(t *testing.T) {

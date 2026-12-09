@@ -235,6 +235,8 @@ func (uc *Usecase) snapshotFor(ctx context.Context, orgId uuid.UUID, c selection
 			// Trigger object: the object recorded in the most recent decision.
 			row.Snapshot = utcTimes(cand.data)
 			row.Origin = models.SarOriginKindDecision
+			decisionId := cand.sourceDecisionId
+			row.SourceDecisionId = &decisionId
 			return row, nil
 		}
 		obj, err := uc.readIngested(ctx, orgId, c.dataModel, a.Ref)

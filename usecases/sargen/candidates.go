@@ -92,10 +92,13 @@ type DataModelReader interface {
 type candidateInfo struct {
 	reason string
 	data   map[string]any
-	// decidedAt is the date of the most recent decision whose trigger object
-	// is this candidate, the one data comes from; zero for a pivot object or
-	// a case entity.
-	decidedAt time.Time
+	// sourceDecisionId is the decision data comes from: the most recent
+	// decision of the case whose trigger object is this candidate. Nil for a
+	// pivot object or a case entity.
+	sourceDecisionId uuid.UUID
+	// sourceDecisionAt is the creation date of that decision, to keep the most
+	// recent one whatever the order of the decisions read.
+	sourceDecisionAt time.Time
 }
 
 // selectionContext is what ListCandidates, Navigate and UpdateSelection share.
@@ -171,8 +174,9 @@ func (uc *Usecase) loadSelectionContext(ctx context.Context, exec repositories.E
 			c.candidates[ref] = cand
 			c.order = append(c.order, ref)
 		}
-		if cand.decidedAt.IsZero() || dec.CreatedAt.After(cand.decidedAt) {
-			cand.decidedAt = dec.CreatedAt
+		if cand.sourceDecisionId == uuid.Nil || dec.CreatedAt.After(cand.sourceDecisionAt) {
+			cand.sourceDecisionId = dec.DecisionId
+			cand.sourceDecisionAt = dec.CreatedAt
 			cand.data = dec.ClientObject.Data
 		}
 	}

@@ -188,6 +188,8 @@ func (uc *Usecase) recomputeAutoParents(ctx context.Context, orgId uuid.UUID, c 
 		if cand, direct := c.candidates[r]; direct && cand.reason == ReasonTriggerObject {
 			// Same snapshot as an analyst choice: from its decision.
 			row.Snapshot, row.Origin = utcTimes(cand.data), models.SarOriginKindDecision
+			decisionId := cand.sourceDecisionId
+			row.SourceDecisionId = &decisionId
 		}
 		out.added = append(out.added, row)
 	}
