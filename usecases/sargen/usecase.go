@@ -646,46 +646,57 @@ func (uc *Usecase) UpdateFields(ctx context.Context, id uuid.UUID, version int, 
 		e.AfterSave = func(tx repositories.Transaction) error {
 			return uc.resolveAnsweredQuestions(ctx, tx, id, e.Doc, filled)
 		}
-		spec := e.Format.Spec()
-		var issues []core.Issue
-		prepared := make([]core.Fill, 0, len(fills))
-		for _, in := range fills {
-			// A manual edit carries only a path and a value: caller-supplied
-			// metadata (reviewed, confidence, sources, task) is dropped.
-			f := core.Fill{Path: in.Path, Value: in.Value, Origin: core.OriginManual}
-			n := spec.NodeAt(f.Path.Template())
-			if n != nil && n.EffectiveNature() == core.NatureAnalyst {
-				issues = append(issues, core.Issue{
-					Path: f.Path, Code: "analyst_field", Severity: core.SeverityBlocking,
-					Message: "analysis field: use the analysis update",
-				})
-				continue
-			}
-			if n != nil && n.EffectiveNature() == core.NatureComputed &&
-				strings.Contains(f.Path.Template(), "[]") {
-				issues = append(issues, core.Issue{
-					Path: f.Path, Code: "computed_line", Severity: core.SeverityBlocking,
-					Message: "computed field: edit the corresponding transaction",
-				})
-				continue
-			}
-			prepared = append(prepared, f)
-		}
-		res := core.ApplyFills(spec, e.Doc, prepared, core.ApplyOptions{Overwrite: core.OverwriteAll})
-		for _, r := range res.Rejected {
-			issues = append(issues, r.Issue)
-		}
-		if len(issues) > 0 {
-			return issuesToError(issues)
-		}
-		resolved = res.Resolved
-		return nil
+		var err error
+		resolved, err = uc.applyManualFills(ctx, e.Format, e.Doc, fills)
+		return err
 	})
 	if err != nil {
 		return DeclarationState{}, err
 	}
 	st.Resolved = resolved
 	return st, nil
+}
+
+// applyManualFills is the write path of a manual edit, shared by the PATCH of
+// fields and the free answer to a question: the fills keep only a path and a
+// value, take OriginManual, and overwrite any stored value. Analyst-text
+// fields and computed lines of a list item are refused. All-or-nothing:
+// any issue returns an IssuesError and the document is to be discarded. It
+// returns the provisional keys resolved to real item paths.
+func (uc *Usecase) applyManualFills(_ context.Context, format core.Format, doc *core.Document, fills []core.Fill) (map[core.Path]core.Path, error) {
+	spec := format.Spec()
+	var issues []core.Issue
+	prepared := make([]core.Fill, 0, len(fills))
+	for _, in := range fills {
+		// A manual edit carries only a path and a value: caller-supplied
+		// metadata (reviewed, confidence, sources, task) is dropped.
+		f := core.Fill{Path: in.Path, Value: in.Value, Origin: core.OriginManual}
+		n := spec.NodeAt(f.Path.Template())
+		if n != nil && n.EffectiveNature() == core.NatureAnalyst {
+			issues = append(issues, core.Issue{
+				Path: f.Path, Code: "analyst_field", Severity: core.SeverityBlocking,
+				Message: "analysis field: use the analysis update",
+			})
+			continue
+		}
+		if n != nil && n.EffectiveNature() == core.NatureComputed &&
+			strings.Contains(f.Path.Template(), "[]") {
+			issues = append(issues, core.Issue{
+				Path: f.Path, Code: "computed_line", Severity: core.SeverityBlocking,
+				Message: "computed field: edit the corresponding transaction",
+			})
+			continue
+		}
+		prepared = append(prepared, f)
+	}
+	res := core.ApplyFills(spec, doc, prepared, core.ApplyOptions{Overwrite: core.OverwriteAll})
+	for _, r := range res.Rejected {
+		issues = append(issues, r.Issue)
+	}
+	if len(issues) > 0 {
+		return nil, issuesToError(issues)
+	}
+	return res.Resolved, nil
 }
 
 func (uc *Usecase) AddItem(ctx context.Context, id uuid.UUID, version int, container core.Path) (core.Path, DeclarationState, error) {

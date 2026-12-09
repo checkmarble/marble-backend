@@ -48,6 +48,11 @@ type TaskSpec struct {
 	// OutputSchema nil = the standard fills schema.
 	OutputSchema *jsonschema.Schema `json:"output_schema,omitempty"`
 	Payload      map[string]any     `json:"payload"`
+	// FailJobOnLimit: a task ending on a limit (turns, tool calls, time) with
+	// no usable output (no fill, finding nor structured output; questions do
+	// not count) fails the job instead of being done empty. For a task the
+	// whole generation depends on.
+	FailJobOnLimit bool `json:"fail_job_on_limit,omitempty"`
 }
 
 // PlanState is what Format.Plan sees; it is called again after each wave of
@@ -67,12 +72,33 @@ type QuestionOption struct {
 	// Fills are ready-to-apply values (with their sources); empty when the
 	// option is only a label.
 	Fills []Fill `json:"fills"`
+	// RemoveItem is an item (within the paths of the question) that choosing the
+	// option removes. Optional: an option without it only writes its Fills.
+	RemoveItem Path `json:"remove_item,omitempty"`
+	// Clear are paths (within the paths of the question) whose value choosing the
+	// option deletes, before its Fills are written (a free-text name replaced by a
+	// link to a declared person, for example). Settings and computed fields are
+	// never cleared. Optional.
+	Clear []Path `json:"clear,omitempty"`
 }
 
 type QuestionDraft struct {
 	Paths   []Path           `json:"paths"`
 	Text    string           `json:"text"`
 	Options []QuestionOption `json:"options"`
+	// Blocking: the declaration cannot be exported until the question is
+	// answered (or closed).
+	Blocking bool `json:"blocking,omitempty"`
+}
+
+// DocumentQuestioner is an optional capability of a Format: questions the
+// backend raises from the document alone, before the final review (a match to
+// confirm, a choice the data do not make). The engine calls it at that point of
+// a job, drops the drafts whose paths already have a question (open or closed)
+// and stores the others. It never writes the document. Option fills are checked
+// by the engine like the fills of a task.
+type DocumentQuestioner interface {
+	DocumentQuestions(doc *Document) []QuestionDraft
 }
 
 type ReviewFinding struct {
@@ -80,6 +106,13 @@ type ReviewFinding struct {
 	// Severity is models.SarQuestionSeverityMajor or ...Minor.
 	Severity models.SarQuestionSeverity `json:"severity"`
 	Message  string                     `json:"message"`
+	// Options are proposals the analyst chooses with one click (already checked
+	// like the fills of a task); empty for a finding that only reports.
+	Options []QuestionOption `json:"options,omitempty"`
+	// ContestsQuestionID is the open question of the declaration this finding
+	// replaces (its data answer it): the question is closed as replaced and the
+	// finding keeps its severity when it is blocking.
+	ContestsQuestionID *uuid.UUID `json:"contests_question_id,omitempty"`
 }
 
 // TaskOutput is the result of a task run. The orchestrator never trusts it:
@@ -112,7 +145,27 @@ type ToolContext struct {
 	Doc       *Document
 	Selection []models.SarSelectedObject
 	DataModel models.DataModel
-	Rules     []MemoryRuleView
+	// Issues are the export validation issues of the document, and OpenQuestions
+	// the questions still open: given to the review task, which must not repeat
+	// them and may contest a question.
+	Issues        []Issue
+	OpenQuestions []QuestionView
+	// OpenQuestionsOmitted counts the open questions left out of OpenQuestions
+	// (the list is bounded). OpenFindings are the open blocking findings of an
+	// earlier review: a review never closes them and must not repeat them.
+	OpenQuestionsOmitted int
+	OpenFindings         []QuestionView
+	Rules                []MemoryRuleView
+}
+
+// QuestionView is an open question as the review task sees it.
+type QuestionView struct {
+	Id           uuid.UUID                  `json:"id"`
+	Kind         models.SarQuestionKind     `json:"kind"`
+	Severity     models.SarQuestionSeverity `json:"severity,omitempty"`
+	Paths        []Path                     `json:"paths"`
+	Text         string                     `json:"text"`
+	OptionLabels []string                   `json:"option_labels"`
 }
 
 // Tool is one LLM tool. Call never returns a Go error: any error is a JSON

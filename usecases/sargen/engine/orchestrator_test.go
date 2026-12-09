@@ -373,7 +373,7 @@ func TestRunJob_StampsOriginAndTaskIdOnFills(t *testing.T) {
 	a := Spec("a", tgtPP1)
 	f.Format.Waves = [][]core.TaskSpec{{a}}
 	fill := Fill(pathNomPP1, "DUPONT")
-	fill.Origin = core.OriginManual // the agent claims an analyst origin, and gives no task id
+	fill.Origin = core.OriginManual // the agent claims the manual origin, and gives no task id
 	f.Runner.On("a", tgtPP1, Step{Out: outputWith(fill)})
 
 	require.NoError(t, o.RunJob(ctx, f.JobId))
@@ -704,11 +704,11 @@ func TestRunJob_QuestionOutsideTargetIsNotPersisted(t *testing.T) {
 			Text:  "Implication ?",
 			Options: []core.QuestionOption{{Label: "x", Fills: []core.Fill{
 				{Path: pathImplPP1, Value: "v"},
-				{Path: pathNomPP2, Value: "INTRUS"}, // outside the kept paths
+				{Path: pathNomPP2, Value: "INTRUS"}, // outside the kept paths: the whole option is dropped
 			}}},
 		},
 		{
-			// Every path outside: persisted path-less, its option cannot write.
+			// Every path outside: persisted path-less, its option cannot write and is dropped.
 			Paths:   []core.Path{pathNomPP2},
 			Text:    "Nom de l'autre personne ?",
 			Options: []core.QuestionOption{{Label: "y", Fills: []core.Fill{{Path: pathNomPP2, Value: "Z"}}}},
@@ -725,15 +725,11 @@ func TestRunJob_QuestionOutsideTargetIsNotPersisted(t *testing.T) {
 
 	mixed := byText["Implication ?"]
 	require.Equal(t, []string{pathImplPP1}, mixed.Paths)
-	var opts []core.QuestionOption
-	require.NoError(t, json.Unmarshal(mixed.Options, &opts))
-	require.Len(t, opts[0].Fills, 1)
-	require.Equal(t, core.Path(pathImplPP1), opts[0].Fills[0].Path)
+	require.Empty(t, mixed.Options, "an option with a refused value is not kept with the rest")
 
 	other := byText["Nom de l'autre personne ?"]
 	require.Empty(t, other.Paths)
-	require.NoError(t, json.Unmarshal(other.Options, &opts))
-	require.Empty(t, opts[0].Fills)
+	require.Empty(t, other.Options, "its only option cannot write: dropped, the question is a free question")
 
 	var res taskResult
 	require.NoError(t, json.Unmarshal(f.Repo.Task(t, "a", tgtPP1).Output, &res))
@@ -743,7 +739,7 @@ func TestRunJob_QuestionOutsideTargetIsNotPersisted(t *testing.T) {
 	}
 	require.ElementsMatch(t, []string{
 		pathNomPP2 + "|" + core.CodeOutOfScope, // question path (mixed)
-		unresolved + "|" + CodeUnresolvedPath,  // question path (mixed)
+		unresolved + "|" + core.CodeOutOfScope, // question path (mixed): known container, outside the part
 		pathNomPP2 + "|" + core.CodeOutOfScope, // option fill (mixed)
 		pathNomPP2 + "|" + core.CodeOutOfScope, // question path (other)
 		pathNomPP2 + "|" + core.CodeOutOfScope, // option fill (other)
