@@ -667,7 +667,9 @@ func checkFillValue(spec *Spec, f Fill) *Issue {
 
 // ComputeInto derives the format's computed fields into doc: the removals
 // first, then the fills as OriginComputed with OverwriteNonManual (a value the
-// analyst wrote or reviewed is kept) and SkipMaxItems (an excess surfaces as
+// analyst wrote or reviewed is kept, except computed values, which follow their
+// inputs even when reviewed, and manual corrections of a computed field, as
+// ApplyFills describes) and SkipMaxItems (an excess surfaces as
 // the validator's blocking issue). changed tells whether doc was modified, which
 // includes a refreshed computation (same value, new inputs): it is persisted,
 // so the declaration version bumps. It is
