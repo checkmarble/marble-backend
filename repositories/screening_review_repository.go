@@ -26,6 +26,9 @@ func (repo *MarbleDbRepository) ListScreeningReviewCases(
 	}
 
 	if params.Name != "" {
+		if _, isTransaction := exec.(Transaction); !isTransaction {
+			return nil, errors.New("ListScreeningReviewCases with a name filter must run inside a transaction")
+		}
 		if _, err := exec.Exec(
 			ctx,
 			`SELECT set_config('pg_trgm.word_similarity_threshold', $1, true)`,
