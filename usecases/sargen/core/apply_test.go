@@ -426,8 +426,8 @@ func TestApplyFills_ReviewedValueProtected(t *testing.T) {
 	requireDocUnchanged(t, before, doc)
 }
 
-// A provisional item whose only fill is rejected must not stay as an orphan.
-func TestApplyFills_RejectedProvisionalItemIsRemoved(t *testing.T) {
+// A provisional item whose only fill is rejected is never created.
+func TestApplyFills_RejectedProvisionalItemIsNotCreated(t *testing.T) {
 	spec := loadTracfinSpec(t)
 	doc, _ := docWithPerson(t)
 	before := snapshot(t, doc)

@@ -95,3 +95,54 @@ func TestApplyFills_ClearedComputedFieldFollowsAChangedResult(t *testing.T) {
 	assert.Equal(t, "1200", doc.Values[total].Value)
 	assert.Equal(t, core.OriginComputed, doc.Values[total].Origin)
 }
+
+// A value typed on a computed field the analyst cleared is a correction of the
+// computation the clear kept: it stays while the computation gives the same
+// result from the same inputs, as a correction typed without clearing first.
+func TestApplyFills_ValueTypedAfterClearingAComputedFieldIsACorrection(t *testing.T) {
+	spec := loadTracfinSpec(t)
+	const total = core.Path("operations.montantTotal")
+	computed := func(v string) core.Fill {
+		return core.Fill{Path: total, Value: v, Origin: core.OriginComputed,
+			Computation: &core.Computation{Name: "somme", Inputs: []core.Path{"t1"}}}
+	}
+	manual := func(v string) core.Fill { return core.Fill{Path: total, Value: v, Origin: core.OriginManual} }
+	recompute := core.ApplyOptions{Overwrite: core.OverwriteNonManual}
+	edit := core.ApplyOptions{Overwrite: core.OverwriteAll}
+	doc := core.NewDocument()
+	require.Len(t, core.ApplyFills(spec, doc, []core.Fill{computed("1000")}, recompute).Applied, 1)
+	core.ApplyFills(spec, doc, []core.Fill{manual("")}, edit)
+	require.Len(t, core.ApplyFills(spec, doc, []core.Fill{manual("950")}, edit).Applied, 1)
+
+	v := doc.Values[total]
+	assert.Equal(t, core.OriginManual, v.Origin)
+	require.NotNil(t, v.Computation, "the correction keeps the computation of the clear")
+	assert.Equal(t, "1000", v.Computation.Result)
+
+	res := core.ApplyFills(spec, doc, []core.Fill{computed("1000")}, recompute)
+	assert.Empty(t, res.Applied, "same result from the same inputs: the correction stays")
+	assert.Equal(t, "950", doc.Values[total].Value)
+
+	res = core.ApplyFills(spec, doc, []core.Fill{computed("1200")}, recompute)
+	assert.Equal(t, []core.Path{total}, res.Applied, "another result: the computation takes over")
+	assert.Equal(t, "1200", doc.Values[total].Value)
+	assert.Equal(t, core.OriginComputed, doc.Values[total].Origin)
+}
+
+// Organization settings applied again (generation start) do not refill a
+// setting the analyst cleared: the write is a conflict.
+func TestApplyFills_SettingDoesNotRefillAClearedSetting(t *testing.T) {
+	spec := loadTracfinSpec(t)
+	const label = core.Path("organisme.libelle")
+	setting := core.Fill{Path: label, Value: "Banque Test", Origin: core.OriginOrgSetting}
+	doc := core.NewDocument()
+	require.Len(t, core.ApplyFills(spec, doc, []core.Fill{setting}, core.ApplyOptions{Overwrite: core.OverwriteAll}).Applied, 1)
+	core.ApplyFills(spec, doc, []core.Fill{{Path: label, Value: "", Origin: core.OriginManual}},
+		core.ApplyOptions{Overwrite: core.OverwriteAll})
+
+	res := core.ApplyFills(spec, doc, []core.Fill{setting}, core.ApplyOptions{Overwrite: core.OverwriteNonManual})
+	assert.Empty(t, res.Applied)
+	assert.Empty(t, res.Rejected)
+	require.Len(t, res.Conflicts, 1)
+	assert.Equal(t, "", doc.Values[label].Value)
+}
