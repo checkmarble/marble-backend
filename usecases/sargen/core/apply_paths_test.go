@@ -68,6 +68,18 @@ func TestApplyFills_ContainerPrefixes(t *testing.T) {
 		assert.Equal(t, []string{core.CodeOutOfScope}, rejectedCodes(res))
 		requireDocUnchanged(t, before, doc)
 	})
+	t.Run("provisional item prefix allows every fill of that item", func(t *testing.T) {
+		doc := core.NewDocument()
+		res := core.ApplyFills(spec, doc, []core.Fill{
+			llmCopiedFill("personnes.pp[+a].etatCivil.nomNaissance", "Dupont"),
+			llmCopiedFill("personnes.pp[+a].etatCivil.prenom[+x]", "Jean"),
+			llmCopiedFill("personnes.pp[+b].etatCivil.nomNaissance", "Martin"),
+		}, core.ApplyOptions{AllowedPrefixes: []core.Path{"personnes.pp[+a]"}})
+		assert.Len(t, res.Applied, 2)
+		assert.Equal(t, []string{core.CodeOutOfScope}, rejectedCodes(res), "another new item stays out of scope")
+		assert.Equal(t, "Jean", valueOf(doc, "personnes.pp[pp-1].etatCivil.prenom[prenom-1]"))
+		assert.Equal(t, []string{"pp-1"}, doc.ItemKeys("personnes.pp"))
+	})
 	t.Run("empty prefix never matches everything", func(t *testing.T) {
 		doc, _ := docWithPerson(t)
 		res := core.ApplyFills(spec, doc, []core.Fill{llmCopiedFill(pp1Name, "Dupont")},
@@ -151,6 +163,58 @@ func TestApplyFills_MaxItemsOnProvisionalCreation(t *testing.T) {
 	assert.Len(t, res.Applied, 5)
 	assert.Equal(t, []string{core.CodeTooManyItems}, rejectedCodes(res))
 	assert.Len(t, doc.ItemKeys(core.Path(prenoms)), 5)
+}
+
+// A cleared item of a repeatable field holds no value: filling it again adds
+// a filled item, so it is checked against the maximum like a new item.
+func TestApplyFills_MaxItemsOnClearedItem(t *testing.T) {
+	spec := loadTracfinSpec(t)
+	manual := func(p core.Path, v string) core.Fill { return core.Fill{Path: p, Value: v, Origin: core.OriginManual} }
+	// prenom max is 5: n items, the first one cleared.
+	build := func(t *testing.T, n int) (*core.Document, core.Path) {
+		t.Helper()
+		doc, _ := docWithPerson(t)
+		var cleared core.Path
+		for i := range n {
+			item := doc.AddItem(core.Path(prenoms), "prenom")
+			if i == 0 {
+				cleared = item
+				doc.Values[item] = core.Value{Origin: core.OriginManual}
+				continue
+			}
+			doc.Values[item] = core.Value{Value: "Jean", Origin: core.OriginManual}
+		}
+		return doc, cleared
+	}
+	all := core.ApplyOptions{Overwrite: core.OverwriteAll}
+
+	t.Run("refused once the other items reach the maximum", func(t *testing.T) {
+		doc, cleared := build(t, 5)
+		res := core.ApplyFills(spec, doc, []core.Fill{manual(core.Path(prenoms+"[+n]"), "Paul"), manual(cleared, "Luc")}, all)
+		assert.Len(t, res.Applied, 1)
+		assert.Equal(t, []string{core.CodeTooManyItems}, rejectedCodes(res))
+		assert.Equal(t, "", valueOf(doc, cleared))
+	})
+	t.Run("filled below the maximum", func(t *testing.T) {
+		doc, cleared := build(t, 5)
+		res := core.ApplyFills(spec, doc, []core.Fill{manual(cleared, "Luc")}, all)
+		assert.Empty(t, res.Rejected)
+		assert.Equal(t, "Luc", valueOf(doc, cleared))
+	})
+	t.Run("replacing a value never counts", func(t *testing.T) {
+		doc, _ := build(t, 5)
+		res := core.ApplyFills(spec, doc, []core.Fill{manual(core.Path(prenoms+"[+n]"), "Paul"),
+			manual(core.Path(prenoms+"[prenom-2]"), "Luc")}, all)
+		assert.Empty(t, res.Rejected)
+		assert.Len(t, res.Applied, 2)
+	})
+	t.Run("skipped", func(t *testing.T) {
+		doc, cleared := build(t, 5)
+		res := core.ApplyFills(spec, doc, []core.Fill{manual(core.Path(prenoms+"[+n]"), "Paul"), manual(cleared, "Luc")},
+			core.ApplyOptions{Overwrite: core.OverwriteAll, SkipMaxItems: true})
+		assert.Empty(t, res.Rejected)
+		assert.Len(t, res.Applied, 2)
+	})
 }
 
 func TestApplyFills_SkipMaxItems(t *testing.T) {

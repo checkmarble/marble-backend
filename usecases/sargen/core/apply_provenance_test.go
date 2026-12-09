@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/checkmarble/marble-backend/usecases/sargen/core"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -43,7 +44,7 @@ func TestApplyFills_ManualValueIsNotReviewed(t *testing.T) {
 			assert.Equal(t, stored, doc.Values[path], "policy %q", policy)
 		}
 	})
-	t.Run("manual clear deletes the value", func(t *testing.T) {
+	t.Run("manual clear keeps an empty manual value", func(t *testing.T) {
 		doc, _ := docWithPerson(t)
 		doc.Values[path] = core.Value{Value: "Dupont", Origin: core.OriginLLM}
 		core.ApplyFills(spec, doc, []core.Fill{{Path: path, Value: "", Origin: core.OriginManual}},
@@ -190,6 +191,49 @@ func TestApplyFills_ManualCorrectionOfAComputedValue(t *testing.T) {
 		res := core.ApplyFills(spec, doc, []core.Fill{computed("700")}, recompute)
 		assert.Equal(t, []core.Path{path}, res.Applied)
 		assert.Equal(t, core.OriginComputed, doc.Values[path].Origin)
+	})
+	t.Run("the computation reaching the corrected value takes over", func(t *testing.T) {
+		doc := corrected(t)
+		f := computed("950")
+		f.Computation.Inputs = []core.Path{"t1", "t2"}
+		res := core.ApplyFills(spec, doc, []core.Fill{f}, recompute)
+		assert.Equal(t, []core.Path{path}, res.Applied)
+		v := doc.Values[path]
+		assert.Equal(t, "950", v.Value)
+		assert.Equal(t, core.OriginComputed, v.Origin)
+		assert.False(t, v.Reviewed)
+		assert.Equal(t, []core.Path{"t1", "t2"}, v.Computation.Inputs)
+		assert.Empty(t, v.Computation.Result)
+		// The result of the correction time no longer brings the correction back.
+		f = computed("1000")
+		res = core.ApplyFills(spec, doc, []core.Fill{f}, recompute)
+		assert.Equal(t, []core.Path{path}, res.Applied)
+		assert.Equal(t, "1000", doc.Values[path].Value)
+	})
+	t.Run("never policy keeps the corrected value reached by the computation", func(t *testing.T) {
+		doc := corrected(t)
+		before := doc.Values[path]
+		res := core.ApplyFills(spec, doc, []core.Fill{computed("950")}, core.ApplyOptions{})
+		assert.Empty(t, res.Applied)
+		assert.Empty(t, res.Conflicts)
+		assert.Equal(t, before, doc.Values[path])
+	})
+	t.Run("repeated inputs are the same inputs", func(t *testing.T) {
+		doc := corrected(t)
+		f := computed("1000")
+		f.Computation.Inputs = []core.Path{"t1", "t1"}
+		res := core.ApplyFills(spec, doc, []core.Fill{f}, recompute)
+		assert.Empty(t, res.Applied)
+		assert.Equal(t, "950", doc.Values[path].Value)
+	})
+	t.Run("a value typed with nothing computed gives way to the same computed value", func(t *testing.T) {
+		doc := core.NewDocument()
+		core.ApplyFills(spec, doc, []core.Fill{{Path: path, Value: "500", Origin: core.OriginManual}},
+			core.ApplyOptions{Overwrite: core.OverwriteAll})
+		res := core.ApplyFills(spec, doc, []core.Fill{computed("500")}, recompute)
+		assert.Equal(t, []core.Path{path}, res.Applied)
+		assert.Equal(t, core.OriginComputed, doc.Values[path].Origin)
+		assert.Equal(t, []core.Path{"t1"}, doc.Values[path].Computation.Inputs)
 	})
 	t.Run("never policy still protects the correction", func(t *testing.T) {
 		doc := corrected(t)
@@ -359,8 +403,10 @@ func TestApplyFills_RecomputeRefreshesComputation(t *testing.T) {
 		assert.Empty(t, res.Applied)
 		assert.Empty(t, res.Refreshed)
 	})
+	// A manual value reached by the computation gives way to it instead: see
+	// TestApplyFills_ManualCorrectionOfAComputedValue.
 	t.Run("a value of another origin is untouched", func(t *testing.T) {
-		for _, o := range []core.Origin{core.OriginManual, core.OriginLLM} {
+		for _, o := range []core.Origin{core.OriginLLM} {
 			doc := core.NewDocument()
 			stored := core.Value{Value: "100", Origin: o, Computation: &core.Computation{Name: "sum", Inputs: []core.Path{"t1"}}}
 			doc.Values[p] = stored
@@ -389,4 +435,18 @@ func TestMarkReviewedAndFillReviewed(t *testing.T) {
 	assert.Equal(t, core.CodeUnknownPath, issues[0].Code)
 	assert.Equal(t, core.CodeUnknownPath, issues[1].Code)
 	assert.Equal(t, core.CodeNotFound, issues[2].Code)
+}
+
+// The stored value owns its task id: the caller may reuse its variable.
+func TestApplyFills_TaskIDIsCopied(t *testing.T) {
+	spec := loadTracfinSpec(t)
+	doc, _ := docWithPerson(t)
+	taskA := uuid.New()
+	id := taskA
+	f := llmCopiedFill(pp1Name, "Dupont")
+	f.TaskID = &id
+	core.ApplyFills(spec, doc, []core.Fill{f}, core.ApplyOptions{})
+	id = uuid.New()
+	require.NotNil(t, doc.Values[pp1Name].TaskID)
+	assert.Equal(t, taskA, *doc.Values[pp1Name].TaskID)
 }

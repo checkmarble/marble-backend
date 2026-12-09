@@ -61,7 +61,10 @@ type ApplyOptions struct {
 	// nothing (a task with neither a target nor allowed paths writes nothing).
 	// An item prefix (`a.b[k]`) allows everything below it, including new
 	// provisional items; a prefix naming a repeatable container without key
-	// (`a.b`) allows its existing items and new items `a.b[+x]`.
+	// (`a.b`) allows its existing items and new items `a.b[+x]`. A prefix may
+	// name by its provisional key an item created in the same call
+	// (`a.b[+x]`): it allows that item only, before and after its creation, so
+	// every fill sharing `[+x]` stays in scope.
 	AllowedPrefixes []Path
 	Overwrite       OverwritePolicy
 	// SkipMaxItems disables the maximum item count of repeatable containers at
@@ -168,9 +171,10 @@ type pendingSeg struct {
 // A computed field stays tied to its inputs. The analyst may correct it by
 // hand: the correction keeps the computation, with its inputs and the value
 // it gave (Computation.Result). A recompute giving that same value from the
-// same inputs keeps the correction; another value, or other inputs, replaces
-// it, unreviewed (OverwriteNonManual). A manual value typed while the field had
-// no computed value is replaced by the first computed value.
+// same inputs keeps the correction; another value (the corrected value
+// included), or other inputs, replaces it, unreviewed (OverwriteNonManual). A
+// manual value typed while the field had no computed value is replaced by the
+// first computed value, even when it is the same.
 func ApplyFills(spec *Spec, doc *Document, fills []Fill, opts ApplyOptions) ApplyResult {
 	var res ApplyResult
 	resolved := map[string]Path{} // provisional literal prefix -> real item path
@@ -191,6 +195,9 @@ func ApplyFills(spec *Spec, doc *Document, fills []Fill, opts ApplyOptions) Appl
 		}
 		if issue == nil {
 			issue = checkFillValue(spec, f)
+		}
+		if issue == nil && len(pend) == 0 {
+			issue = checkEmptyItemMax(spec, doc, real, f, opts)
 		}
 		if issue == nil && len(pend) > 0 && f.Value == "" {
 			issue = blocking(f.Path, CodeEmptyNewItem, "cannot clear a value of an item that does not exist yet")
@@ -222,7 +229,7 @@ func ApplyFills(spec *Spec, doc *Document, fills []Fill, opts ApplyOptions) Appl
 			}
 			if exists {
 				switch {
-				case before.Value == f.Value:
+				case before.Value == f.Value && !computationTakesOver(before, f, opts.Overwrite, computedField):
 					if refreshComputation(doc, real, before, f) {
 						res.Refreshed = append(res.Refreshed, real)
 					}
@@ -262,7 +269,7 @@ func refreshComputation(doc *Document, p Path, before Value, f Fill) bool {
 		return false
 	}
 	if before.Computation != nil && before.Computation.Name == f.Computation.Name &&
-		slices.Equal(before.Computation.Inputs, f.Computation.Inputs) {
+		sameInputs(before.Computation.Inputs, f.Computation.Inputs) {
 		return false
 	}
 	before.Computation = cloneComputation(f.Computation)
@@ -270,11 +277,23 @@ func refreshComputation(doc *Document, p Path, before Value, f Fill) bool {
 	return true
 }
 
+// computationTakesOver reports a recompute of a computed field that gives the
+// value the analyst typed, where the analyst's value does not stay: the
+// computation now agrees with the analyst, so the field follows the
+// computation again (computed origin, current inputs, unreviewed) instead of
+// keeping a manual value whose recorded computation is stale.
+func computationTakesOver(before Value, f Fill, policy OverwritePolicy, computedField bool) bool {
+	return computedField && f.Origin == OriginComputed && before.Origin == OriginManual &&
+		!keepsCorrection(before, f) && !protected(before, f, policy, computedField)
+}
+
 // protected reports whether an existing non-empty value must not be replaced.
-// On a computed field, a computed fill may replace a stored computed value even
-// if reviewed, and a manual correction whose computation now gives another
-// value (keepsCorrection handled the same value); the new value is written
-// unreviewed.
+// A computed fill may replace a stored computed value even if reviewed, on any
+// field: a computed value follows its inputs, on a computed field as on a
+// field derived by the computation (a country derived from an IBAN). On a
+// computed field it may also replace a manual correction whose computation now
+// gives another value (keepsCorrection handled the same value). The new value
+// is written unreviewed.
 func protected(v Value, f Fill, policy OverwritePolicy, computedField bool) bool {
 	switch policy {
 	case OverwriteAll:
@@ -306,15 +325,13 @@ func keepsCorrection(before Value, f Fill) bool {
 	return sameInputs(before.Computation.Inputs, inputs)
 }
 
-// sameInputs compares two lists of input paths as sets.
+// sameInputs compares two lists of input paths as sets: order and repeats
+// do not matter.
 func sameInputs(a, b []Path) bool {
-	if len(a) != len(b) {
-		return false
-	}
 	a, b = slices.Clone(a), slices.Clone(b)
 	slices.Sort(a)
 	slices.Sort(b)
-	return slices.Equal(a, b)
+	return slices.Equal(slices.Compact(a), slices.Compact(b))
 }
 
 // correctedComputation is the computation kept on a manual correction of a
@@ -354,7 +371,10 @@ func write(doc *Document, p Path, f Fill) {
 		Justification: f.Justification,
 		Confidence:    f.Confidence,
 		Reviewed:      f.Reviewed,
-		TaskID:        f.TaskID,
+	}
+	if f.TaskID != nil {
+		id := *f.TaskID
+		v.TaskID = &id
 	}
 	v.Computation = cloneComputation(f.Computation)
 	doc.Values[p] = v
@@ -367,6 +387,29 @@ func cloneComputation(c *Computation) *Computation {
 	out := *c
 	out.Inputs = slices.Clone(c.Inputs)
 	return &out
+}
+
+// resolvePrefix replaces the provisional segments of an allowed prefix that
+// were already created in this call by their real item path, so that the
+// prefix keeps matching the fills under that item once it exists. Segments
+// still to create keep their `[+x]` key, as the fill paths checked against
+// them do.
+func resolvePrefix(p Path, resolved map[string]Path) Path {
+	if len(resolved) == 0 || !strings.Contains(string(p), "[+") {
+		return p
+	}
+	segs := strings.Split(string(p), ".")
+	var real Path
+	for i, seg := range segs {
+		if strings.Contains(seg, "[+") {
+			if r, ok := resolved[strings.Join(segs[:i+1], ".")]; ok {
+				real = r
+				continue
+			}
+		}
+		real = real.Child(seg)
+	}
+	return real
 }
 
 func prefixAllows(real, prefix Path) bool {
@@ -446,11 +489,35 @@ func walkPath(spec *Spec, doc *Document, p Path, opts ApplyOptions, resolved map
 		real = Path(string(container) + "[" + key + "]")
 	}
 	if !create && len(opts.AllowedPrefixes) > 0 {
-		if !slices.ContainsFunc(opts.AllowedPrefixes, func(pre Path) bool { return prefixAllows(real, pre) }) {
+		if !slices.ContainsFunc(opts.AllowedPrefixes, func(pre Path) bool {
+			return prefixAllows(real, resolvePrefix(pre, resolved))
+		}) {
 			return "", nil, blocking(p, CodeOutOfScope, "path outside the part assigned to this task")
 		}
 	}
 	return real, pend, nil
+}
+
+// checkEmptyItemMax refuses a value written into an existing item of a
+// repeatable field that holds no value (cleared earlier) when its container
+// already holds the maximum of filled items: the write would add one. New
+// items are checked when walking their provisional key.
+func checkEmptyItemMax(spec *Spec, doc *Document, real Path, f Fill, opts ApplyOptions) *Issue {
+	if opts.SkipMaxItems || f.Value == "" || doc.Values[real].Value != "" {
+		return nil
+	}
+	n := spec.NodeAt(f.Path.Template())
+	if n == nil || n.Kind != NodeField || n.Max <= 0 {
+		return nil
+	}
+	container, _, ok := splitItem(real)
+	if !ok || !strings.HasSuffix(f.Path.Template(), "[]") {
+		return nil
+	}
+	if countItems(doc, n, container) >= n.Max {
+		return blocking(f.Path, CodeTooManyItems, fmt.Sprintf("at most %d items: the maximum is reached", n.Max), "max", itoa(n.Max))
+	}
+	return nil
 }
 
 // countItems counts the items of a container as the validator does: all items
