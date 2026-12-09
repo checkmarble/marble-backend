@@ -141,5 +141,6 @@ func (l *UpdateLicenseInput) Validate() error {
 
 type LicenseConfiguration struct {
 	LicenseKey             string
+	OfflineLicense         string
 	KillIfReadLicenseError bool
 }
