@@ -14,6 +14,7 @@ import (
 
 // issuesCarrier is what a refused write must expose: its structured issues.
 type issuesCarrier interface {
+	error
 	SarIssues() []core.Issue
 }
 
@@ -55,11 +56,14 @@ func TestUpdateAnalysis_RefusalExposesStructuredIssues(t *testing.T) {
 	assert.Equal(t, core.Path("analyse"), issues[0].Path)
 }
 
-// assertCleanRefusal: the message has no transaction wrapper and no sentinel
-// suffix, it is what the analyst reads.
+// assertCleanRefusal: the message of the refusal (what presentSarError writes,
+// whatever the transaction wrapped around it) has no transaction wrapper and no
+// sentinel suffix, it is what the analyst reads.
 func assertCleanRefusal(t *testing.T, err error) {
 	t.Helper()
-	msg := err.Error()
+	var carrier issuesCarrier
+	require.True(t, errors.As(err, &carrier), "the refusal must expose its issues, got %v", err)
+	msg := carrier.Error()
 	assert.NotContains(t, msg, "Error executing transaction")
 	assert.False(t, strings.HasSuffix(msg, models.BadParameterError.Error()),
 		"the message must not end with the sentinel text: %q", msg)

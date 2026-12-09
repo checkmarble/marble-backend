@@ -36,6 +36,7 @@ type fakes struct {
 	Repo     *fakeRepo
 	Blobs    *fakeBlobs
 	Security *fakeSecurity
+	Tx       *fakeTxFactory
 
 	Decisions    *fakeDecisions
 	Ingested     *fakeIngested
@@ -64,6 +65,7 @@ func newTestUsecase(t *testing.T) (*Usecase, *fakes) {
 		Repo:          newFakeRepo(),
 		Blobs:         &fakeBlobs{files: map[string][]byte{}},
 		Security:      &fakeSecurity{},
+		Tx:            &fakeTxFactory{},
 	}
 	f.Decisions = &fakeDecisions{DefaultCase: f.CaseId.String()}
 	f.DataModel = &fakeDataModel{OrgId: f.OrgId}
@@ -76,7 +78,7 @@ func newTestUsecase(t *testing.T) (*Usecase, *fakes) {
 		models.Credentials{OrganizationId: f.OrgId})
 	uc := NewUsecase(Deps{
 		ExecutorFactory:     fakeExecFactory{},
-		TransactionFactory:  fakeTxFactory{},
+		TransactionFactory:  f.Tx,
 		EnforceCaseSecurity: f.Security,
 		Repository:          f.Repo,
 		CaseReader:          fakeCaseReader{f},
@@ -97,12 +99,29 @@ type fakeExecFactory struct{}
 
 func (fakeExecFactory) NewExecutor() repositories.Executor { return &mocks.Executor{} }
 
-type fakeTxFactory struct{}
+// errFakeRetriable stands for a deadlock or a serialization failure: the fake
+// transaction runs fn again, like the real one.
+var errFakeRetriable = errors.New("fake serialization failure")
 
-// Transaction runs fn on a placeholder transaction (the fakes ignore it; there
-// is no rollback).
-func (fakeTxFactory) Transaction(ctx context.Context, fn func(tx repositories.Transaction) error) error {
-	return fn(&mocks.Transaction{})
+// fakeTxFactory runs fn on a placeholder transaction (the fakes ignore it; there
+// is no rollback). Like the real one, it retries fn once on a retriable error
+// and wraps the error it returns ("Error executing transaction").
+type fakeTxFactory struct {
+	// FailAfterCommit is returned once fn succeeded: the outcome of the commit
+	// is unknown to the caller (connection lost during COMMIT). The fakes keep
+	// what fn wrote, as if the commit had happened.
+	FailAfterCommit error
+}
+
+func (t *fakeTxFactory) Transaction(ctx context.Context, fn func(tx repositories.Transaction) error) error {
+	err := fn(&mocks.Transaction{})
+	if errors.Is(err, errFakeRetriable) {
+		err = fn(&mocks.Transaction{})
+	}
+	if err == nil {
+		err = t.FailAfterCommit
+	}
+	return errors.Wrap(err, "Error executing transaction")
 }
 
 type fakeCaseReader struct{ f *fakes }
@@ -155,6 +174,13 @@ type fakeRepo struct {
 	Exports      map[uuid.UUID]models.SarDeclarationExport
 	// FailExportCreate makes CreateSarDeclarationExport fail.
 	FailExportCreate error
+	// FailExportCreateOnce makes the next CreateSarDeclarationExport fail, once.
+	FailExportCreateOnce error
+	// CreatedInTx and SummaryReadsInTx record whether the declaration was
+	// created, and each exports summary (the last read of buildState) was read,
+	// in a transaction.
+	CreatedInTx      bool
+	SummaryReadsInTx []bool
 	// OnLock, when set, runs under the repository lock each time a declaration
 	// is read for update, on the copy about to be returned. It may edit the
 	// stored row through r (no locking there) to simulate a concurrent write
@@ -171,9 +197,15 @@ func newFakeRepo() *fakeRepo {
 	}
 }
 
-func (r *fakeRepo) CreateSarDeclaration(_ context.Context, _ repositories.Executor, d models.SarDeclaration) error {
+func inTx(exec repositories.Executor) bool {
+	_, ok := exec.(*mocks.Transaction)
+	return ok
+}
+
+func (r *fakeRepo) CreateSarDeclaration(_ context.Context, exec repositories.Executor, d models.SarDeclaration) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.CreatedInTx = inTx(exec)
 	if d.Version == 0 {
 		d.Version = 1
 	}
@@ -258,6 +290,10 @@ func (r *fakeRepo) CreateSarDeclarationExport(_ context.Context, _ repositories.
 	if r.FailExportCreate != nil {
 		return r.FailExportCreate
 	}
+	if err := r.FailExportCreateOnce; err != nil {
+		r.FailExportCreateOnce = nil
+		return err
+	}
 	if e.CreatedAt.IsZero() {
 		e.CreatedAt = time.Now()
 	}
@@ -290,6 +326,9 @@ func (r *fakeRepo) ListSarDeclarationExports(_ context.Context, _ repositories.E
 }
 
 func (r *fakeRepo) GetSarDeclarationExportsSummary(ctx context.Context, exec repositories.Executor, declarationId uuid.UUID) (int, *time.Time, error) {
+	r.mu.Lock()
+	r.SummaryReadsInTx = append(r.SummaryReadsInTx, inTx(exec))
+	r.mu.Unlock()
 	list, _ := r.ListSarDeclarationExports(ctx, exec, declarationId)
 	if len(list) == 0 {
 		return 0, nil, nil

@@ -25,14 +25,21 @@ import (
 // bucket and one export row (sha256, document copy, declaration version, file
 // reference) is recorded; if the row cannot be written, the blob is deleted
 // (best effort, even when the request was cancelled).
+//
+// The export id and the file key are drawn once, before the transaction: when
+// the transaction is retried (deadlock, serialization failure), the retry
+// rewrites the same file instead of leaving the first one without a row.
 func (uc *Usecase) Export(ctx context.Context, id uuid.UUID, version int) (models.SarDeclarationExport, error) {
 	exec := uc.executorFactory.NewExecutor()
-	if _, err := uc.loadDeclaration(ctx, exec, id); err != nil {
+	loaded, err := uc.loadDeclaration(ctx, exec, id)
+	if err != nil {
 		return models.SarDeclarationExport{}, err
 	}
+	exportId := pure_utils.NewId()
+	key := fmt.Sprintf("%s/%s/sar-declarations/%s/%s.xml", loaded.OrganizationId, loaded.CaseId, loaded.Id, exportId)
 	var out models.SarDeclarationExport
-	var writtenKey string
-	err := uc.transactionFactory.Transaction(ctx, func(tx repositories.Transaction) error {
+	written := false
+	err = uc.transactionFactory.Transaction(ctx, func(tx repositories.Transaction) error {
 		d, err := uc.repository.GetSarDeclarationForUpdate(ctx, tx, id)
 		if err != nil {
 			return err
@@ -78,13 +85,11 @@ func (uc *Usecase) Export(ctx context.Context, id uuid.UUID, version int) (model
 		}
 		sum := sha256.Sum256(buf.Bytes())
 
-		exportId := pure_utils.NewId()
-		key := fmt.Sprintf("%s/%s/sar-declarations/%s/%s.xml", d.OrganizationId, d.CaseId, d.Id, exportId)
 		w, err := uc.blobRepository.OpenStream(ctx, uc.bucketUrl, key, exportId.String()+".xml")
 		if err != nil {
 			return errors.Wrap(err, "cannot open export blob")
 		}
-		writtenKey = key
+		written = true
 		if _, err := w.Write(buf.Bytes()); err != nil {
 			_ = w.Close()
 			return errors.Wrap(err, "cannot write export blob")
@@ -109,16 +114,34 @@ func (uc *Usecase) Export(ctx context.Context, id uuid.UUID, version int) (model
 		return nil
 	})
 	if err != nil {
-		if writtenKey != "" {
-			// The request may have been cancelled: the cleanup must still run.
-			if delErr := uc.blobRepository.DeleteFile(context.WithoutCancel(ctx), uc.bucketUrl, writtenKey); delErr != nil {
-				utils.LoggerFromContext(ctx).WarnContext(ctx, "sar export: cannot delete orphan blob",
-					"key", writtenKey, "error", delErr.Error())
-			}
+		if written {
+			uc.deleteOrphanExportBlob(ctx, exportId, key)
 		}
 		return models.SarDeclarationExport{}, err
 	}
 	return out, nil
+}
+
+// deleteOrphanExportBlob deletes the file of a failed export, unless its row
+// exists: an error on COMMIT does not tell whether the commit happened, and the
+// file of a recorded export must stay. When the row cannot be read, the file is
+// kept (an orphan file is better than a recorded export without its file). The
+// request may have been cancelled: the cleanup runs anyway.
+func (uc *Usecase) deleteOrphanExportBlob(ctx context.Context, exportId uuid.UUID, key string) {
+	ctx = context.WithoutCancel(ctx)
+	logger := utils.LoggerFromContext(ctx)
+	_, err := uc.repository.GetSarDeclarationExport(ctx, uc.executorFactory.NewExecutor(), exportId)
+	switch {
+	case err == nil:
+		return // committed after all
+	case !errors.Is(err, models.NotFoundError):
+		logger.WarnContext(ctx, "sar export: cannot check the export row, the blob is kept",
+			"key", key, "error", err.Error())
+		return
+	}
+	if delErr := uc.blobRepository.DeleteFile(ctx, uc.bucketUrl, key); delErr != nil {
+		logger.WarnContext(ctx, "sar export: cannot delete orphan blob", "key", key, "error", delErr.Error())
+	}
 }
 
 // DownloadExport checks the export belongs to declarationId. The file is read

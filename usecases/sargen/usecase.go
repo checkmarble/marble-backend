@@ -324,14 +324,24 @@ func (uc *Usecase) CreateDeclaration(ctx context.Context, caseId uuid.UUID, form
 		Version:        1,
 		CreatedBy:      actorId(ctx),
 	}
-	if err := uc.repository.CreateSarDeclaration(ctx, exec, d); err != nil {
-		return core.DeclarationState{}, err
-	}
-	d, err = uc.repository.GetSarDeclaration(ctx, exec, d.Id)
+	// Create and read back in one transaction: a failed read-back rolls the
+	// creation back, so a retry of the caller never makes a second declaration.
+	var state core.DeclarationState
+	err = uc.transactionFactory.Transaction(ctx, func(tx repositories.Transaction) error {
+		if err := uc.repository.CreateSarDeclaration(ctx, tx, d); err != nil {
+			return err
+		}
+		created, err := uc.repository.GetSarDeclaration(ctx, tx, d.Id)
+		if err != nil {
+			return err
+		}
+		state, err = uc.buildState(ctx, tx, created)
+		return err
+	})
 	if err != nil {
 		return core.DeclarationState{}, err
 	}
-	return uc.buildState(ctx, exec, d)
+	return state, nil
 }
 
 func (uc *Usecase) GetDeclaration(ctx context.Context, id uuid.UUID) (core.DeclarationState, error) {
@@ -388,7 +398,7 @@ func (uc *Usecase) editDeclaration(ctx context.Context, id uuid.UUID, version in
 	if _, err := uc.loadDeclaration(ctx, exec, id); err != nil {
 		return core.DeclarationState{}, err
 	}
-	var saved models.SarDeclaration
+	var state core.DeclarationState
 	err := uc.transactionFactory.Transaction(ctx, func(tx repositories.Transaction) error {
 		d, err := uc.repository.GetSarDeclarationForUpdate(ctx, tx, id)
 		if err != nil {
@@ -420,23 +430,23 @@ func (uc *Usecase) editDeclaration(ctx context.Context, id uuid.UUID, version in
 		if err != nil {
 			return errors.Wrap(err, "cannot encode declaration document")
 		}
-		saved = d
-		if bytes.Equal(raw, before) && e.Analysis == d.Analysis && e.ExtraInfo == d.ExtraInfo {
-			// Nothing changed: no write, no version bump (a bump would make a
-			// colleague's next write fail with a version conflict).
-			return nil
+		if !bytes.Equal(raw, before) || e.Analysis != d.Analysis || e.ExtraInfo != d.ExtraInfo {
+			// Something changed (otherwise no write and no version bump: a bump
+			// would make a colleague's next write fail with a version conflict).
+			newVersion, err := uc.repository.UpdateSarDeclarationDocument(ctx, tx, id, version, raw, e.Analysis, e.ExtraInfo)
+			if err != nil {
+				return err
+			}
+			d.Document, d.Analysis, d.ExtraInfo, d.Version = raw, e.Analysis, e.ExtraInfo, newVersion
 		}
-		newVersion, err := uc.repository.UpdateSarDeclarationDocument(ctx, tx, id, version, raw, e.Analysis, e.ExtraInfo)
-		if err != nil {
-			return err
-		}
-		saved.Document, saved.Analysis, saved.ExtraInfo, saved.Version = raw, e.Analysis, e.ExtraInfo, newVersion
-		return nil
+		// Read back in the transaction: once committed, the call succeeds.
+		state, err = uc.buildState(ctx, tx, d)
+		return err
 	})
 	if err != nil {
 		return core.DeclarationState{}, err
 	}
-	return uc.buildState(ctx, exec, saved)
+	return state, nil
 }
 
 // IssuesError is a BadParameterError that carries the structured issues of a
@@ -559,7 +569,7 @@ func (uc *Usecase) AddItem(ctx context.Context, id uuid.UUID, version int, conta
 				return models.NewSarErrorf(models.BadParameterError, models.SarCodeInvalidRequest, "parent item %s does not exist", anc)
 			}
 		}
-		if n.Max > 0 && len(e.Doc.ItemKeys(container)) >= n.Max {
+		if n.Max > 0 && core.CountItems(e.Doc, n, container) >= n.Max {
 			return models.NewSarErrorf(models.BadParameterError, models.SarCodeInvalidRequest, "maximum number of items reached for %s", container)
 		}
 		prefix := n.Name

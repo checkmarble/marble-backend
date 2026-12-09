@@ -151,6 +151,13 @@ func (uc *Usecase) UpdateSelection(ctx context.Context, id uuid.UUID, version in
 		newRows = append(newRows, row)
 		remaining[a.Ref] = row
 	}
+	if len(newRows) == 0 && len(removeRefs) == 0 && len(clearAuto) == 0 && len(clearExclusions) == 0 {
+		// The request changes nothing (only objects already selected by the
+		// analyst, or nothing selected to remove): no write, no version bump,
+		// and no recomputation of the parents either. A parent ingested since
+		// the last change joins at the next change of the selection.
+		return uc.buildState(ctx, exec, d)
+	}
 	// The auto-added set is recomputed from every analyst row left (not only the
 	// new ones): a parent that several rows lead to stays while one of them does,
 	// a parent nothing leads to any more leaves, a new one joins.
@@ -167,7 +174,7 @@ func (uc *Usecase) UpdateSelection(ctx context.Context, id uuid.UUID, version in
 		return uc.buildState(ctx, exec, d) // everything already selected: no version bump
 	}
 
-	var saved models.SarDeclaration
+	var state core.DeclarationState
 	err = uc.transactionFactory.Transaction(ctx, func(tx repositories.Transaction) error {
 		locked, err := uc.repository.GetSarDeclarationForUpdate(ctx, tx, id)
 		if err != nil {
@@ -208,13 +215,14 @@ func (uc *Usecase) UpdateSelection(ctx context.Context, id uuid.UUID, version in
 			return err
 		}
 		locked.Version = newVersion
-		saved = locked
-		return nil
+		// Read back in the transaction: once committed, the call succeeds.
+		state, err = uc.buildState(ctx, tx, locked)
+		return err
 	})
 	if err != nil {
 		return core.DeclarationState{}, err
 	}
-	return uc.buildState(ctx, exec, saved)
+	return state, nil
 }
 
 // snapshotFor checks that the object is reachable and takes its frozen copy.

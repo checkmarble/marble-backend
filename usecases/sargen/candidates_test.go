@@ -202,10 +202,12 @@ func TestNavigate_ToManyUsesNavigationOption(t *testing.T) {
 	assert.Equal(t, MaxNavigateLimit, read.input.Limit)
 	assert.LessOrEqual(t, read.input.Limit, 100)
 
-	require.Len(t, got, 2)
+	refs := make([]core.ObjectRef, 0, len(got))
 	for _, c := range got {
-		assert.Equal(t, "transactions", c.Ref.Table)
+		refs = append(refs, c.Ref)
 	}
+	assert.ElementsMatch(t, []core.ObjectRef{selRef("transactions", "t1"), selRef("transactions", "t2")}, refs,
+		"exactly the transactions of a1")
 }
 
 func TestNavigate_ToSingle(t *testing.T) {
@@ -372,4 +374,23 @@ func TestNavigate_SelectedObjectUsesFrozenCopy(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, got, 1)
 	assert.Equal(t, "a1", got[0].Ref.ObjectID, "the link must be followed from the frozen copy (a1), not the live data (a2)")
+}
+
+// The ingested reader filters only on a String or Float field: a to-many option
+// on an Int field would always fail, so it is not offered.
+func TestCandidates_ToManyOptionOnAnIntFieldIsNotOffered(t *testing.T) {
+	uc, f, declId := selSetup(t)
+	selDataModel(f)
+	f.DataModel.Model.Tables["transactions"].Fields["account_id"] = models.Field{Name: "account_id", DataType: models.Int}
+	selAddCaseEntity(f, "accounts", "a1", map[string]any{"object_id": "a1"})
+
+	cands, err := uc.ListCandidates(f.Ctx, declId)
+	require.NoError(t, err)
+	require.Len(t, cands, 1)
+	for _, l := range cands[0].Links {
+		assert.NotEqual(t, LinkKindToMany, l.Kind, "no to-many option on an Int field: %+v", l)
+	}
+
+	_, _, err = uc.Navigate(f.Ctx, declId, selRef("accounts", "a1"), "transactions.account_id", nil, 10)
+	require.ErrorIs(t, err, models.BadParameterError, "the option is not offered, so it is not followed either")
 }

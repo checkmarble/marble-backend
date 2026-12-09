@@ -338,11 +338,12 @@ func (c *fakeCaseEntities) ReadCaseEntityObjects(_ context.Context, orgId uuid.U
 // ---- selection repository ----
 
 // fakeSelectionRepo is an in-memory SarSelectionRepository. Add returns
-// models.ConflictError on a duplicate (declaration, table, object).
+// models.ConflictError on a duplicate (declaration, table, object), within the
+// batch too. Exclusions are kept per declaration.
 type fakeSelectionRepo struct {
 	mu         sync.Mutex
 	Rows       []models.SarSelectedObject
-	Exclusions []models.CaseEntityRef
+	Exclusions map[uuid.UUID][]models.CaseEntityRef
 }
 
 func (r *fakeSelectionRepo) ClearSarSelectionAutoAdded(_ context.Context, _ repositories.Executor, declarationId uuid.UUID, refs []models.CaseEntityRef) error {
@@ -358,33 +359,38 @@ func (r *fakeSelectionRepo) ClearSarSelectionAutoAdded(_ context.Context, _ repo
 	return nil
 }
 
-func (r *fakeSelectionRepo) ListSarSelectionExclusions(_ context.Context, _ repositories.Executor, _ uuid.UUID) ([]models.CaseEntityRef, error) {
+func (r *fakeSelectionRepo) ListSarSelectionExclusions(_ context.Context, _ repositories.Executor, declarationId uuid.UUID) ([]models.CaseEntityRef, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return append([]models.CaseEntityRef{}, r.Exclusions...), nil
+	return append([]models.CaseEntityRef{}, r.Exclusions[declarationId]...), nil
 }
 
-func (r *fakeSelectionRepo) AddSarSelectionExclusions(_ context.Context, _ repositories.Executor, _ uuid.UUID, refs []models.CaseEntityRef) error {
+func (r *fakeSelectionRepo) AddSarSelectionExclusions(_ context.Context, _ repositories.Executor, declarationId uuid.UUID, refs []models.CaseEntityRef) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.Exclusions == nil {
+		r.Exclusions = map[uuid.UUID][]models.CaseEntityRef{}
+	}
 	for _, ref := range refs {
-		if !slices.Contains(r.Exclusions, ref) {
-			r.Exclusions = append(r.Exclusions, ref)
+		if !slices.Contains(r.Exclusions[declarationId], ref) {
+			r.Exclusions[declarationId] = append(r.Exclusions[declarationId], ref)
 		}
 	}
 	return nil
 }
 
-func (r *fakeSelectionRepo) RemoveSarSelectionExclusions(_ context.Context, _ repositories.Executor, _ uuid.UUID, refs []models.CaseEntityRef) error {
+func (r *fakeSelectionRepo) RemoveSarSelectionExclusions(_ context.Context, _ repositories.Executor, declarationId uuid.UUID, refs []models.CaseEntityRef) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	kept := r.Exclusions[:0]
-	for _, e := range r.Exclusions {
+	var kept []models.CaseEntityRef
+	for _, e := range r.Exclusions[declarationId] {
 		if !slices.Contains(refs, e) {
 			kept = append(kept, e)
 		}
 	}
-	r.Exclusions = kept
+	if r.Exclusions != nil {
+		r.Exclusions[declarationId] = kept
+	}
 	return nil
 }
 
@@ -403,8 +409,8 @@ func (r *fakeSelectionRepo) ListSarSelection(_ context.Context, _ repositories.E
 func (r *fakeSelectionRepo) AddSarSelection(_ context.Context, _ repositories.Executor, objs []models.SarSelectedObject) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	for _, n := range objs {
-		for _, o := range r.Rows {
+	for i, n := range objs {
+		for _, o := range append(slices.Clone(r.Rows), objs[:i]...) {
 			if o.DeclarationId == n.DeclarationId && o.TableName == n.TableName && o.ObjectId == n.ObjectId {
 				return errors.Wrap(models.ConflictError, "object already selected")
 			}
