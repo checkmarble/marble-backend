@@ -167,10 +167,10 @@ func (uc *Usecase) ChooseQuestionOption(ctx context.Context, questionId uuid.UUI
 			if optionAlreadyPresent(e.Doc, fills) {
 				return errOptionAlreadyApplied
 			}
+			// A provisional item of the question's paths stays allowed once the
+			// first fill has created it.
 			res := core.ApplyFills(spec, e.Doc, fills, core.ApplyOptions{
-				// A provisional item segment is cut to its container so that the
-				// item created by the first fill is allowed for the next ones.
-				AllowedPrefixes: containerPrefixes(q.Paths), Overwrite: core.OverwriteAll,
+				AllowedPrefixes: q.Paths, Overwrite: core.OverwriteAll,
 			})
 			var issues []core.Issue
 			for _, r := range res.Rejected {
@@ -200,19 +200,6 @@ func (uc *Usecase) ChooseQuestionOption(ctx context.Context, questionId uuid.UUI
 // errOptionAlreadyApplied tells that the chosen option would add an item the
 // list already holds.
 var errOptionAlreadyApplied = errors.New("option already applied")
-
-// containerPrefixes cuts each provisional item segment of the paths to its
-// container (`a.b[+x].c` -> `a.b`).
-func containerPrefixes(paths []core.Path) []core.Path {
-	out := make([]core.Path, len(paths))
-	for i, p := range paths {
-		out[i] = p
-		if j := strings.Index(string(p), "[+"); j >= 0 {
-			out[i] = core.Path(string(p)[:j])
-		}
-	}
-	return out
-}
 
 // optionAlreadyPresent reports whether every fill creates, under a provisional
 // item key, an item whose values equal those of an existing item of its
