@@ -23,8 +23,7 @@ import (
 
 // HTTP handlers of the SAR declarations. Rulings: the request DTO maps only path+value to core.Fill; every error goes
 // through presentSarError, which writes a stable error_code and a clean English message (and details.issues when the
-// refusal carries issues): Conflict 409, BadParameter 400, Forbidden 403, NotFound 404, invalid UUID 400; the usecase
-// comes from newSarGenerationUsecase(c, uc).
+// refusal carries issues): Conflict 409, BadParameter 400, Forbidden 403, NotFound 404, invalid UUID 400.
 
 const (
 	sarNavigateDefaultLimit = 100
@@ -175,7 +174,7 @@ func handleGetSarFormatSpec(_ usecases.Usecases) gin.HandlerFunc {
 
 func handleGetSarOrgSettings(uc usecases.Usecases) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		s, issues, err := newSarGenerationUsecase(c, uc).GetOrgSettings(c.Request.Context(), c.Param("family"))
+		s, issues, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().GetOrgSettings(c.Request.Context(), c.Param("family"))
 		if presentSarError(c, err) {
 			return
 		}
@@ -189,7 +188,7 @@ func handlePutSarOrgSettings(uc usecases.Usecases) gin.HandlerFunc {
 		if !sarBindJSON(c, &in) {
 			return
 		}
-		s, issues, err := newSarGenerationUsecase(c, uc).PutOrgSettings(c.Request.Context(), c.Param("family"), in.Values)
+		s, issues, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().PutOrgSettings(c.Request.Context(), c.Param("family"), in.Values)
 		if presentSarError(c, err) {
 			return
 		}
@@ -207,7 +206,7 @@ func handleCreateSarDeclaration(uc usecases.Usecases) gin.HandlerFunc {
 		if !sarBindJSON(c, &in) {
 			return
 		}
-		st, err := newSarGenerationUsecase(c, uc).CreateDeclaration(c.Request.Context(), caseId, in.FormatKey)
+		st, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().CreateDeclaration(c.Request.Context(), caseId, in.FormatKey)
 		sarState(c, http.StatusCreated, st, err)
 	}
 }
@@ -218,7 +217,7 @@ func handleListSarDeclarations(uc usecases.Usecases) gin.HandlerFunc {
 		if !ok {
 			return
 		}
-		ds, err := newSarGenerationUsecase(c, uc).ListDeclarations(c.Request.Context(), caseId)
+		ds, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().ListDeclarations(c.Request.Context(), caseId)
 		if presentSarError(c, err) {
 			return
 		}
@@ -232,7 +231,7 @@ func handleGetSarDeclaration(uc usecases.Usecases) gin.HandlerFunc {
 		if !ok {
 			return
 		}
-		st, err := newSarGenerationUsecase(c, uc).GetDeclaration(c.Request.Context(), id)
+		st, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().GetDeclaration(c.Request.Context(), id)
 		sarState(c, http.StatusOK, st, err)
 	}
 }
@@ -247,7 +246,7 @@ func handleUpdateSarFields(uc usecases.Usecases) gin.HandlerFunc {
 		if !sarBindJSON(c, &in) {
 			return
 		}
-		st, err := newSarGenerationUsecase(c, uc).UpdateFields(c.Request.Context(), id, in.Version, dto.AdaptSarFills(in.Fields))
+		st, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().UpdateFields(c.Request.Context(), id, in.Version, dto.AdaptSarFills(in.Fields))
 		sarState(c, http.StatusOK, st, err)
 	}
 }
@@ -262,7 +261,7 @@ func handleAddSarItem(uc usecases.Usecases) gin.HandlerFunc {
 		if !sarBindJSON(c, &in) {
 			return
 		}
-		item, st, err := newSarGenerationUsecase(c, uc).AddItem(c.Request.Context(), id, in.Version, core.Path(in.Container))
+		item, st, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().AddItem(c.Request.Context(), id, in.Version, core.Path(in.Container))
 		if presentSarError(c, err) {
 			return
 		}
@@ -280,7 +279,7 @@ func handleRemoveSarItem(uc usecases.Usecases) gin.HandlerFunc {
 		if !sarBindJSON(c, &in) {
 			return
 		}
-		st, err := newSarGenerationUsecase(c, uc).RemoveItem(c.Request.Context(), id, in.Version, core.Path(in.Item))
+		st, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().RemoveItem(c.Request.Context(), id, in.Version, core.Path(in.Item))
 		sarState(c, http.StatusOK, st, err)
 	}
 }
@@ -295,7 +294,7 @@ func handleMarkSarReviewed(uc usecases.Usecases) gin.HandlerFunc {
 		if !sarBindJSON(c, &in) {
 			return
 		}
-		st, err := newSarGenerationUsecase(c, uc).MarkReviewed(c.Request.Context(), id, in.Version, dto.AdaptSarPaths(in.Paths))
+		st, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().MarkReviewed(c.Request.Context(), id, in.Version, dto.AdaptSarPaths(in.Paths))
 		sarState(c, http.StatusOK, st, err)
 	}
 }
@@ -310,7 +309,7 @@ func handleExportSarDeclaration(uc usecases.Usecases) gin.HandlerFunc {
 		if !sarBindJSON(c, &in) {
 			return
 		}
-		e, err := newSarGenerationUsecase(c, uc).Export(c.Request.Context(), id, in.Version)
+		e, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().Export(c.Request.Context(), id, in.Version)
 		if presentSarError(c, err) {
 			return
 		}
@@ -324,7 +323,7 @@ func handleListSarExports(uc usecases.Usecases) gin.HandlerFunc {
 		if !ok {
 			return
 		}
-		es, err := newSarGenerationUsecase(c, uc).ListExports(c.Request.Context(), id)
+		es, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().ListExports(c.Request.Context(), id)
 		if presentSarError(c, err) {
 			return
 		}
@@ -342,7 +341,7 @@ func handleDownloadSarExport(uc usecases.Usecases) gin.HandlerFunc {
 		if !ok {
 			return
 		}
-		blob, err := newSarGenerationUsecase(c, uc).DownloadExport(c.Request.Context(), id, exportId)
+		blob, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().DownloadExport(c.Request.Context(), id, exportId)
 		if presentSarError(c, err) {
 			return
 		}
@@ -366,7 +365,7 @@ func handleUpdateSarAnalysis(uc usecases.Usecases) gin.HandlerFunc {
 		if !sarBindJSON(c, &in) {
 			return
 		}
-		st, err := newSarGenerationUsecase(c, uc).UpdateAnalysis(c.Request.Context(), id, in.Version, in.Analysis, in.ExtraInfo)
+		st, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().UpdateAnalysis(c.Request.Context(), id, in.Version, in.Analysis, in.ExtraInfo)
 		sarState(c, http.StatusOK, st, err)
 	}
 }
@@ -377,7 +376,7 @@ func handleListSarCandidates(uc usecases.Usecases) gin.HandlerFunc {
 		if !ok {
 			return
 		}
-		cs, err := newSarGenerationUsecase(c, uc).ListCandidates(c.Request.Context(), id)
+		cs, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().ListCandidates(c.Request.Context(), id)
 		if presentSarError(c, err) {
 			return
 		}
@@ -410,7 +409,7 @@ func handleNavigateSar(uc usecases.Usecases) gin.HandlerFunc {
 		if raw := c.Query("cursor"); raw != "" {
 			cursor = &raw
 		}
-		objs, next, err := newSarGenerationUsecase(c, uc).Navigate(c.Request.Context(), id,
+		objs, next, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().Navigate(c.Request.Context(), id,
 			core.ObjectRef{Table: table, ObjectID: objectId}, link, cursor, limit)
 		if presentSarError(c, err) {
 			return
@@ -425,7 +424,7 @@ func handleGetSarSelection(uc usecases.Usecases) gin.HandlerFunc {
 		if !ok {
 			return
 		}
-		objs, err := newSarGenerationUsecase(c, uc).GetSelection(c.Request.Context(), id)
+		objs, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().GetSelection(c.Request.Context(), id)
 		if presentSarError(c, err) {
 			return
 		}
@@ -443,7 +442,7 @@ func handleUpdateSarSelection(uc usecases.Usecases) gin.HandlerFunc {
 		if !sarBindJSON(c, &in) {
 			return
 		}
-		st, err := newSarGenerationUsecase(c, uc).UpdateSelection(c.Request.Context(), id, in.Version,
+		st, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().UpdateSelection(c.Request.Context(), id, in.Version,
 			adaptSarSelectionAdds(in.Add), dto.AdaptSarSelectionRemovals(in.Remove))
 		sarState(c, http.StatusOK, st, err)
 	}
