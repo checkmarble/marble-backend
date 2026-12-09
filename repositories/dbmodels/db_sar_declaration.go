@@ -25,9 +25,12 @@ type DBSarDeclaration struct {
 	Version        int             `db:"version"`
 	Analysis       string          `db:"analysis"`
 	ExtraInfo      string          `db:"extra_info"`
-	CreatedBy      *uuid.UUID      `db:"created_by"`
-	CreatedAt      time.Time       `db:"created_at"`
-	UpdatedAt      time.Time       `db:"updated_at"`
+	NarrativeDraft string          `db:"narrative_draft"`
+	// NarrativeDraftedAt is null until the Case Agent drafted a narrative.
+	NarrativeDraftedAt *time.Time `db:"narrative_drafted_at"`
+	CreatedBy          *uuid.UUID `db:"created_by"`
+	CreatedAt          time.Time  `db:"created_at"`
+	UpdatedAt          time.Time  `db:"updated_at"`
 }
 
 var SarDeclarationColumns = utils.ColumnList[DBSarDeclaration]()
@@ -42,9 +45,10 @@ func AdaptSarDeclaration(db DBSarDeclaration) (models.SarDeclaration, error) {
 		Version:        db.Version,
 		Analysis:       db.Analysis,
 		ExtraInfo:      db.ExtraInfo,
-		CreatedBy:      db.CreatedBy,
-		CreatedAt:      db.CreatedAt,
-		UpdatedAt:      db.UpdatedAt,
+		NarrativeDraft: db.NarrativeDraft, NarrativeDraftedAt: db.NarrativeDraftedAt,
+		CreatedBy: db.CreatedBy,
+		CreatedAt: db.CreatedAt,
+		UpdatedAt: db.UpdatedAt,
 	}, nil
 }
 

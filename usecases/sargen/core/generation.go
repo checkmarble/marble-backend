@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/invopop/jsonschema"
@@ -19,6 +20,27 @@ const (
 // TaskKindReview is the task kind that never writes the document: its
 // Findings replace the open review findings of the declaration.
 const TaskKindReview = "review"
+
+// TaskKindNarrative is the engine-known task kind that drafts the narrative of
+// the SAR from the case when the analyst wrote no analysis. Its structured
+// output is `{"narrative": "<text>"}`: the engine stores it on the declaration
+// (SarDeclaration.NarrativeDraft), the Format applies it to the document
+// (ApplyStructured). A Format plans it first, before the steps that read the
+// analyst's text.
+const TaskKindNarrative = "narrative"
+
+// NarrativeOf returns the narrative of the structured output of a narrative
+// task; ok is false when it is not valid or empty.
+func NarrativeOf(raw json.RawMessage) (narrative string, ok bool) {
+	var out struct {
+		Narrative string `json:"narrative"`
+	}
+	if json.Unmarshal(raw, &out) != nil {
+		return "", false
+	}
+	out.Narrative = strings.TrimSpace(out.Narrative)
+	return out.Narrative, out.Narrative != ""
+}
 
 // TaskKindCompute is the engine-known task kind that derives backend-computed
 // fields (Format.Compute). The orchestrator runs it without the TaskRunner. A

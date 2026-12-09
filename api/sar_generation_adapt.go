@@ -16,7 +16,9 @@ func adaptSarDeclarationDto(st sargen.DeclarationState) dto.SarDeclarationDto {
 	out := dto.SarDeclarationDto{
 		Id: d.Id, CaseId: d.CaseId, FormatKey: d.FormatKey,
 		Version: d.Version, Analysis: d.Analysis, ExtraInfo: d.ExtraInfo,
-		ExportsCount: st.ExportsCount, LastExportAt: st.LastExportAt, ActiveJobId: st.ActiveJobId,
+		NarrativeDraft: d.NarrativeDraft, NarrativeDraftedAt: d.NarrativeDraftedAt,
+		ContextTruncated: st.ContextTruncated,
+		ExportsCount:     st.ExportsCount, LastExportAt: st.LastExportAt, ActiveJobId: st.ActiveJobId,
 		SelectionFrozen: st.SelectionFrozen,
 		Document:        dto.AdaptSarDocumentDto(st.Doc),
 		Issues:          pure_utils.Map(st.Issues, dto.AdaptSarIssueDto),
@@ -48,7 +50,7 @@ func adaptSarDeclarationDto(st sargen.DeclarationState) dto.SarDeclarationDto {
 func adaptSarCandidateDto(c sargen.Candidate) dto.SarCandidateDto {
 	return dto.SarCandidateDto{
 		Table: c.Ref.Table, ObjectId: c.Ref.ObjectID, Reason: c.Reason, Data: c.Data, Selected: c.Selected,
-		AutoAdded: c.AutoAdded, ReachedFrom: dto.AdaptSarReachedFromDto(c.ReachedFrom),
+		ContextOnly: c.AutoAdded, ReachedFrom: dto.AdaptSarReachedFromDto(c.ReachedFrom),
 		Links: pure_utils.Map(c.Links, func(l sargen.LinkOption) dto.SarLinkOptionDto {
 			return dto.SarLinkOptionDto{Name: l.Name, Kind: l.Kind, TargetTable: l.TargetTable}
 		}),

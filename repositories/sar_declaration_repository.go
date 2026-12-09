@@ -98,6 +98,22 @@ func (repo *MarbleDbRepository) UpdateSarDeclarationDocument(
 	return *newVersion, nil
 }
 
+// UpdateSarDeclarationNarrative stores the narrative the Case Agent drafted. It
+// does not change the document version (the document write that goes with it
+// does).
+func (repo *MarbleDbRepository) UpdateSarDeclarationNarrative(
+	ctx context.Context, exec Executor, id uuid.UUID, narrative string,
+) error {
+	if err := validateMarbleDbExecutor(exec); err != nil {
+		return err
+	}
+	return ExecBuilder(ctx, exec, NewQueryBuilder().
+		Update(dbmodels.TABLE_SAR_DECLARATIONS).
+		Set("narrative_draft", narrative).
+		Set("narrative_drafted_at", squirrel.Expr("now()")).
+		Where("id = ?", id))
+}
+
 func (repo *MarbleDbRepository) GetSarOrgFormatSettings(
 	ctx context.Context, exec Executor, orgId uuid.UUID, family string,
 ) (*models.SarOrgFormatSettings, error) {

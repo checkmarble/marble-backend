@@ -173,6 +173,22 @@ func handleGetSarFormatSpec(_ usecases.Usecases) gin.HandlerFunc {
 	}
 }
 
+func handleGetSarFormatSchema(_ usecases.Usecases) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		key, err := core.ParseFormatKey(c.Param("format_key"))
+		var f core.Format
+		ok := false
+		if err == nil {
+			f, ok = formats.Get(key)
+		}
+		if !ok {
+			presentSarError(c, models.NewSarError(models.NotFoundError, models.SarCodeUnknownFormat, "unknown format"))
+			return
+		}
+		c.JSON(http.StatusOK, core.BuildSchema(f.Spec()))
+	}
+}
+
 func handleGetSarOrgSettings(uc usecases.Usecases) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		s, issues, err := newSarGenerationUsecase(c, uc).GetOrgSettings(c.Request.Context(), c.Param("family"))
@@ -454,6 +470,40 @@ func handleUpdateSarSelection(uc usecases.Usecases) gin.HandlerFunc {
 		st, err := newSarGenerationUsecase(c, uc).UpdateSelection(c.Request.Context(), id, in.Version,
 			adaptSarSelectionAdds(in.Add), dto.AdaptSarSelectionRemovals(in.Remove))
 		sarState(c, http.StatusOK, st, err)
+	}
+}
+
+func handleGetSarDataModelMappings(uc usecases.Usecases) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		tables, err := newSarGenerationUsecase(c, uc).GetDataModelMappings(c.Request.Context())
+		if presentSarError(c, err) {
+			return
+		}
+		c.JSON(http.StatusOK, adaptSarMappingsDto(tables))
+	}
+}
+
+func handlePutSarDataModelMappings(uc usecases.Usecases) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var body dto.SarMappingsDto
+		if !sarBindJSON(c, &body) {
+			return
+		}
+		tables, err := newSarGenerationUsecase(c, uc).PutDataModelMappings(c.Request.Context(), adaptSarMappingsInput(body))
+		if presentSarError(c, err) {
+			return
+		}
+		c.JSON(http.StatusOK, adaptSarMappingsDto(tables))
+	}
+}
+
+func handleDeleteSarDataModelMapping(uc usecases.Usecases) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		tables, err := newSarGenerationUsecase(c, uc).DeleteDataModelMapping(c.Request.Context(), c.Param("table"))
+		if presentSarError(c, err) {
+			return
+		}
+		c.JSON(http.StatusOK, adaptSarMappingsDto(tables))
 	}
 }
 

@@ -239,6 +239,16 @@ func (r *memRepo) UpdateSarDeclarationDocument(_ context.Context, _ repositories
 	return r.decl.Version, nil
 }
 
+// UpdateSarDeclarationNarrative stores the drafted narrative (no version bump).
+func (r *memRepo) UpdateSarDeclarationNarrative(_ context.Context, _ repositories.Executor, _ uuid.UUID, narrative string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.decl.NarrativeDraft = narrative
+	now := time.Now()
+	r.decl.NarrativeDraftedAt = &now
+	return nil
+}
+
 // ManualEdit simulates an analyst edit (version bump, origin manual).
 func (r *memRepo) ManualEdit(t *testing.T, path core.Path, value string) {
 	t.Helper()

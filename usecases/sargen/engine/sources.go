@@ -151,7 +151,7 @@ func StructuredContextFor(selection []models.SarSelectedObject, dm models.DataMo
 // analystText is what the analyst wrote: the analysis and the additional
 // information.
 func analystText(decl models.SarDeclaration) string {
-	return strings.TrimSpace(decl.Analysis + "\n" + decl.ExtraInfo)
+	return strings.TrimSpace(decl.AnalystText() + "\n" + decl.ExtraInfo)
 }
 
 // sourcesOutsideSelection lists the ObjectRefs that a structured output added to

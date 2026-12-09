@@ -45,6 +45,7 @@ type fakeSarGenerationUsecase struct {
 	Candidates   []sargen.Candidate
 	NextCursor   *string
 	Selection    []models.SarSelectedObject
+	Mappings     []sargen.MappingTable   // the data-model mapping methods
 	Job          models.SarGenerationJob // StartGeneration, ResumeJob, StartReview
 	JobState     sargen.JobState
 	Questions    []sargen.Question
@@ -194,6 +195,27 @@ func (f *fakeSarGenerationUsecase) UpdateSelection(_ context.Context, id uuid.UU
 		return sargen.DeclarationState{}, err
 	}
 	return f.State, nil
+}
+
+func (f *fakeSarGenerationUsecase) GetDataModelMappings(_ context.Context) ([]sargen.MappingTable, error) {
+	if err := f.rec("GetDataModelMappings"); err != nil {
+		return nil, err
+	}
+	return f.Mappings, nil
+}
+
+func (f *fakeSarGenerationUsecase) PutDataModelMappings(_ context.Context, tables []sargen.MappingTable) ([]sargen.MappingTable, error) {
+	if err := f.rec("PutDataModelMappings", tables); err != nil {
+		return nil, err
+	}
+	return f.Mappings, nil
+}
+
+func (f *fakeSarGenerationUsecase) DeleteDataModelMapping(_ context.Context, table string) ([]sargen.MappingTable, error) {
+	if err := f.rec("DeleteDataModelMapping", table); err != nil {
+		return nil, err
+	}
+	return f.Mappings, nil
 }
 
 func (f *fakeSarGenerationUsecase) StartGeneration(_ context.Context, id uuid.UUID) (models.SarGenerationJob, error) {

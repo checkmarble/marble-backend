@@ -20,12 +20,10 @@ import (
 )
 
 // Paths and issue codes of the generation preconditions. The paths are not
-// document paths: the front maps analysis and selection to its own areas; a
-// setting issue carries the settings path itself.
+// document paths: the front maps selection to its own area; a setting issue
+// carries the settings path itself.
 const (
-	PreconditionAnalysisPath       core.Path = "analysis"
 	PreconditionSelectionPath      core.Path = "selection"
-	CodePreconditionAnalysisEmpty            = "analysis_empty"
 	CodePreconditionSelectionEmpty           = "selection_empty"
 	CodePreconditionSettingMissing           = "setting_missing"
 	CodePreconditionSettingInvalid           = "setting_invalid"
@@ -152,7 +150,8 @@ type JobState struct {
 //   - same AI access check as the case review (AiAccessChecker; ForbiddenError);
 //   - 409 ErrAlreadyGenerated when a `generate` job is already done (no
 //     regeneration in V1); 409 models.ErrSarJobAlreadyActive when one is active;
-//   - 400 when declaration.Analysis is empty or the selection is empty;
+//   - 400 when the selection is empty (an empty analysis is fine: the Case Agent
+//     drafts the narrative);
 //   - 400 "incomplete organization settings" listing the missing or
 //     invalid paths when requiredSettingPaths(format, stored values) are not all
 //     present and valid (see requiredSettingPaths for the exact rule); no job is
@@ -249,21 +248,15 @@ func (uc *Usecase) StartGeneration(ctx context.Context, id uuid.UUID) (models.Sa
 }
 
 // checkGenerationPreconditions applies, under the declaration lock, what a
-// generation needs: a non-empty analysis, a non-empty selection and complete,
-// valid organization settings. StartGeneration and ResumeJob (generate jobs)
+// generation needs: a non-empty selection and complete, valid organization
+// settings. StartGeneration and ResumeJob (generate jobs)
 // share it. It returns the format, its spec and the settings values.
 func (uc *Usecase) checkGenerationPreconditions(ctx context.Context, tx repositories.Transaction,
 	locked models.SarDeclaration,
 ) (core.Format, *core.Spec, map[string]string, error) {
 	// Every failed precondition is reported at once, as issues the front maps
-	// (analysis, selection, one per missing or invalid setting path).
+	// (selection, one per missing or invalid setting path).
 	var issues []core.Issue
-	if strings.TrimSpace(locked.Analysis) == "" {
-		issues = append(issues, core.Issue{
-			Path: PreconditionAnalysisPath, Code: CodePreconditionAnalysisEmpty, Severity: core.SeverityBlocking,
-			Message: "the analysis is empty: fill it in before generating",
-		})
-	}
 	selection, err := uc.selectionRepo.ListSarSelection(ctx, tx, locked.Id)
 	if err != nil {
 		return nil, nil, nil, err
@@ -678,8 +671,6 @@ func preconditionMessage(issues []core.Issue) string {
 	settings := 0
 	for _, i := range issues {
 		switch i.Code {
-		case CodePreconditionAnalysisEmpty:
-			parts = append(parts, "the analysis is empty")
 		case CodePreconditionSelectionEmpty:
 			parts = append(parts, "the selection is empty")
 		default:

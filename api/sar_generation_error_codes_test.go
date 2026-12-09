@@ -112,11 +112,9 @@ func TestSarErrorCodes_OtherRefusals(t *testing.T) {
 	}
 }
 
-// Generation preconditions are refused at once, as issues of three kinds.
+// Generation preconditions are refused at once, as issues of two kinds.
 func TestSarErrorCodes_GenerationPreconditions(t *testing.T) {
 	issues := []core.Issue{
-		{Path: sargen.PreconditionAnalysisPath, Code: sargen.CodePreconditionAnalysisEmpty, Severity: core.SeverityBlocking,
-			Message: "the analysis is empty: fill it in before generating"},
 		{Path: sargen.PreconditionSelectionPath, Code: sargen.CodePreconditionSelectionEmpty, Severity: core.SeverityBlocking,
 			Message: "the selection is empty: select objects before generating"},
 		{Path: "organisme.libelle", Code: sargen.CodePreconditionSettingMissing, Severity: core.SeverityBlocking,
@@ -137,12 +135,12 @@ func TestSarErrorCodes_GenerationPreconditions(t *testing.T) {
 			body := sarHTTPDecode(t, w)
 			assert.Equal(t, "sar_generation_preconditions", body["error_code"])
 			got := body["details"].(map[string]any)["issues"].([]any)
-			require.Len(t, got, 3)
+			require.Len(t, got, 2)
 			var paths []any
 			for _, i := range got {
 				paths = append(paths, i.(map[string]any)["path"])
 			}
-			assert.Equal(t, []any{"analysis", "selection", "organisme.libelle"}, paths)
+			assert.Equal(t, []any{"selection", "organisme.libelle"}, paths)
 		})
 	}
 }

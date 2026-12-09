@@ -41,6 +41,7 @@ type fakes struct {
 	Ingested     *fakeIngested
 	CaseEntities *fakeCaseEntities
 	Selection    *fakeSelectionRepo
+	Mappings     *fakeMappingsRepo
 	DataModel    *fakeDataModel
 
 	// Generation jobs, tasks, questions; the enqueuer and the AI access check
@@ -80,6 +81,7 @@ func newTestUsecase(t *testing.T) (*Usecase, *fakes) {
 	f.Ingested.model = f.DataModel
 	f.CaseEntities = &fakeCaseEntities{CaseId: f.CaseId.String(), ingested: f.Ingested}
 	f.Selection = &fakeSelectionRepo{}
+	f.Mappings = &fakeMappingsRepo{}
 	f.Clock = &fakeClock{t: time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)}
 	f.Gen = newFakeGenRepo(f.Clock.Now)
 	f.Enqueuer = &fakeEnqueuer{}
@@ -96,6 +98,7 @@ func newTestUsecase(t *testing.T) (*Usecase, *fakes) {
 		BlobRepository:      f.Blobs,
 		BucketUrl:           "mem://bucket",
 		SelectionRepo:       f.Selection,
+		MappingsRepo:        f.Mappings,
 		DecisionReader:      f.Decisions,
 		CaseEntityLister:    f.CaseEntities,
 		CaseEntityObjects:   f.CaseEntities,
@@ -248,6 +251,19 @@ func (r *fakeRepo) UpdateSarDeclarationDocument(_ context.Context, _ repositorie
 	d.UpdatedAt = time.Now()
 	r.Declarations[id] = d
 	return d.Version, nil
+}
+
+func (r *fakeRepo) UpdateSarDeclarationNarrative(_ context.Context, _ repositories.Executor, id uuid.UUID, narrative string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	d, ok := r.Declarations[id]
+	if !ok {
+		return models.NotFoundError
+	}
+	now := time.Now()
+	d.NarrativeDraft, d.NarrativeDraftedAt = narrative, &now
+	r.Declarations[id] = d
+	return nil
 }
 
 func settingsKey(orgId uuid.UUID, family string) string { return orgId.String() + "/" + family }

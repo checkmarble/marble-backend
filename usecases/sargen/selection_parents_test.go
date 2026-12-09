@@ -102,7 +102,7 @@ func countAuto(f *fakes) int {
 	return n
 }
 
-func TestAutoParents_OnlyDirectParentsAreAdded(t *testing.T) {
+func TestAutoParents_ContextGoesThreeLinksAway(t *testing.T) {
 	uc, f, declId := selSetup(t)
 	parentsModel(f)
 	putChain(f)
@@ -110,12 +110,16 @@ func TestAutoParents_OnlyDirectParentsAreAdded(t *testing.T) {
 
 	_, err := uc.UpdateSelection(f.Ctx, declId, 1, []SelectionAdd{{Ref: selRef("transactions", "t1")}}, nil)
 	require.NoError(t, err)
-	assert.Equal(t, map[string]bool{"transactions/t1": false, "accounts/a1": true}, selectedTables(f),
-		"the account is a direct parent; its holder is the analyst's choice")
+	assert.Equal(t, map[string]bool{"transactions/t1": false, "accounts/a1": true, "persons/p1": true, "companies/c1": true}, selectedTables(f),
+		"the account, its holder and the holder's company are within three links; the group is not")
 	a := rowsByKey(f)["accounts/a1"]
 	assert.Equal(t, models.SarOriginKindIngested, a.Origin)
 	require.NotNil(t, a.ReachedFrom)
 	assert.Equal(t, models.SarReachedFrom{TableName: "transactions", ObjectId: "t1", Link: "accounts"}, *a.ReachedFrom)
+	c := rowsByKey(f)["companies/c1"]
+	require.NotNil(t, c.ReachedFrom)
+	assert.Equal(t, models.SarReachedFrom{TableName: "persons", ObjectId: "p1", Link: "companies"}, *c.ReachedFrom,
+		"reached from the object just before it")
 }
 
 func TestAutoParents_TableWithoutSemanticsIsAdded(t *testing.T) {
@@ -129,10 +133,11 @@ func TestAutoParents_TableWithoutSemanticsIsAdded(t *testing.T) {
 
 	_, err := uc.UpdateSelection(f.Ctx, declId, 1, []SelectionAdd{{Ref: selRef("transactions", "t1")}}, nil)
 	require.NoError(t, err)
-	assert.Equal(t, map[string]bool{"transactions/t1": false, "accounts/a1": true}, selectedTables(f))
+	assert.Equal(t, false, selectedTables(f)["transactions/t1"])
+	assert.Equal(t, true, selectedTables(f)["accounts/a1"])
 }
 
-func TestAutoParents_ToManyLinksNeverFollowed(t *testing.T) {
+func TestAutoParents_ToManyChildrenAreContext(t *testing.T) {
 	uc, f, declId := selSetup(t)
 	selDataModel(f)
 	f.Ingested.Put("accounts", "a1", map[string]any{"object_id": "a1"}, time.Now())
@@ -141,10 +146,12 @@ func TestAutoParents_ToManyLinksNeverFollowed(t *testing.T) {
 
 	_, err := uc.UpdateSelection(f.Ctx, declId, 1, []SelectionAdd{{Ref: selRef("accounts", "a1")}}, nil)
 	require.NoError(t, err)
-	assert.Equal(t, map[string]bool{"accounts/a1": false}, selectedTables(f))
+	assert.Equal(t, map[string]bool{"accounts/a1": false, "transactions/t2": true}, selectedTables(f),
+		"the children of a to-many link are context too")
+	require.NotNil(t, rowsByKey(f)["transactions/t2"].ReachedFrom)
 }
 
-func TestAutoParents_AutoAddedParentsDoNotBringTheirOwnParents(t *testing.T) {
+func TestAutoParents_ContextBringsItsOwnNeighboursAndCyclesDieWithTheirSeed(t *testing.T) {
 	uc, f, declId := selSetup(t)
 	parentsModel(f)
 	// companies point back to persons: persons <-> companies.
@@ -159,8 +166,8 @@ func TestAutoParents_AutoAddedParentsDoNotBringTheirOwnParents(t *testing.T) {
 
 	st, err := uc.UpdateSelection(f.Ctx, declId, 1, []SelectionAdd{{Ref: selRef("persons", "p1")}}, nil)
 	require.NoError(t, err)
-	assert.Equal(t, map[string]bool{"persons/p1": false, "companies/c1": true}, selectedTables(f),
-		"the company's own parents (group) are not followed")
+	assert.Equal(t, map[string]bool{"persons/p1": false, "companies/c1": true, "groups/g1": true}, selectedTables(f),
+		"the company's own parent (group) is context too; the cycle back to the person is not added twice")
 	_, err = uc.UpdateSelection(f.Ctx, declId, st.Declaration.Version, nil, []core.ObjectRef{selRef("persons", "p1")})
 	require.NoError(t, err)
 	assert.Empty(t, f.Selection.Rows, "a cycle never keeps itself alive")
@@ -184,6 +191,52 @@ func TestAutoParents_CapOfFifty(t *testing.T) {
 	// deterministic: the 50 first accounts by id
 	assert.Contains(t, selectedTables(f), "accounts/a49")
 	assert.NotContains(t, selectedTables(f), "accounts/a50")
+}
+
+// The response says when the cap left objects out.
+func TestContext_TruncationIsReported(t *testing.T) {
+	uc, f, declId := selSetup(t)
+	parentsModel(f)
+	now := time.Now()
+	var adds []SelectionAdd
+	for i := 0; i < 60; i++ {
+		acc, id := fmt.Sprintf("a%02d", i), fmt.Sprintf("t%02d", i)
+		f.Ingested.Put("accounts", acc, map[string]any{"object_id": acc}, now)
+		addTrigger(f, id, acc)
+		adds = append(adds, SelectionAdd{Ref: selRef("transactions", id)})
+	}
+	st, err := uc.UpdateSelection(f.Ctx, declId, 1, adds[:10], nil)
+	require.NoError(t, err)
+	assert.False(t, st.ContextTruncated, "10 accounts fit")
+
+	st, err = uc.UpdateSelection(f.Ctx, declId, st.Declaration.Version, adds[10:], nil)
+	require.NoError(t, err)
+	assert.True(t, st.ContextTruncated, "60 accounts do not fit in 50")
+	assert.Equal(t, maxAutoAddedPerDeclaration, countAuto(f))
+
+	// Nothing changes, the response still says so.
+	st, err = uc.UpdateSelection(f.Ctx, declId, st.Declaration.Version, adds[:1], nil)
+	require.NoError(t, err)
+	assert.True(t, st.ContextTruncated)
+}
+
+// A to-many link brings its first children only: a customer with thousands of
+// transactions does not fill the context on its own.
+func TestContext_ChildrenPerLinkAreBounded(t *testing.T) {
+	uc, f, declId := selSetup(t)
+	selDataModel(f)
+	now := time.Now()
+	f.Ingested.Put("accounts", "a1", map[string]any{"object_id": "a1"}, now)
+	for i := 0; i < maxChildrenPerLink+5; i++ {
+		id := fmt.Sprintf("t%02d", i)
+		f.Ingested.Put("transactions", id, map[string]any{"object_id": id, "account_id": "a1"}, now)
+	}
+	f.Decisions.Add(f.OrgId, "accounts", map[string]any{"object_id": "a1"}, now)
+
+	st, err := uc.UpdateSelection(f.Ctx, declId, 1, []SelectionAdd{{Ref: selRef("accounts", "a1")}}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, maxChildrenPerLink, countAuto(f))
+	assert.False(t, st.ContextTruncated, "a bounded link is not the cap")
 }
 
 // At the cap, the slot freed by a removal goes to the parent of the analyst row
@@ -270,17 +323,17 @@ func TestAutoParents_ExplicitAdditionClearsMarkerAndExclusion(t *testing.T) {
 
 	st, err := uc.UpdateSelection(f.Ctx, declId, 1, []SelectionAdd{{Ref: selRef("transactions", "t1")}}, nil)
 	require.NoError(t, err)
-	// Adding the auto-added account explicitly: an analyst choice now, whose
-	// own direct parent (the holder) joins.
+	// Adding the context-only account explicitly (moving it into the report): an
+	// analyst choice now, whose own neighbours are followed from it.
 	st, err = uc.UpdateSelection(f.Ctx, declId, st.Declaration.Version, []SelectionAdd{{Ref: selRef("accounts", "a1")}}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, 3, st.Declaration.Version)
-	assert.Equal(t, map[string]bool{"transactions/t1": false, "accounts/a1": false, "persons/p1": true}, selectedTables(f))
+	assert.Equal(t, map[string]bool{"transactions/t1": false, "accounts/a1": false, "persons/p1": true, "companies/c1": true, "groups/g1": true}, selectedTables(f))
 
 	// It survives the removal of the transaction it was reached from.
 	st, err = uc.UpdateSelection(f.Ctx, declId, st.Declaration.Version, nil, []core.ObjectRef{selRef("transactions", "t1")})
 	require.NoError(t, err)
-	assert.Equal(t, map[string]bool{"accounts/a1": false, "persons/p1": true}, selectedTables(f))
+	assert.Equal(t, map[string]bool{"accounts/a1": false, "persons/p1": true, "companies/c1": true, "groups/g1": true}, selectedTables(f))
 
 	// The analyst removes the auto-added holder, then selects it again by
 	// navigating from the account: the exclusion is cleared.
@@ -291,7 +344,7 @@ func TestAutoParents_ExplicitAdditionClearsMarkerAndExclusion(t *testing.T) {
 		[]SelectionAdd{{Ref: selRef("persons", "p1"), ReachedFrom: &models.SarReachedFrom{TableName: "accounts", ObjectId: "a1", Link: "persons"}}}, nil)
 	require.NoError(t, err)
 	assert.NotContains(t, exclusionTables(f), "persons/p1")
-	assert.Equal(t, map[string]bool{"accounts/a1": false, "persons/p1": false, "companies/c1": true}, selectedTables(f))
+	assert.Equal(t, map[string]bool{"accounts/a1": false, "persons/p1": false, "companies/c1": true, "groups/g1": true}, selectedTables(f))
 }
 
 func TestAutoParents_ParentLeftWhileAnotherChildLeadsToIt(t *testing.T) {
@@ -380,13 +433,14 @@ func TestAutoParents_CandidateExposesMarkerAndPath(t *testing.T) {
 	require.NotNil(t, objs[0].ReachedFrom)
 	assert.Equal(t, "t1", objs[0].ReachedFrom.ObjectId)
 
-	// The analyst goes further from the auto-added account: navigating from it
-	// is allowed, it is selected.
+	// The holder is context too (two links away), and navigating from a
+	// context-only account is allowed.
 	objs, _, err = uc.Navigate(f.Ctx, declId, selRef("accounts", "a1"), "persons", nil, 10)
 	require.NoError(t, err)
 	require.Len(t, objs, 1)
 	assert.Equal(t, selRef("persons", "p1"), objs[0].Ref)
-	assert.False(t, objs[0].Selected)
+	assert.True(t, objs[0].Selected)
+	assert.True(t, objs[0].AutoAdded)
 
 	cands, err := uc.ListCandidates(f.Ctx, declId)
 	require.NoError(t, err)

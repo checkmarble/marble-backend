@@ -11,6 +11,7 @@ import (
 func addSarGenerationRoutes(router gin.IRoutes, tom gin.HandlerFunc, uc usecases.Usecases) {
 	router.GET("/sar-formats", tom, handleListSarFormats(uc))
 	router.GET("/sar-formats/:format_key/spec", tom, handleGetSarFormatSpec(uc))
+	router.GET("/sar-formats/:format_key/schema", tom, handleGetSarFormatSchema(uc))
 	router.GET("/sar-format-settings/:family", tom, handleGetSarOrgSettings(uc))
 	router.PUT("/sar-format-settings/:family", tom, handlePutSarOrgSettings(uc))
 	router.POST("/cases/:case_id/sar-declarations", tom, handleCreateSarDeclaration(uc))
@@ -28,6 +29,9 @@ func addSarGenerationRoutes(router gin.IRoutes, tom gin.HandlerFunc, uc usecases
 	router.GET("/sar-declarations/:id/navigate", tom, handleNavigateSar(uc))
 	router.GET("/sar-declarations/:id/selection", tom, handleGetSarSelection(uc))
 	router.PATCH("/sar-declarations/:id/selection", tom, handleUpdateSarSelection(uc))
+	router.GET("/sar-data-model-mappings", tom, handleGetSarDataModelMappings(uc))
+	router.PUT("/sar-data-model-mappings", tom, handlePutSarDataModelMappings(uc))
+	router.DELETE("/sar-data-model-mappings/:table", tom, handleDeleteSarDataModelMapping(uc))
 	router.POST("/sar-declarations/:id/generate", tom, handleGenerateSar(uc))
 	router.GET("/sar-generation-jobs/:job_id", tom, handleGetSarJob(uc))
 	router.POST("/sar-generation-jobs/:job_id/resume", tom, handleResumeSarJob(uc))

@@ -223,7 +223,8 @@ func TestCleanUnderstanding_RefusesUnreadableOrOversized(t *testing.T) {
 }
 
 func TestUnderstandingSchema_IsStrictAndInTheSpec(t *testing.T) {
-	specs := planFormat(t).Plan(core.PlanState{JobKind: string(models.SarJobKindGenerate), Doc: core.NewDocument()})
+	specs := planFormat(t).Plan(core.PlanState{JobKind: string(models.SarJobKindGenerate), Doc: core.NewDocument(),
+		Declaration: models.SarDeclaration{Analysis: "Analyse du soupçon."}})
 	require.Len(t, specs, 1)
 	s := specs[0]
 	assert.Equal(t, stepUnderstanding, s.Kind)
