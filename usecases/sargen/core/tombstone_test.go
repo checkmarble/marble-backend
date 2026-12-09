@@ -58,7 +58,7 @@ func TestTombstone_ReadsAsAbsent(t *testing.T) {
 	assert.Equal(t, core.CodeNotFound, issues[0].Code)
 
 	var buf bytes.Buffer
-	_ = core.WriteXML(spec, doc, "ds", &buf)
+	require.NoError(t, core.WriteXML(spec, doc, "ds", &buf))
 	assert.NotContains(t, buf.String(), "lieuNaissance")
 
 	clone := doc.Clone()

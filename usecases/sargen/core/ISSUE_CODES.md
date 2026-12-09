@@ -74,7 +74,7 @@ A write (a generation fill, a manual edit, an option chosen by the analyst) is c
 | `dangling_ref` | reference to an item that does not exist | `value` |
 | `not_writable_by_llm` | the LLM writes a field it may not fill (setting, computed, analyst text) | none |
 | `origin_not_allowed` | an organization setting written by an origin other than org_setting or manual, or the org_setting origin on a field that is not a setting | `origin` |
-| `missing_source` | a copied value cites no source | none |
+| `missing_source` | the LLM writes a copied field without citing a source (the unknown code of a list needs none) | none |
 | `missing_justification` | a judgment has no justification or confidence | none |
 | `source_out_of_scope` | the cited source is outside the objects allowed for the field | none |
 
