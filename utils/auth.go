@@ -42,7 +42,8 @@ func identityAttr(identity models.Identity) (attr slog.Attr, ok bool) {
 }
 
 type tokenAndKeyValidator interface {
-	ValidateTokenOrKey(ctx context.Context, marbleToken, apiKey string, clientIp net.IP) (models.Credentials, error)
+	ValidateTokenOrKey(ctx context.Context, marbleToken, apiKey string,
+		clientIp net.IP, allowInactiveRoleBindings bool) (models.Credentials, error)
 }
 
 type Authentication struct {
@@ -51,6 +52,14 @@ type Authentication struct {
 }
 
 func (a *Authentication) AuthedBy(methods ...AuthType) gin.HandlerFunc {
+	return a.authedBy(false, methods)
+}
+
+func (a *Authentication) AuthedByAllowingInactiveBindings(methods ...AuthType) gin.HandlerFunc {
+	return a.authedBy(true, methods)
+}
+
+func (a *Authentication) authedBy(allowInactiveRoleBindings bool, methods []AuthType) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		// If the middleware is executing, but no route was matched, we
 		// short-circuit with a 404.
@@ -107,7 +116,8 @@ func (a *Authentication) AuthedBy(methods ...AuthType) gin.HandlerFunc {
 			return
 		}
 
-		credentials, err := a.validator.ValidateTokenOrKey(ctx, jwtToken, key, ClientIpFromRequest(c.Request))
+		credentials, err := a.validator.ValidateTokenOrKey(ctx, jwtToken, key,
+			ClientIpFromRequest(c.Request), allowInactiveRoleBindings)
 		if err != nil {
 			if errors.Is(err, models.NotFoundError) ||
 				errors.Is(err, models.UnAuthorizedError) {

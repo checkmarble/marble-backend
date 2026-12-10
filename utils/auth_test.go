@@ -19,8 +19,10 @@ type MockValidator struct {
 	mock.Mock
 }
 
-func (m *MockValidator) ValidateTokenOrKey(ctx context.Context, marbleToken, apiKey string, clientIp net.IP) (models.Credentials, error) {
-	args := m.Called(ctx, marbleToken, apiKey, clientIp)
+func (m *MockValidator) ValidateTokenOrKey(ctx context.Context, marbleToken, apiKey string,
+	clientIp net.IP, allowInactiveRoleBindings bool,
+) (models.Credentials, error) {
+	args := m.Called(ctx, marbleToken, apiKey, clientIp, allowInactiveRoleBindings)
 	return args.Get(0).(models.Credentials), args.Error(1)
 }
 
@@ -41,7 +43,7 @@ func TestAuthedBy(t *testing.T) {
 				r.Header.Set("X-API-Key", "test-api-key")
 			},
 			setupValidator: func(v *MockValidator) {
-				v.On("ValidateTokenOrKey", mock.Anything, "", "test-api-key", mock.Anything).
+				v.On("ValidateTokenOrKey", mock.Anything, "", "test-api-key", mock.Anything, false).
 					Return(models.Credentials{
 						ActorIdentity: models.Identity{ApiKeyName: "test"},
 						RoleBindings:  models.NativeRoleBindings([]models.Role{models.ADMIN}),
@@ -56,7 +58,7 @@ func TestAuthedBy(t *testing.T) {
 				r.Header.Set("Authorization", "Bearer test-token")
 			},
 			setupValidator: func(v *MockValidator) {
-				v.On("ValidateTokenOrKey", mock.Anything, "", "test-token", mock.Anything).
+				v.On("ValidateTokenOrKey", mock.Anything, "", "test-token", mock.Anything, false).
 					Return(models.Credentials{
 						ActorIdentity: models.Identity{Email: "test@example.com"},
 						RoleBindings:  models.NativeRoleBindings([]models.Role{models.VIEWER}),
@@ -71,7 +73,7 @@ func TestAuthedBy(t *testing.T) {
 				r.Header.Set("Authorization", "Bearer test-jwt")
 			},
 			setupValidator: func(v *MockValidator) {
-				v.On("ValidateTokenOrKey", mock.Anything, "test-jwt", "", mock.Anything).
+				v.On("ValidateTokenOrKey", mock.Anything, "test-jwt", "", mock.Anything, false).
 					Return(models.Credentials{
 						ActorIdentity: models.Identity{Email: "test@example.com"},
 						RoleBindings:  models.NativeRoleBindings([]models.Role{models.VIEWER}),
@@ -95,7 +97,7 @@ func TestAuthedBy(t *testing.T) {
 				r.Header.Set("X-API-Key", "invalid-key")
 			},
 			setupValidator: func(v *MockValidator) {
-				v.On("ValidateTokenOrKey", mock.Anything, "", "invalid-key", mock.Anything).
+				v.On("ValidateTokenOrKey", mock.Anything, "", "invalid-key", mock.Anything, false).
 					Return(models.Credentials{}, models.NotFoundError)
 			},
 			expectedStatus: http.StatusUnauthorized,
@@ -107,7 +109,7 @@ func TestAuthedBy(t *testing.T) {
 				r.Header.Set("X-API-Key", "test-api-key")
 			},
 			setupValidator: func(v *MockValidator) {
-				v.On("ValidateTokenOrKey", mock.Anything, "", "test-api-key", mock.Anything).
+				v.On("ValidateTokenOrKey", mock.Anything, "", "test-api-key", mock.Anything, false).
 					Return(models.Credentials{}, errors.Errorf("%w: no active role binding for this request", models.ForbiddenError))
 			},
 			expectedStatus: http.StatusForbidden,
@@ -137,7 +139,7 @@ func TestAuthedBy(t *testing.T) {
 				r.Header.Set("X-API-Key", "test-api-key")
 			},
 			setupValidator: func(v *MockValidator) {
-				v.On("ValidateTokenOrKey", mock.Anything, "", "test-api-key", mock.Anything).
+				v.On("ValidateTokenOrKey", mock.Anything, "", "test-api-key", mock.Anything, false).
 					Return(models.Credentials{
 						ActorIdentity: models.Identity{ApiKeyName: "test"},
 						RoleBindings:  models.NativeRoleBindings([]models.Role{models.ADMIN}),
@@ -179,7 +181,7 @@ func TestAuthedBy(t *testing.T) {
 				r.Header.Set("X-API-Key", "test-api-key")
 			},
 			setupValidator: func(v *MockValidator) {
-				v.On("ValidateTokenOrKey", mock.Anything, "", "test-api-key", mock.Anything).
+				v.On("ValidateTokenOrKey", mock.Anything, "", "test-api-key", mock.Anything, false).
 					Return(models.Credentials{
 						ActorIdentity: models.Identity{ApiKeyName: "test"},
 						RoleBindings:  models.NativeRoleBindings([]models.Role{models.ADMIN}),
@@ -195,7 +197,7 @@ func TestAuthedBy(t *testing.T) {
 				r.Header.Set("X-Real-Ip", "10.1.2.3")
 			},
 			setupValidator: func(v *MockValidator) {
-				v.On("ValidateTokenOrKey", mock.Anything, "", "test-api-key", net.ParseIP("10.1.2.3")).
+				v.On("ValidateTokenOrKey", mock.Anything, "", "test-api-key", net.ParseIP("10.1.2.3"), false).
 					Return(models.Credentials{
 						ActorIdentity: models.Identity{ApiKeyName: "test"},
 						RoleBindings:  models.NativeRoleBindings([]models.Role{models.ADMIN}),
@@ -249,6 +251,33 @@ func TestAuthedBy(t *testing.T) {
 			validator.AssertExpectations(t)
 		})
 	}
+}
+
+func TestAuthedByAllowingInactiveBindings(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	validator := new(MockValidator)
+	validator.On("ValidateTokenOrKey", mock.Anything, "test-jwt", "", mock.Anything, true).
+		Return(models.Credentials{
+			ActorIdentity: models.Identity{Email: "user@email.com"},
+			Permissions:   []models.Permission{},
+		}, nil)
+	auth := NewAuthentication(validator, "test-indexer-token")
+
+	w := httptest.NewRecorder()
+	_, engine := gin.CreateTestContext(w)
+	engine.GET("/test", auth.AuthedByAllowingInactiveBindings(FederatedBearerToken), func(c *gin.Context) {
+		_, exists := CredentialsFromCtx(c.Request.Context())
+		assert.True(t, exists, "credentials should be set in context")
+		c.Status(http.StatusOK)
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/test", nil)
+	req.Header.Set("Authorization", "Bearer test-jwt")
+	engine.ServeHTTP(w, req)
+
+	assert.Equal(t, http.StatusOK, w.Code)
+	validator.AssertExpectations(t)
 }
 
 func TestParseAuthorizationTokenHeader(t *testing.T) {

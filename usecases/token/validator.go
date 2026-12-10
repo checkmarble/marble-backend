@@ -45,10 +45,10 @@ func (v *Validator) fromAPIKey(ctx context.Context, key string, clientIp net.IP)
 	credentials.RoleBindingBundle.ClientIp = clientIp
 	credentials.RoleBindingBundle.Location = organization.Timezone()
 
-	return v.withRoleBindings(ctx, credentials, organization.TenantId)
+	return v.withRoleBindings(ctx, credentials, organization.TenantId, false)
 }
 
-func (v *Validator) fromMarbleToken(ctx context.Context, marbleToken string, clientIp net.IP) (models.Credentials, error) {
+func (v *Validator) fromMarbleToken(ctx context.Context, marbleToken string, clientIp net.IP, allowInactiveRoleBindings bool) (models.Credentials, error) {
 	credentials, err := v.validator.ValidateMarbleToken(marbleToken)
 	if err != nil {
 		return models.Credentials{}, err
@@ -72,13 +72,15 @@ func (v *Validator) fromMarbleToken(ctx context.Context, marbleToken string, cli
 		credentials.RoleBindingBundle.Location = organization.Timezone()
 	}
 
-	return v.withRoleBindings(ctx, credentials, tenantId)
+	return v.withRoleBindings(ctx, credentials, tenantId, allowInactiveRoleBindings)
 }
 
 // withRoleBindings resolves the principal's role bindings from its active
 // grants, so that grant changes apply immediately, regardless of the roles
 // that were current when a token was issued.
-func (v *Validator) withRoleBindings(ctx context.Context, credentials models.Credentials, tenantId uuid.UUID) (models.Credentials, error) {
+func (v *Validator) withRoleBindings(ctx context.Context, credentials models.Credentials,
+	tenantId uuid.UUID, allowInactiveRoleBindings bool,
+) (models.Credentials, error) {
 	var principalType, principalId string
 
 	switch {
@@ -112,7 +114,7 @@ func (v *Validator) withRoleBindings(ctx context.Context, credentials models.Cre
 	// factor, network, time windows) do not grant access to the organization.
 	// Organization access checks rely on the organization of the credentials
 	// alone, so they must not be issued without an active binding.
-	if credentials.OrganizationId != uuid.Nil &&
+	if !allowInactiveRoleBindings && credentials.OrganizationId != uuid.Nil &&
 		!slices.ContainsFunc(credentials.RoleBindings, func(binding models.RoleBinding) bool {
 			return binding.IsActive(credentials.RoleBindingBundle)
 		}) {
@@ -125,11 +127,13 @@ func (v *Validator) withRoleBindings(ctx context.Context, credentials models.Cre
 	return credentials, nil
 }
 
-func (v *Validator) ValidateTokenOrKey(ctx context.Context, marbleToken, apiKey string, clientIp net.IP) (models.Credentials, error) {
+func (v *Validator) ValidateTokenOrKey(ctx context.Context, marbleToken, apiKey string,
+	clientIp net.IP, allowInactiveRoleBindings bool,
+) (models.Credentials, error) {
 	if apiKey != "" {
 		return v.fromAPIKey(ctx, apiKey, clientIp)
 	}
-	return v.fromMarbleToken(ctx, marbleToken, clientIp)
+	return v.fromMarbleToken(ctx, marbleToken, clientIp, allowInactiveRoleBindings)
 }
 
 func NewValidator(getter keyAndOrganizationGetter, validator marbleTokenValidator) *Validator {

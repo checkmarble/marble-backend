@@ -71,7 +71,7 @@ func TestValidator_Validate_APIKey(t *testing.T) {
 			getter: mockKeyAndOrganizationGetter,
 		}
 
-		credentials, err := v.ValidateTokenOrKey(ctx, "", key, nil)
+		credentials, err := v.ValidateTokenOrKey(ctx, "", key, nil, false)
 		assert.NoError(t, err)
 		assert.Equal(t, creds, credentials)
 		mockKeyAndOrganizationGetter.AssertExpectations(t)
@@ -90,7 +90,7 @@ func TestValidator_Validate_APIKey(t *testing.T) {
 			getter: mockKeyAndOrganizationGetter,
 		}
 
-		_, err := v.ValidateTokenOrKey(ctx, "", key, nil)
+		_, err := v.ValidateTokenOrKey(ctx, "", key, nil, false)
 		assert.ErrorIs(t, err, models.UnAuthorizedError)
 		mockKeyAndOrganizationGetter.AssertExpectations(t)
 	})
@@ -116,7 +116,7 @@ func TestValidator_Validate_APIKey(t *testing.T) {
 			getter: mockKeyAndOrganizationGetter,
 		}
 
-		credentials, err := v.ValidateTokenOrKey(ctx, "", key, nil)
+		credentials, err := v.ValidateTokenOrKey(ctx, "", key, nil, false)
 		assert.NoError(t, err)
 		assert.Equal(t, models.ADMIN.Permissions(), credentials.Permissions)
 		mockKeyAndOrganizationGetter.AssertExpectations(t)
@@ -152,7 +152,7 @@ func TestValidator_Validate_APIKey(t *testing.T) {
 
 				v := Validator{getter: mockKeyAndOrganizationGetter}
 
-				credentials, err := v.ValidateTokenOrKey(ctx, "", key, test.clientIp)
+				credentials, err := v.ValidateTokenOrKey(ctx, "", key, test.clientIp, false)
 				if len(test.permissions) == 0 {
 					// No binding is active for this request.
 					assert.ErrorIs(t, err, models.ForbiddenError)
@@ -166,6 +166,29 @@ func TestValidator_Validate_APIKey(t *testing.T) {
 		}
 	})
 
+	t.Run("no active binding, not allowed for API keys", func(t *testing.T) {
+		officeNetwork, err := models.ParseSubnet("10.0.0.0/8")
+		assert.NoError(t, err)
+
+		mockKeyAndOrganizationGetter := new(mocks.Database)
+		mockKeyAndOrganizationGetter.On("GetApiKeyByHash", ctx, keyHash).
+			Return(apiKey, nil)
+		mockKeyAndOrganizationGetter.On("GetOrganizationByID", ctx, apiKey.OrganizationId).
+			Return(organization, nil)
+		mockKeyAndOrganizationGetter.On("ActiveGrantsForPrincipal", mock.Anything, "api_key", apiKey.Id).
+			Return([]models.RoleBinding{{
+				Role:        models.ADMIN,
+				OrgId:       apiKey.OrganizationId,
+				Permissions: models.ADMIN.Permissions(),
+				Conditions:  models.RoleBindingConditions{Networks: []models.Subnet{officeNetwork}},
+			}}, nil)
+
+		v := Validator{getter: mockKeyAndOrganizationGetter}
+
+		_, err = v.ValidateTokenOrKey(ctx, "", key, net.ParseIP("192.168.1.1"), true)
+		assert.ErrorIs(t, err, models.ForbiddenError)
+	})
+
 	t.Run("GetApiKeyByHash error", func(t *testing.T) {
 		mockKeyAndOrganizationGetter := new(mocks.Database)
 		mockKeyAndOrganizationGetter.On("GetApiKeyByHash", ctx, keyHash).
@@ -175,7 +198,7 @@ func TestValidator_Validate_APIKey(t *testing.T) {
 			getter: mockKeyAndOrganizationGetter,
 		}
 
-		_, err := v.ValidateTokenOrKey(ctx, "", key, nil)
+		_, err := v.ValidateTokenOrKey(ctx, "", key, nil, false)
 		assert.Error(t, err)
 		mockKeyAndOrganizationGetter.AssertExpectations(t)
 	})
@@ -191,7 +214,7 @@ func TestValidator_Validate_APIKey(t *testing.T) {
 			getter: mockKeyAndOrganizationGetter,
 		}
 
-		_, err := v.ValidateTokenOrKey(ctx, "", key, nil)
+		_, err := v.ValidateTokenOrKey(ctx, "", key, nil, false)
 		assert.Error(t, err)
 		mockKeyAndOrganizationGetter.AssertExpectations(t)
 	})
@@ -240,7 +263,7 @@ func TestValidator_Validate_Token(t *testing.T) {
 		expected.Permissions = models.VIEWER.Permissions()
 		expected.RoleBindingBundle.Location = time.UTC
 
-		credentials, err := v.ValidateTokenOrKey(ctx, token, "", nil)
+		credentials, err := v.ValidateTokenOrKey(ctx, token, "", nil, false)
 		assert.NoError(t, err)
 		assert.Equal(t, expected, credentials)
 		mockValidator.AssertExpectations(t)
@@ -262,7 +285,7 @@ func TestValidator_Validate_Token(t *testing.T) {
 			validator: mockValidator,
 		}
 
-		credentials, err := v.ValidateTokenOrKey(ctx, token, "", nil)
+		credentials, err := v.ValidateTokenOrKey(ctx, token, "", nil, false)
 		assert.NoError(t, err)
 		assert.True(t, credentials.HasRole(models.TENANT_ADMIN))
 		mockGetter.AssertExpectations(t)
@@ -283,7 +306,7 @@ func TestValidator_Validate_Token(t *testing.T) {
 			validator: mockValidator,
 		}
 
-		_, err := v.ValidateTokenOrKey(ctx, token, "", nil)
+		_, err := v.ValidateTokenOrKey(ctx, token, "", nil, false)
 		assert.ErrorIs(t, err, models.UnAuthorizedError)
 	})
 
@@ -306,7 +329,7 @@ func TestValidator_Validate_Token(t *testing.T) {
 			validator: mockValidator,
 		}
 
-		_, err := v.ValidateTokenOrKey(ctx, token, "", nil)
+		_, err := v.ValidateTokenOrKey(ctx, token, "", nil, false)
 		assert.ErrorIs(t, err, models.UnAuthorizedError)
 	})
 
@@ -326,7 +349,7 @@ func TestValidator_Validate_Token(t *testing.T) {
 			validator: mockValidator,
 		}
 
-		credentials, err := v.ValidateTokenOrKey(ctx, token, "", nil)
+		credentials, err := v.ValidateTokenOrKey(ctx, token, "", nil, false)
 		assert.NoError(t, err)
 		assert.Equal(t, grants[1:], credentials.RoleBindings)
 		assert.Equal(t, uuid.Nil, credentials.TenantId)
@@ -354,7 +377,7 @@ func TestValidator_Validate_Token(t *testing.T) {
 
 		// The user can still authenticate to select an organization, but holds
 		// no role nor permission until then.
-		credentials, err := v.ValidateTokenOrKey(ctx, token, "", nil)
+		credentials, err := v.ValidateTokenOrKey(ctx, token, "", nil, false)
 		assert.NoError(t, err)
 		assert.Empty(t, credentials.RoleBindings)
 		assert.Empty(t, credentials.Permissions)
@@ -371,7 +394,7 @@ func TestValidator_Validate_Token(t *testing.T) {
 			Return(models.Organization{Id: organizationId, TenantId: tenantId}, nil)
 
 		v := Validator{validator: mockValidator, getter: mockGetter}
-		_, err := v.ValidateTokenOrKey(context.Background(), token, "", nil)
+		_, err := v.ValidateTokenOrKey(context.Background(), token, "", nil, false)
 
 		assert.ErrorIs(t, err, models.UnAuthorizedError)
 		mockValidator.AssertExpectations(t)
@@ -428,7 +451,7 @@ func TestValidator_Validate_Token(t *testing.T) {
 					validator: mockValidator,
 				}
 
-				credentials, err := v.ValidateTokenOrKey(ctx, token, "", nil)
+				credentials, err := v.ValidateTokenOrKey(ctx, token, "", nil, false)
 				if test.permissions == nil {
 					// No binding is active for this request.
 					assert.ErrorIs(t, err, models.ForbiddenError)
@@ -439,6 +462,36 @@ func TestValidator_Validate_Token(t *testing.T) {
 				assert.Equal(t, test.usedSecondFactor || test.exempt, credentials.HasRole(models.VIEWER))
 			})
 		}
+	})
+
+	t.Run("no active binding, allowed", func(t *testing.T) {
+		required := true
+		mfaGrants := []models.RoleBinding{{
+			Role:        models.VIEWER,
+			OrgId:       organizationId,
+			Permissions: models.VIEWER.Permissions(),
+			Conditions:  models.RoleBindingConditions{UsedSecondFactor: &required},
+		}}
+
+		mockValidator := new(mocks.JWTEncoderValidator)
+		mockValidator.On("ValidateMarbleToken", token).
+			Return(tokenCreds, nil)
+		mockGetter := new(mocks.Database)
+		mockGetter.On("GetOrganizationByID", ctx, organizationId).
+			Return(models.Organization{Id: organizationId, TenantId: tenantId}, nil)
+		mockGetter.On("ActiveGrantsForPrincipal", ctx, "user", "user_id").
+			Return(mfaGrants, nil)
+
+		v := Validator{
+			getter:    mockGetter,
+			validator: mockValidator,
+		}
+
+		credentials, err := v.ValidateTokenOrKey(ctx, token, "", nil, true)
+		assert.NoError(t, err)
+		assert.Equal(t, organizationId, credentials.OrganizationId)
+		assert.Empty(t, credentials.Permissions)
+		assert.False(t, credentials.HasRole(models.VIEWER))
 	})
 
 	t.Run("uses the organization's time zone for caveats", func(t *testing.T) {
@@ -458,7 +511,7 @@ func TestValidator_Validate_Token(t *testing.T) {
 			validator: mockValidator,
 		}
 
-		credentials, err := v.ValidateTokenOrKey(ctx, token, "", nil)
+		credentials, err := v.ValidateTokenOrKey(ctx, token, "", nil, false)
 		assert.NoError(t, err)
 		assert.Equal(t, "Europe/Paris", credentials.RoleBindingBundle.Location.String())
 	})
@@ -472,7 +525,7 @@ func TestValidator_Validate_Token(t *testing.T) {
 			validator: mockValidator,
 		}
 
-		_, err := v.ValidateTokenOrKey(ctx, token, "", nil)
+		_, err := v.ValidateTokenOrKey(ctx, token, "", nil, false)
 		assert.Error(t, err)
 		mockValidator.AssertExpectations(t)
 	})

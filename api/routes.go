@@ -125,9 +125,14 @@ func addRoutes(r *gin.Engine, conf Configuration, uc usecases.Usecases, auth uti
 	router := r.Group("/", auth.AuthedBy(utils.FederatedBearerToken, utils.PublicApiKey),
 		allowedNetworksGuard.Guard(usecases.AllowedNetworksOther))
 
-	router.GET("/credentials", tom, handleGetCredentials())
+	inactiveBindingsRouter := r.Group("/",
+		auth.AuthedByAllowingInactiveBindings(utils.FederatedBearerToken, utils.PublicApiKey),
+		allowedNetworksGuard.Guard(usecases.AllowedNetworksOther))
+	inactiveBindingsRouter.GET("/credentials", tom, handleGetCredentials())
+	inactiveBindingsRouter.GET("/me/organizations", tom, handleMyOrganizations(uc))
+	inactiveBindingsRouter.GET("/feature_access", tom, handleGetOrganizationFeatureAccess(uc))
+
 	router.PATCH("/config/usage-tracking", tom, handleUpdateUsageTracking(uc))
-	router.GET("/me/organizations", tom, handleMyOrganizations(uc))
 
 	infra.RouteWithFeatureFlag(router, infra.CUSTOM_ROLES_FEATURE_FLAG, func(r gin.IRoutes) {
 		r.GET("/roles", tom, handleGetRoles(uc))
@@ -347,7 +352,6 @@ func addRoutes(r *gin.Engine, conf Configuration, uc usecases.Usecases, auth uti
 
 	// TODO: deprecated, still used by the back-office. Modify back-office to use the new endpoint below with organization_id query param
 	router.GET("/organizations/:organization_id/feature_access", tom, handleGetOrganizationFeatureAccess(uc))
-	router.GET("/feature_access", tom, handleGetOrganizationFeatureAccess(uc))
 	router.PATCH("/organizations/:organization_id/feature_access", tom,
 		handlePatchOrganizationFeatureAccess(uc))
 
