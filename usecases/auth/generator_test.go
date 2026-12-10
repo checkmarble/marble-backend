@@ -276,7 +276,7 @@ func TestGenerator_GenerateToken_FirebaseToken(t *testing.T) {
 				grant(models.TENANT_ADMIN, uuid.Nil, tenantId),
 				grant(models.ADMIN, user.OrganizationId, uuid.Nil),
 			},
-			Permissions: models.ADMIN.Permissions(),
+			Permissions: append([]models.Permission{models.TENANT_OIDC_CONFIG_UPDATE}, models.ADMIN.Permissions()...),
 			ActorIdentity: models.Identity{
 				UserId: user.UserId,
 				Email:  user.Email,

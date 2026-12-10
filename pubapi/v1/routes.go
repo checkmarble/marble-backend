@@ -102,6 +102,11 @@ func BetaRoutes(conf pubapi.Config, unauthed *gin.RouterGroup, authMiddleware gi
 		root.GET("/risk-levels/:objectType/:objectId", v1beta.HandleGetObjectRiskLevel(uc))
 		root.POST("/risk-levels/:objectType/:objectId", v1beta.HandleOverrideObjectRiskLevel(uc))
 
+		oidc := root.Group("/oidc-configuration", requireTenantOIDC(conf))
+		oidc.GET("", v1beta.HandleGetOidcConfiguration(uc))
+		oidc.PUT("", v1beta.HandlePutOidcConfiguration(uc))
+		oidc.DELETE("", v1beta.HandleDeleteOidcConfiguration(uc))
+
 		// Graduated
 
 		root.POST("/ingest/:objectType", HandleIngestObject(uc, false))
@@ -162,6 +167,15 @@ func BetaRoutes(conf pubapi.Config, unauthed *gin.RouterGroup, authMiddleware gi
 		root.GET("/records/annotations/:id/files/:partId/download",
 			v1beta.HandleGetEntityFileAnnotation(uc))
 		root.DELETE("/records/annotations", v1beta.HandleDeleteEntityAnnotations(uc))
+	}
+}
+
+func requireTenantOIDC(conf pubapi.Config) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if !conf.TenantOIDCEnabled {
+			types.NewErrorResponse().WithError(types.ErrNotConfigured).Serve(c)
+			c.Abort()
+		}
 	}
 }
 
