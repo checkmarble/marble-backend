@@ -324,9 +324,7 @@ func (r *memRepo) ListSarGenerationTasks(_ context.Context, _ repositories.Execu
 	var out []models.SarGenerationTask
 	for _, t := range r.tasks {
 		if t.JobId == jobId {
-			c := *t
-			c.Trace = nil // not loaded by the real listing
-			out = append(out, c)
+			out = append(out, *t)
 		}
 	}
 	return out, nil
@@ -358,7 +356,7 @@ func (r *memRepo) ClaimSarGenerationTask(_ context.Context, _ repositories.Execu
 }
 
 func (r *memRepo) CompleteSarGenerationTask(_ context.Context, _ repositories.Executor, id uuid.UUID,
-	attempt int, wrote bool, output, trace []byte,
+	attempt int, wrote bool, output []byte, traceFile string,
 ) (bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -367,12 +365,12 @@ func (r *memRepo) CompleteSarGenerationTask(_ context.Context, _ repositories.Ex
 		return false, nil
 	}
 	now := r.now()
-	t.Status, t.Wrote, t.Output, t.Trace, t.FinishedAt = models.SarJobStatusDone, wrote, output, trace, &now
+	t.Status, t.Wrote, t.Output, t.TraceFile, t.FinishedAt = models.SarJobStatusDone, wrote, output, traceFile, &now
 	return true, nil
 }
 
 func (r *memRepo) FailSarGenerationTask(ctx context.Context, _ repositories.Executor, id uuid.UUID,
-	attempt int, errMsg string, trace []byte,
+	attempt int, errMsg string, traceFile string,
 ) (bool, error) {
 	if err := ctx.Err(); err != nil { // like pgx on a cancelled context
 		return false, err
@@ -384,7 +382,7 @@ func (r *memRepo) FailSarGenerationTask(ctx context.Context, _ repositories.Exec
 		return false, nil
 	}
 	now := r.now()
-	t.Status, t.Error, t.Trace, t.FinishedAt = models.SarJobStatusFailed, errMsg, trace, &now
+	t.Status, t.Error, t.TraceFile, t.FinishedAt = models.SarJobStatusFailed, errMsg, traceFile, &now
 	return true, nil
 }
 

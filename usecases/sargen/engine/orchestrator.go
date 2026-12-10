@@ -114,9 +114,9 @@ type GenerationRepository interface {
 	DeleteSarGenerationUnfinishedTasks(ctx context.Context, exec repositories.Executor, jobId uuid.UUID, taskIds []uuid.UUID) error
 	ClaimSarGenerationTask(ctx context.Context, exec repositories.Executor, id uuid.UUID) (attempt int, ok bool, err error)
 	CompleteSarGenerationTask(ctx context.Context, exec repositories.Executor, id uuid.UUID,
-		attempt int, wrote bool, output, trace []byte) (bool, error)
+		attempt int, wrote bool, output []byte, traceFile string) (bool, error)
 	FailSarGenerationTask(ctx context.Context, exec repositories.Executor, id uuid.UUID,
-		attempt int, errMsg string, trace []byte) (bool, error)
+		attempt int, errMsg string, traceFile string) (bool, error)
 	CreateSarQuestions(ctx context.Context, exec repositories.Executor, qs []models.SarQuestion) error
 	ListSarQuestions(ctx context.Context, exec repositories.Executor, declarationId uuid.UUID, status models.SarQuestionStatus) ([]models.SarQuestion, error)
 	CloseSarQuestions(ctx context.Context, exec repositories.Executor, ids []uuid.UUID, status models.SarQuestionStatus, closedBy *uuid.UUID) error
@@ -145,6 +145,9 @@ type Deps struct {
 	DataModels         DataModelReader
 	Runner             TaskRunner
 	Prompts            PromptSource
+	// Traces stores the trace of each task run; nil when
+	// SAR_GENERATION_TRACE_BUCKET_URL is not set: no trace is kept.
+	Traces TraceStore
 	// FormatGetter resolves a format key; defaults to formats.Get in the
 	// constructor wiring (usecases_with_creds.go), injected in tests.
 	FormatGetter func(core.FormatKey) (core.Format, bool)
@@ -163,6 +166,7 @@ type Orchestrator struct {
 	dataModels         DataModelReader
 	runner             TaskRunner
 	prompts            PromptSource
+	traces             TraceStore
 	formatGetter       func(core.FormatKey) (core.Format, bool)
 	parallelism        int
 }
@@ -177,6 +181,7 @@ func NewOrchestrator(d Deps) *Orchestrator {
 		dataModels:         d.DataModels,
 		runner:             d.Runner,
 		prompts:            d.Prompts,
+		traces:             d.Traces,
 		formatGetter:       d.FormatGetter,
 		parallelism:        d.Parallelism,
 	}
@@ -547,12 +552,12 @@ func (r *jobRun) runTask(ctx context.Context, rt readyTask) (claimed bool, err e
 		return false, nil
 	}
 	claimed = true
-	fail := func(cause error, trace []byte) error {
+	fail := func(cause error, traceFile string) error {
 		// Detached: on a timeout or shutdown ctx is done, and the task must
 		// still end up failed (claimable) rather than stuck running.
 		dctx, cancel := detached(ctx)
 		defer cancel()
-		if _, ferr := o.generation.FailSarGenerationTask(dctx, exec, rt.task.Id, attempt, cause.Error(), trace); ferr != nil {
+		if _, ferr := o.generation.FailSarGenerationTask(dctx, exec, rt.task.Id, attempt, cause.Error(), traceFile); ferr != nil {
 			return errors.Wrap(cause, "cannot record task failure: "+ferr.Error())
 		}
 		return errors.Wrapf(cause, "task %s %s", rt.task.Kind, rt.task.TargetPath)
@@ -560,12 +565,13 @@ func (r *jobRun) runTask(ctx context.Context, rt readyTask) (claimed bool, err e
 
 	defer func() {
 		if rec := recover(); rec != nil {
-			err = fail(errors.Newf("panic in task: %v", rec), nil)
+			err = fail(errors.Newf("panic in task: %v", rec), "")
 		}
 	}()
 
 	var (
 		out        core.TaskOutput
+		traceFile  string
 		superseded bool
 	)
 	apply := func(tx repositories.Transaction) error {
@@ -573,18 +579,18 @@ func (r *jobRun) runTask(ctx context.Context, rt readyTask) (claimed bool, err e
 		if rt.spec.Kind == core.TaskKindCompute {
 			superseded, err = r.applyCompute(ctx, tx, rt, attempt)
 		} else {
-			superseded, err = r.applyOutput(ctx, tx, rt, attempt, out)
+			superseded, err = r.applyOutput(ctx, tx, rt, attempt, out, traceFile)
 		}
 		return err
 	}
 	if rt.spec.Kind != core.TaskKindCompute {
 		decl, err := o.declarations.GetSarDeclaration(ctx, exec, r.declId)
 		if err != nil {
-			return true, fail(err, nil)
+			return true, fail(err, "")
 		}
 		doc, err := decodeDocument(decl.Document)
 		if err != nil {
-			return true, fail(err, nil)
+			return true, fail(err, "")
 		}
 		tc := core.ToolContext{
 			OrgId: r.orgId, DeclarationId: r.declId, TaskId: rt.task.Id, Format: r.format,
@@ -594,8 +600,9 @@ func (r *jobRun) runTask(ctx context.Context, rt readyTask) (claimed bool, err e
 		task.Attempts = attempt
 		var runErr error
 		out, runErr = o.runner.Run(ctx, tc, task, rt.spec)
+		traceFile = r.storeTrace(ctx, rt.task, attempt, out.Trace)
 		if runErr != nil {
-			return true, fail(runErr, out.Trace)
+			return true, fail(runErr, traceFile)
 		}
 	}
 
@@ -605,7 +612,7 @@ func (r *jobRun) runTask(ctx context.Context, rt readyTask) (claimed bool, err e
 		return o.transactionFactory.Transaction(ctx, apply)
 	}()
 	if applyErr != nil {
-		return true, fail(applyErr, out.Trace)
+		return true, fail(applyErr, traceFile)
 	}
 	if superseded {
 		return true, nil
@@ -660,9 +667,10 @@ type conflictView struct {
 // applyOutput applies a task output and completes the task, in tx, with the
 // declaration read FOR UPDATE. Everything is computed in memory first and
 // Complete is called before anything is persisted: when it reports false
-// (superseded attempt) nothing is written and superseded is true.
+// (superseded attempt) nothing is written and superseded is true. traceFile is
+// the key of the run's trace in the trace store ("" when none was stored).
 func (r *jobRun) applyOutput(ctx context.Context, tx repositories.Transaction, rt readyTask, attempt int,
-	out core.TaskOutput,
+	out core.TaskOutput, traceFile string,
 ) (superseded bool, err error) {
 	o := r.o
 	decl, err := o.declarations.GetSarDeclarationForUpdate(ctx, tx, r.declId)
@@ -816,7 +824,7 @@ func (r *jobRun) applyOutput(ctx context.Context, tx repositories.Transaction, r
 	if err != nil {
 		return false, errors.Wrap(err, "cannot encode task output")
 	}
-	ok, err := o.generation.CompleteSarGenerationTask(ctx, tx, taskId, attempt, changed, rawOut, out.Trace)
+	ok, err := o.generation.CompleteSarGenerationTask(ctx, tx, taskId, attempt, changed, rawOut, traceFile)
 	if err != nil {
 		return false, errors.Wrap(err, "cannot complete task")
 	}
@@ -910,7 +918,7 @@ func (r *jobRun) applyCompute(ctx context.Context, tx repositories.Transaction, 
 	if err != nil {
 		return false, errors.Wrap(err, "cannot encode task output")
 	}
-	ok, err := o.generation.CompleteSarGenerationTask(ctx, tx, rt.task.Id, attempt, changed, rawOut, nil)
+	ok, err := o.generation.CompleteSarGenerationTask(ctx, tx, rt.task.Id, attempt, changed, rawOut, "")
 	if err != nil {
 		return false, errors.Wrap(err, "cannot complete task")
 	}

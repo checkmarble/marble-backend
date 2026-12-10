@@ -92,7 +92,9 @@ type TaskOutput struct {
 	// Structured is a non-fills output (e.g. placement), applied by
 	// Format.ApplyStructured.
 	Structured json.RawMessage `json:"structured,omitempty"`
-	Trace      []byte          `json:"trace,omitempty"`
+	// Trace is the record of the run (for debugging), kept in the trace store
+	// when one is configured, never in the database.
+	Trace []byte `json:"trace,omitempty"`
 }
 
 // MemoryRuleView is a memory rule shown to tools (always empty in V1).
