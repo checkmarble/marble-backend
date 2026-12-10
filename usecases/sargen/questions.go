@@ -146,15 +146,17 @@ func (uc *Usecase) ChooseQuestionOption(ctx context.Context, questionId uuid.UUI
 			// The analyst's click is the proof: the fill takes the analyst
 			// origin (no source or justification required, no task), writes
 			// are restricted to the question's own paths, and the choice may
-			// replace a manual value (OverwriteAll). Settings and computed
-			// fields are never writable through an option.
+			// replace a manual value (OverwriteAll). Settings, computed and
+			// analyst fields are never writable through an option (the
+			// analysis is written by UpdateAnalysis only, which keeps the
+			// declaration's analysis text and the field in step).
 			fills := make([]core.Fill, len(opt.Fills))
 			for i, f := range opt.Fills {
 				if node := spec.NodeAt(f.Path.Template()); node != nil {
 					switch node.EffectiveNature() {
-					case core.NatureSetting, core.NatureComputed:
+					case core.NatureSetting, core.NatureComputed, core.NatureAnalyst:
 						return models.NewSarErrorf(models.BadParameterError, models.SarCodeInvalidRequest,
-							"field %s is a setting or a computed field: an option cannot fill it", f.Path)
+							"field %s is a setting, a computed field or the analysis: an option cannot fill it", f.Path)
 					}
 				}
 				// Raw paths against the question's paths, both with their

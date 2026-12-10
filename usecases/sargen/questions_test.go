@@ -284,6 +284,8 @@ func TestChooseQuestionOption_ForgedOriginAndForeignPathsRefused(t *testing.T) {
 			core.Fill{Path: "organisme.libelle", Value: "Pirate", Origin: core.OriginOrgSetting}},
 		{"forged origin on a computed path", []core.Path{"operations.montantTotal"},
 			core.Fill{Path: "operations.montantTotal", Value: "1.00", Origin: core.OriginComputed}},
+		{"analysis field", []core.Path{"analyse"},
+			core.Fill{Path: "analyse", Value: "Texte écrit par une option"}},
 		{"path outside the question", []core.Path{"context.information.activiteLPS"},
 			core.Fill{Path: "context.information.lienTransportDeFond", Value: "true"}},
 	}

@@ -389,7 +389,13 @@ func (uc *Usecase) staleAfter() time.Duration { return 2 * uc.jobTimeout }
 // isStale: pending (River job lost before any worker took it) or running
 // (worker dead) with no update for more than 2 x the job timeout.
 func (uc *Usecase) isStale(j models.SarGenerationJob) bool {
-	return isActiveJob(j.Status) && uc.now().Sub(j.UpdatedAt) > uc.staleAfter()
+	return uc.isStaleAt(j, uc.now())
+}
+
+// isStaleAt is isStale at a given instant: a response that judges several
+// fields of the same job reads the clock once.
+func (uc *Usecase) isStaleAt(j models.SarGenerationJob, now time.Time) bool {
+	return isActiveJob(j.Status) && now.Sub(j.UpdatedAt) > uc.staleAfter()
 }
 
 // GetJob returns the progress of a job. Access is checked through the job's
@@ -586,8 +592,9 @@ func (uc *Usecase) requireNoActiveJob(ctx context.Context, exec repositories.Exe
 // Rule (generic, spec-driven): walk every NatureSetting field leaf outside a
 // repeatable container; the leaf is required when its own Min >= 1 AND every
 // ancestor group is "present", i.e. the group has Min >= 1 or at least one
-// stored setting value lives under it (a stored value shows the organization
-// chose to fill that optional group; then its mandatory leaves are required).
+// non-blank stored setting value lives under it (a filled value shows the
+// organization chose to fill that optional group; then its mandatory leaves are
+// required; a blank value, as a settings form may send, does not).
 // PLUS the paths of core.SettingsRequirer.RequiredSettings() when the format
 // implements it.
 //
@@ -598,8 +605,8 @@ func requiredSettingPaths(format core.Format, values map[string]string) []core.P
 	spec := format.Spec()
 	seen := map[core.Path]bool{}
 	hasValueUnder := func(group string) bool {
-		for p := range values {
-			if strings.HasPrefix(p, group+".") {
+		for p, v := range values {
+			if strings.HasPrefix(p, group+".") && strings.TrimSpace(v) != "" {
 				return true
 			}
 		}

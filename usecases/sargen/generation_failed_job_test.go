@@ -62,11 +62,15 @@ func TestStaleJobDoesNotBlockWriters(t *testing.T) {
 		f.Clock.Advance(2 * time.Hour)
 		f.AI.Deny()
 
-		st, err := uc.UpdateFields(f.Ctx, declId, f.Repo.Declarations[declId].Version,
+		before := f.Repo.Declarations[declId].Version
+		st, err := uc.UpdateFields(f.Ctx, declId, before,
 			[]core.Fill{{Path: "organisme.libelle", Value: "Autre banque"}})
 		require.NoError(t, err)
 		assert.Equal(t, models.SarJobStatusFailed, f.Gen.Jobs[job.Id].Status, "the stale job is failed by the write")
+		// The edit itself went through.
+		assert.Greater(t, f.Repo.Declarations[declId].Version, before)
 		assert.Equal(t, f.Repo.Declarations[declId].Version, st.Declaration.Version)
+		assert.Equal(t, "Autre banque", st.Doc.Values["organisme.libelle"].Value)
 	})
 
 	t.Run("export", func(t *testing.T) {

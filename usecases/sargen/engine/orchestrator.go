@@ -19,6 +19,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/checkmarble/marble-backend/models"
+	"github.com/checkmarble/marble-backend/pure_utils"
 	"github.com/checkmarble/marble-backend/repositories"
 	"github.com/checkmarble/marble-backend/usecases/sargen/core"
 	"github.com/checkmarble/marble-backend/utils"
@@ -790,7 +791,7 @@ func (r *jobRun) applyOutput(ctx context.Context, tx repositories.Transaction, r
 				}
 			}
 			qs = append(qs, models.SarQuestion{
-				Id: uuid.New(), DeclarationId: r.declId, TaskId: &taskId,
+				Id: pure_utils.NewId(), DeclarationId: r.declId, TaskId: &taskId,
 				Kind: models.SarQuestionKindQuestion, Paths: paths, Text: d.Text,
 				Options: rawOpts, Status: models.SarQuestionStatusOpen,
 			})
@@ -812,7 +813,7 @@ func (r *jobRun) applyOutput(ctx context.Context, tx repositories.Transaction, r
 				paths[i] = string(p)
 			}
 			qs = append(qs, models.SarQuestion{
-				Id: uuid.New(), DeclarationId: r.declId, TaskId: &taskId,
+				Id: pure_utils.NewId(), DeclarationId: r.declId, TaskId: &taskId,
 				Kind: models.SarQuestionKindReviewFinding, Severity: fd.Severity,
 				Paths: paths, Text: fd.Message, Status: models.SarQuestionStatusOpen,
 			})
@@ -1042,7 +1043,7 @@ func taskFromSpec(jobId uuid.UUID, s core.TaskSpec, sel []models.SarSelectedObje
 	sum := sha256.Sum256(hb)
 	in, _ := json.Marshal(taskInput{Spec: s, Snapshots: snaps})
 	return models.SarGenerationTask{
-		Id:         uuid.New(),
+		Id:         pure_utils.NewId(),
 		JobId:      jobId,
 		Kind:       s.Kind,
 		TargetPath: string(s.TargetPath),

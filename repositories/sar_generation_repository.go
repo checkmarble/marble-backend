@@ -353,6 +353,7 @@ func (repo *MarbleDbRepository) ClaimSarGenerationTask(
 		Set("status", string(models.SarJobStatusRunning)).
 		Set("attempts", squirrel.Expr("attempts + 1")).
 		Set("started_at", squirrel.Expr("now()")).
+		Set("finished_at", nil).
 		Set("error", nil).
 		Where(squirrel.Eq{"id": id}).
 		Where(squirrel.NotEq{"status": string(models.SarJobStatusDone)}).

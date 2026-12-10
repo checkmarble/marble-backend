@@ -274,10 +274,13 @@ func (uc *Usecase) buildState(ctx context.Context, exec repositories.Executor, d
 	if err != nil {
 		return core.DeclarationState{}, err
 	}
+	// One clock reading: active_job_id and generation.status agree on a job
+	// crossing the stale threshold.
+	now := uc.now()
 	var activeJobId *uuid.UUID
 	for _, j := range jobs {
 		// A stale active job reads failed (see lastGeneration): not active.
-		if isActiveJob(j.Status) && !uc.isStale(j) {
+		if isActiveJob(j.Status) && !uc.isStaleAt(j, now) {
 			id := j.Id
 			activeJobId = &id
 			break
@@ -297,7 +300,7 @@ func (uc *Usecase) buildState(ctx context.Context, exec repositories.Executor, d
 		LastExportAt:    last,
 		ActiveJobId:     activeJobId,
 		SelectionFrozen: frozen,
-		Generation:      uc.lastGeneration(jobs),
+		Generation:      uc.lastGeneration(jobs, now),
 	}, nil
 }
 
@@ -809,13 +812,13 @@ func (uc *Usecase) GetSelection(ctx context.Context, declarationId uuid.UUID) ([
 
 // lastGeneration returns the state of the most recent generate job (jobs are
 // newest first), nil when there is none.
-func (uc *Usecase) lastGeneration(jobs []models.SarGenerationJob) *core.GenerationState {
+func (uc *Usecase) lastGeneration(jobs []models.SarGenerationJob, now time.Time) *core.GenerationState {
 	for _, j := range jobs {
 		if j.Kind != models.SarJobKindGenerate {
 			continue
 		}
 		g := &core.GenerationState{Status: j.Status, JobId: j.Id, Error: j.Error}
-		if uc.isStale(j) {
+		if uc.isStaleAt(j, now) {
 			g.Status = models.SarJobStatusFailed
 			if g.Error == "" {
 				g.Error = "the generation stopped responding"

@@ -521,6 +521,11 @@ func TestRequiredSettingPaths_RealSpec(t *testing.T) {
 
 	withContact := requiredSettingPaths(format, map[string]string{"contact.coordonnees.nom": "X"})
 	assert.Contains(t, withContact, core.Path("contact.coordonnees.tel"), "optional group present")
+
+	// A settings form may send its empty fields: a blank value does not make
+	// the optional group present.
+	blank := requiredSettingPaths(format, map[string]string{"contact.coordonnees.nom": " ", "contact.coordonnees.tel": ""})
+	assert.NotContains(t, blank, core.Path("contact.coordonnees.tel"), "blank values: optional group absent")
 }
 
 func TestStartGeneration_InvalidRequiredSettingListed(t *testing.T) {
