@@ -1,6 +1,7 @@
 package api
 
 import (
+	"io"
 	"net/http"
 	"strings"
 
@@ -85,6 +86,52 @@ func handleUpdateLicense(uc usecases.Usecases) func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{
 			"license": dto.AdaptLicenseDto(license),
 		})
+	}
+}
+
+func handleListOfflineLicenses(uc usecases.Usecases) func(c *gin.Context) {
+	return func(c *gin.Context) {
+		ctx := c.Request.Context()
+
+		licenseId, err := uuid.Parse(c.Param("license_id"))
+		if err != nil {
+			c.Status(http.StatusBadRequest)
+			return
+		}
+
+		licenseUsecase := usecasesWithCreds(ctx, uc).NewLicenseUsecase()
+		offlineLicenses, err := licenseUsecase.ListOfflineLicenses(ctx, licenseId)
+		if presentError(ctx, c, err) {
+			return
+		}
+
+		c.JSON(http.StatusOK, pure_utils.Map(offlineLicenses, dto.AdaptOfflineLicenseDto))
+	}
+}
+
+func handleCreateOfflineLicense(uc usecases.Usecases) func(c *gin.Context) {
+	return func(c *gin.Context) {
+		ctx := c.Request.Context()
+
+		licenseId, err := uuid.Parse(c.Param("license_id"))
+		if err != nil {
+			c.Status(http.StatusBadRequest)
+			return
+		}
+
+		var data dto.CreateOfflineLicenseBody
+		if err := c.ShouldBindJSON(&data); err != nil && !errors.Is(err, io.EOF) {
+			presentError(ctx, c, errors.Wrap(models.BadParameterError, err.Error()))
+			return
+		}
+
+		licenseUsecase := usecasesWithCreds(ctx, uc).NewLicenseUsecase()
+		offlineLicense, err := licenseUsecase.CreateOfflineLicense(ctx, dto.AdaptCreateOfflineLicenseInput(licenseId, data))
+		if presentError(ctx, c, err) {
+			return
+		}
+
+		c.JSON(http.StatusCreated, dto.AdaptOfflineLicenseDto(offlineLicense))
 	}
 }
 
