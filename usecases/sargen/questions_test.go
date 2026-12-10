@@ -192,6 +192,20 @@ func TestDismissQuestion_ClosesFinding(t *testing.T) {
 	require.ErrorIs(t, err, models.ConflictError, "a closed finding cannot be dismissed again")
 }
 
+// The access is checked again on the locked row, like every other write.
+func TestDismissQuestion_LockedRowOfAnotherOrgForbidden(t *testing.T) {
+	uc, f, declId := genReady(t, false)
+	finding := f.SeedReviewFinding(t, declId, []core.Path{"organisme.libelle"}, "major", "Libellé à vérifier")
+	f.Repo.OnLock = func(_ *fakeRepo, d *models.SarDeclaration) { d.OrganizationId = f.OtherOrgId }
+
+	err := uc.DismissQuestion(f.Ctx, finding.Id)
+	require.ErrorIs(t, err, models.ForbiddenError)
+
+	qs, err := uc.ListQuestions(f.Ctx, declId)
+	require.NoError(t, err)
+	assert.Equal(t, models.SarQuestionStatusOpen, genQuestionById(t, qs, finding.Id).Status, "nothing closed")
+}
+
 // ---- Todo ----
 
 // TestBuildTodo_QuestionsFindingsAndComputedToConfirm checks the todo entries

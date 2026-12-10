@@ -474,7 +474,7 @@ func (uc *Usecase) ResumeJob(ctx context.Context, jobId uuid.UUID) (models.SarGe
 			return err
 		}
 		if cur.Status != models.SarJobStatusFailed && !uc.isStale(cur) {
-			return models.NewSarError(models.ConflictError, models.SarCodeGenerationNotRelaunched, "this generation cannot be restarted")
+			return models.NewSarError(models.ConflictError, models.SarCodeGenerationNotRelaunchable, "this generation cannot be restarted")
 		}
 		if cur.Kind == models.SarJobKindGenerate {
 			jobs, err := uc.generation.ListSarGenerationJobs(ctx, tx, d.Id)
@@ -515,7 +515,7 @@ func (uc *Usecase) resumeLocked(ctx context.Context, tx repositories.Transaction
 		return models.SarGenerationJob{}, err
 	}
 	if !ok {
-		return models.SarGenerationJob{}, models.NewSarError(models.ConflictError, models.SarCodeGenerationNotRelaunched, "this generation cannot be restarted")
+		return models.SarGenerationJob{}, models.NewSarError(models.ConflictError, models.SarCodeGenerationNotRelaunchable, "this generation cannot be restarted")
 	}
 	if err := uc.enqueuer.EnqueueSarGenerationTask(ctx, tx, locked.OrganizationId, jobId, locked.Id, GenerationMaxAttempts); err != nil {
 		return models.SarGenerationJob{}, errors.Wrap(err, "cannot enqueue generation job")
@@ -524,7 +524,7 @@ func (uc *Usecase) resumeLocked(ctx context.Context, tx repositories.Transaction
 }
 
 // StartReview starts a `review` job (the format plans only the `review` task,
-// PlanState.JobKind == "review"). Same AI access check; 409 (models.ConflictError)
+// PlanState.JobKind == "review"). Same AI access check; 409 sar_not_generated
 // "no finished generation" when the declaration has no done `generate`
 // job; allowed any number of times; never writes the document (the version does
 // not change). Job and enqueue in the same transaction.
@@ -554,7 +554,7 @@ func (uc *Usecase) StartReview(ctx context.Context, id uuid.UUID) (models.SarGen
 			return models.ErrSarJobAlreadyActive
 		}
 		if !hasDoneGenerate(jobs) {
-			return models.NewSarError(models.ConflictError, models.SarCodeConflict, "no finished generation: run the generation first")
+			return models.NewSarError(models.ConflictError, models.SarCodeNotGenerated, "no finished generation: run the generation first")
 		}
 		job, err = uc.createAndEnqueue(ctx, tx, locked, models.SarJobKindReview)
 		return err

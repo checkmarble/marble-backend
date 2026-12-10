@@ -38,8 +38,9 @@ func (uc *Usecase) ListQuestions(ctx context.Context, declarationId uuid.UUID) (
 
 // DismissQuestion closes a question or review finding as dismissed (ignored,
 // or handled for a finding). The question is loaded by id, then its
-// declaration is authorized (organization + case access). 409 if not open,
-// ErrGenerationInProgress while a job is active, like every other write.
+// declaration is authorized (organization + case access, checked again under
+// the row lock). 409 if not open, ErrGenerationInProgress while a job is active,
+// like every other write.
 func (uc *Usecase) DismissQuestion(ctx context.Context, questionId uuid.UUID) error {
 	exec := uc.executorFactory.NewExecutor()
 	q, err := uc.generation.GetSarQuestion(ctx, exec, questionId)
@@ -50,7 +51,11 @@ func (uc *Usecase) DismissQuestion(ctx context.Context, questionId uuid.UUID) er
 		return err
 	}
 	return uc.transactionFactory.Transaction(ctx, func(tx repositories.Transaction) error {
-		if _, err := uc.repository.GetSarDeclarationForUpdate(ctx, tx, q.DeclarationId); err != nil {
+		locked, err := uc.repository.GetSarDeclarationForUpdate(ctx, tx, q.DeclarationId)
+		if err != nil {
+			return err
+		}
+		if err := uc.checkDeclarationAccess(ctx, tx, locked); err != nil {
 			return err
 		}
 		if err := uc.requireNoActiveJob(ctx, tx, q.DeclarationId); err != nil {
