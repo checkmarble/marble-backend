@@ -24,6 +24,11 @@ func (m *WebhooksRepository) GetWebhook(ctx context.Context, exec repositories.E
 	return args.Get(0).(models.NewWebhook), args.Error(1)
 }
 
+func (m *WebhooksRepository) GetWebhookIncludingDeleted(ctx context.Context, exec repositories.Executor, id uuid.UUID) (models.NewWebhook, error) {
+	args := m.Called(ctx, exec, id)
+	return args.Get(0).(models.NewWebhook), args.Error(1)
+}
+
 func (m *WebhooksRepository) ListWebhooks(ctx context.Context, exec repositories.Executor, orgId uuid.UUID) ([]models.NewWebhook, error) {
 	args := m.Called(ctx, exec, orgId)
 	return args.Get(0).([]models.NewWebhook), args.Error(1)
@@ -72,4 +77,14 @@ func (m *WebhooksRepository) ExpireWebhookSecrets(ctx context.Context, exec repo
 func (m *WebhooksRepository) CountPermanentWebhookSecrets(ctx context.Context, exec repositories.Executor, webhookId uuid.UUID) (int, error) {
 	args := m.Called(ctx, exec, webhookId)
 	return args.Int(0), args.Error(1)
+}
+
+func (m *WebhooksRepository) ListWebhookDeliveries(ctx context.Context, exec repositories.Executor, orgId uuid.UUID, filters models.WebhookDeliveryFilters, offsetId *uuid.UUID, limit int) ([]models.WebhookDelivery, error) {
+	args := m.Called(ctx, exec, orgId, filters, offsetId, limit)
+	return args.Get(0).([]models.WebhookDelivery), args.Error(1)
+}
+
+func (m *WebhooksRepository) GetWebhookDeliveryWithEvent(ctx context.Context, exec repositories.Executor, id uuid.UUID) (models.WebhookDeliveryDetail, error) {
+	args := m.Called(ctx, exec, id)
+	return args.Get(0).(models.WebhookDeliveryDetail), args.Error(1)
 }

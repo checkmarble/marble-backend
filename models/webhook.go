@@ -361,6 +361,27 @@ type WebhookDelivery struct {
 	LastResponseStatus *int
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
+
+	// Denormalized log columns, NULL on rows created before they were introduced.
+	OrganizationId *uuid.UUID
+	EventType      *string
+	Url            *string
+	LastAttemptAt  *time.Time
+}
+
+// WebhookDeliveryDetail is a delivery together with the payload of the event it carries.
+type WebhookDeliveryDetail struct {
+	Delivery  WebhookDelivery
+	EventData []byte
+}
+
+// WebhookDeliveryFilters filters the delivery log. The window is [From, To) on the delivery creation time.
+type WebhookDeliveryFilters struct {
+	From      time.Time
+	To        time.Time
+	Status    *WebhookDeliveryStatus
+	WebhookId *uuid.UUID
+	EventType *string
 }
 
 // NewWebhookCreate is the input for creating a new webhook
