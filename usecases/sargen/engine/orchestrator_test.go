@@ -708,7 +708,7 @@ func TestRunJob_QuestionOutsideTargetIsNotPersisted(t *testing.T) {
 			}}},
 		},
 		{
-			// Every path outside: persisted path-less, its option cannot write.
+			// Every path outside: not asked at all (it could only be dismissed).
 			Paths:   []core.Path{pathNomPP2},
 			Text:    "Nom de l'autre personne ?",
 			Options: []core.QuestionOption{{Label: "y", Fills: []core.Fill{{Path: pathNomPP2, Value: "Z"}}}},
@@ -721,7 +721,7 @@ func TestRunJob_QuestionOutsideTargetIsNotPersisted(t *testing.T) {
 	for _, q := range questionsOf(t, f, "") {
 		byText[q.Text] = q
 	}
-	require.Len(t, byText, 2)
+	require.Len(t, byText, 1)
 
 	mixed := byText["Implication ?"]
 	require.Equal(t, []string{pathImplPP1}, mixed.Paths)
@@ -730,10 +730,7 @@ func TestRunJob_QuestionOutsideTargetIsNotPersisted(t *testing.T) {
 	require.Len(t, opts[0].Fills, 1)
 	require.Equal(t, core.Path(pathImplPP1), opts[0].Fills[0].Path)
 
-	other := byText["Nom de l'autre personne ?"]
-	require.Empty(t, other.Paths)
-	require.NoError(t, json.Unmarshal(other.Options, &opts))
-	require.Empty(t, opts[0].Fills)
+	require.NotContains(t, byText, "Nom de l'autre personne ?")
 
 	var res taskResult
 	require.NoError(t, json.Unmarshal(f.Repo.Task(t, "a", tgtPP1).Output, &res))
@@ -746,7 +743,6 @@ func TestRunJob_QuestionOutsideTargetIsNotPersisted(t *testing.T) {
 		unresolved + "|" + CodeUnresolvedPath,  // question path (mixed)
 		pathNomPP2 + "|" + core.CodeOutOfScope, // option fill (mixed)
 		pathNomPP2 + "|" + core.CodeOutOfScope, // question path (other)
-		pathNomPP2 + "|" + core.CodeOutOfScope, // option fill (other)
 	}, rejected)
 }
 

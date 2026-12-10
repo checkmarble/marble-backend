@@ -361,6 +361,9 @@ func TestStartReview_RefusedBeforeFirstGeneration(t *testing.T) {
 
 	_, err := uc.StartReview(f.Ctx, declId)
 	require.ErrorIs(t, err, models.ConflictError)
+	var se *models.SarError
+	require.ErrorAs(t, err, &se)
+	assert.Equal(t, models.SarCodeNotGenerated, se.Code)
 	assert.Zero(t, f.Gen.JobCreates)
 	assert.Empty(t, f.Enqueuer.Calls)
 }

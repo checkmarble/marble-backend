@@ -729,7 +729,8 @@ func (r *jobRun) applyOutput(ctx context.Context, tx repositories.Transaction, r
 		}
 		for _, d := range out.Questions {
 			// The model's paths are not trusted either: resolved, within the
-			// task's part and fully created, else dropped from the question.
+			// task's part and fully created, else dropped from the question; a
+			// question left with none of its paths is not asked.
 			paths := []string{}
 			kept := make([]core.Path, 0, len(d.Paths))
 			for _, p := range d.Paths {
@@ -745,6 +746,11 @@ func (r *jobRun) applyOutput(ctx context.Context, tx repositories.Transaction, r
 					kept = append(kept, rp)
 					paths = append(paths, string(rp))
 				}
+			}
+			if len(d.Paths) > 0 && len(kept) == 0 {
+				// Every field it asks about was refused (recorded above): a
+				// question about nothing could only be dismissed.
+				continue
 			}
 			k := questionKey(paths, d.Text)
 			if seen[k] {
