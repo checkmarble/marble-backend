@@ -26,7 +26,6 @@ import (
 	"time"
 
 	"github.com/cockroachdb/errors"
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 
 	"github.com/checkmarble/marble-backend/dto"
@@ -103,8 +102,8 @@ func keygen(args []string) error {
 func sign(args []string) error {
 	flags := flag.NewFlagSet("sign", flag.ExitOnError)
 	signingKeyPath := flags.String("signing-key", "", "path to the base64 PKCS#8 DER private key")
-	kid := flags.String("kid", "", "identifier of the signing key, as listed in infra/license_keys.go")
-	expires := flags.String("expires", "", "last day the license is valid (YYYY-MM-DD, UTC)")
+	kid := flags.String("kid", "", "identifier of the signing key, as listed in infra/offline_license.go")
+	expires := flags.String("expires", "", "day the license stops being valid, at 00:00 UTC (YYYY-MM-DD)")
 	entitlementList := flags.String("entitlements", "", "comma-separated entitlements, or \"all\"")
 	id := flags.String("id", "", "license identifier, used for revocation (default: random UUID)")
 	key := flags.String("key", "", "regular license key reported in telemetry (default: random)")
@@ -120,7 +119,7 @@ func sign(args []string) error {
 		return err
 	}
 
-	lastDay, err := time.Parse(time.DateOnly, *expires)
+	expiresOn, err := time.Parse(time.DateOnly, *expires)
 	if err != nil {
 		return errors.Wrap(err, "invalid -expires")
 	}
@@ -137,24 +136,9 @@ func sign(args []string) error {
 		*key = strings.ReplaceAll(uuid.NewString(), "-", "")
 	}
 
-	now := time.Now()
+	claims := infra.NewOfflineLicenseClaims(*id, *key, time.Now(), expiresOn, entitlements)
 
-	claims := infra.OfflineLicenseClaims{
-		RegisteredClaims: jwt.RegisteredClaims{
-			Issuer:    infra.OFFLINE_LICENSE_ISSUER,
-			ID:        *id,
-			IssuedAt:  jwt.NewNumericDate(now),
-			NotBefore: jwt.NewNumericDate(now),
-			ExpiresAt: jwt.NewNumericDate(lastDay.AddDate(0, 0, 1)),
-		},
-		Key:          *key,
-		Entitlements: entitlements,
-	}
-
-	token := jwt.NewWithClaims(infra.OfflineLicenseSigningMethod, claims)
-	token.Header["kid"] = *kid
-
-	signed, err := token.SignedString(signingKey)
+	signed, err := infra.SignOfflineLicense(signingKey, *kid, claims)
 	if err != nil {
 		return err
 	}

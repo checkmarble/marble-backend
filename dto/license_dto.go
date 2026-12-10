@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/checkmarble/marble-backend/models"
+	"github.com/google/uuid"
 	"github.com/guregu/null/v5"
 )
 
@@ -109,6 +110,48 @@ func AdaptCreateLicenseInput(body CreateLicenseBody) models.CreateLicenseInput {
 		Description:         body.Description,
 		LicenseEntitlements: models.LicenseEntitlements(body.LicenseEntitlements),
 	}
+}
+
+type OfflineLicense struct {
+	Id             string              `json:"id"`
+	LicenseId      string              `json:"license_id"`
+	Kid            string              `json:"kid"`
+	SignedAt       time.Time           `json:"signed_at"`
+	ExpirationDate time.Time           `json:"expiration_date"`
+	SignedBy       uuid.UUID           `json:"signed_by"`
+	Entitlements   LicenseEntitlements `json:"entitlements"`
+	Token          string              `json:"token"`
+}
+
+func AdaptOfflineLicenseDto(license models.OfflineLicense) OfflineLicense {
+	return OfflineLicense{
+		Id:             license.Id,
+		LicenseId:      license.LicenseId,
+		Kid:            license.Kid,
+		SignedAt:       license.SignedAt,
+		ExpirationDate: license.ExpirationDate,
+		SignedBy:       license.SignedBy,
+		Entitlements:   AdaptLicenseEntitlements(license.LicenseEntitlements),
+		Token:          license.Token,
+	}
+}
+
+type CreateOfflineLicenseBody struct {
+	ExpirationDate null.Time                       `json:"expiration_date"`
+	Entitlements   null.Value[LicenseEntitlements] `json:"entitlements"`
+}
+
+func AdaptCreateOfflineLicenseInput(licenseId uuid.UUID, body CreateOfflineLicenseBody) models.CreateOfflineLicenseInput {
+	input := models.CreateOfflineLicenseInput{
+		LicenseId:      licenseId,
+		ExpirationDate: body.ExpirationDate,
+	}
+
+	if body.Entitlements.Valid {
+		input.LicenseEntitlements = null.ValueFrom(models.LicenseEntitlements(body.Entitlements.V))
+	}
+
+	return input
 }
 
 type UpdateLicenseBody struct {
