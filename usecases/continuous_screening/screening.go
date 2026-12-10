@@ -630,15 +630,19 @@ func (uc *ContinuousScreeningUsecase) LoadMoreContinuousScreeningMatches(
 			)
 		}
 
-		// Offload the new match payloads to blob storage
-		offloadedMatches, err := uc.offloadedReader.OffloadContinuousScreeningMatches(
-			ctx,
-			continuousScreening.OrgId,
-			continuousScreeningId,
-			newMatches,
-		)
-		if err != nil {
-			return errors.Wrap(err, "failed to offload continuous screening matches")
+		// Offload the new match payloads to blob storage. Dataset-triggered matches are customer data,
+		// kept in the DB column (their metadata is read from it).
+		offloadedMatches := newMatches
+		if continuousScreening.IsObjectTriggered() {
+			offloadedMatches, err = uc.offloadedReader.OffloadContinuousScreeningMatches(
+				ctx,
+				continuousScreening.OrgId,
+				continuousScreeningId,
+				newMatches,
+			)
+			if err != nil {
+				return errors.Wrap(err, "failed to offload continuous screening matches")
+			}
 		}
 
 		// m.Id was pre-assigned by the offloader (it is the blob key); empty when offloading is
@@ -958,7 +962,16 @@ func (uc *ContinuousScreeningUsecase) addRiskTagsFromConfirmedMatch(
 		objectType = *screening.ObjectType
 		objectId = *screening.ObjectId
 		openSanctionsEntityId = match.OpenSanctionEntityId
-		entityPayload = match.Payload // Topics from match
+
+		// The match payload is offloaded: the DB column is empty until hydrated.
+		holder := models.ContinuousScreeningWithMatches{
+			ContinuousScreening: screening.ContinuousScreening,
+			Matches:             []models.ContinuousScreeningMatch{match},
+		}
+		if err := uc.offloadedReader.HydrateContinuousScreeningMatch(ctx, &holder); err != nil {
+			return errors.Wrap(err, "failed to hydrate continuous screening match")
+		}
+		entityPayload = holder.Matches[0].Payload // Topics from match
 
 	case screening.IsDatasetTriggered():
 		// OpenSanctions update → Marble entity match
@@ -970,6 +983,10 @@ func (uc *ContinuousScreeningUsecase) addRiskTagsFromConfirmedMatch(
 		objectId = match.Metadata.ObjectId
 		if screening.OpenSanctionEntityId != nil {
 			openSanctionsEntityId = *screening.OpenSanctionEntityId
+		}
+		// The entity payload is offloaded: the DB column is empty until hydrated.
+		if err := uc.offloadedReader.HydrateContinuousScreeningEntity(ctx, &screening); err != nil {
+			return errors.Wrap(err, "failed to hydrate continuous screening entity")
 		}
 		entityPayload = screening.OpenSanctionEntityPayload // Topics from screening entity
 
@@ -1056,6 +1073,11 @@ func (uc *ContinuousScreeningUsecase) loadMoreDatasetUpdate(
 			models.UnprocessableEntityError,
 			"OpenSanctionEntityId is missing for DatasetUpdated screening type",
 		)
+	}
+
+	// Offloaded entity payloads leave the DB column empty.
+	if err := uc.offloadedReader.HydrateContinuousScreeningEntity(ctx, &continuousScreening); err != nil {
+		return models.ScreeningWithMatches{}, err
 	}
 
 	// Parse the OpenSanction entity payload to extract the entity data

@@ -4,9 +4,11 @@ import (
 	"context"
 	"testing"
 
+	"github.com/checkmarble/marble-backend/infra"
 	"github.com/checkmarble/marble-backend/mocks"
 	"github.com/checkmarble/marble-backend/models"
 	"github.com/checkmarble/marble-backend/pure_utils"
+	"github.com/checkmarble/marble-backend/repositories"
 	"github.com/checkmarble/marble-backend/usecases/executor_factory"
 	"github.com/checkmarble/marble-backend/utils"
 	"github.com/cockroachdb/errors"
@@ -84,6 +86,16 @@ func (suite *ScreeningTestSuite) makeUsecase() *ContinuousScreeningUsecase {
 		inboxReader:                  suite.repository,
 		objectRiskTagWriter:          suite.objectRiskTag,
 		webhookEventsUsecase:         suite.webhookEventsUsecase,
+	}
+}
+
+// makeOffloadedReader stores offloaded payloads in a temporary directory, like in production.
+func (suite *ScreeningTestSuite) makeOffloadedReader() repositories.OffloadedReadWriter {
+	return repositories.OffloadedReadWriter{
+		Repository:                 repositories.NewMarbleDbRepository(0.3),
+		BlobRepository:             repositories.NewBlobRepository(infra.GcpConfig{}),
+		OffloadingBucketUrl:        "file://" + suite.T().TempDir(),
+		ScreeningOffloadingEnabled: true,
 	}
 }
 
@@ -475,8 +487,11 @@ func (suite *ScreeningTestSuite) TestUpdateContinuousScreeningMatchStatus_Confir
 		ReviewerId: &suite.userId,
 	}
 
-	// Payload with OpenSanctions topics that map to Marble risk topics
+	// Payload with OpenSanctions topics that map to Marble risk topics, offloaded: the DB column is empty
 	matchPayload := []byte(`{"properties": {"topics": ["sanctions", "pep"]}}`)
+	offloadedReader := suite.makeOffloadedReader()
+	suite.Require().NoError(offloadedReader.OffloadContinuousScreeningMatchPayload(
+		suite.ctx, suite.orgId, suite.screeningId, suite.matchId, matchPayload))
 
 	objectType := "test-object-type"
 	objectId := "test-object-id"
@@ -485,7 +500,6 @@ func (suite *ScreeningTestSuite) TestUpdateContinuousScreeningMatchStatus_Confir
 		ContinuousScreeningId: suite.screeningId,
 		Status:                models.ScreeningMatchStatusPending,
 		OpenSanctionEntityId:  "test-entity-id",
-		Payload:               matchPayload,
 	}
 
 	continuousScreeningWithMatches := models.ContinuousScreeningWithMatches{
@@ -565,10 +579,12 @@ func (suite *ScreeningTestSuite) TestUpdateContinuousScreeningMatchStatus_Confir
 
 	// Execute
 	uc := suite.makeUsecase()
+	uc.offloadedReader = offloadedReader
 	result, err := uc.UpdateContinuousScreeningMatchStatus(suite.ctx, input)
 
 	// Assert
 	suite.NoError(err)
+	updatedMatch.Payload = matchPayload // hydrated for the webhook
 	suite.Equal(updatedMatch, result)
 	suite.AssertExpectations()
 }
@@ -583,8 +599,11 @@ func (suite *ScreeningTestSuite) TestUpdateContinuousScreeningMatchStatus_Datase
 		ReviewerId: &suite.userId,
 	}
 
-	// For dataset-triggered: tags come from screening.OpenSanctionEntityPayload
+	// For dataset-triggered: tags come from the screening's entity payload, offloaded: the DB column is empty
 	screeningEntityPayload := []byte(`{"properties": {"topics": ["pep", "regulatory"]}}`)
+	offloadedReader := suite.makeOffloadedReader()
+	suite.Require().NoError(offloadedReader.OffloadContinuousScreeningEntityPayload(
+		suite.ctx, suite.orgId, suite.screeningId, screeningEntityPayload))
 
 	// For dataset-triggered: object type/id come from match.Metadata
 	objectType := "test-object-type"
@@ -603,13 +622,12 @@ func (suite *ScreeningTestSuite) TestUpdateContinuousScreeningMatchStatus_Datase
 	openSanctionEntityId := "open-sanction-entity-abc"
 	continuousScreeningWithMatches := models.ContinuousScreeningWithMatches{
 		ContinuousScreening: models.ContinuousScreening{
-			Id:                        suite.screeningId,
-			OrgId:                     suite.orgId,
-			Status:                    models.ScreeningStatusInReview,
-			CaseId:                    &suite.caseId,
-			TriggerType:               models.ContinuousScreeningTriggerTypeDatasetUpdated,
-			OpenSanctionEntityId:      &openSanctionEntityId,
-			OpenSanctionEntityPayload: screeningEntityPayload,
+			Id:                   suite.screeningId,
+			OrgId:                suite.orgId,
+			Status:               models.ScreeningStatusInReview,
+			CaseId:               &suite.caseId,
+			TriggerType:          models.ContinuousScreeningTriggerTypeDatasetUpdated,
+			OpenSanctionEntityId: &openSanctionEntityId,
 		},
 		Matches: []models.ContinuousScreeningMatch{continuousScreeningMatch},
 	}
@@ -648,7 +666,7 @@ func (suite *ScreeningTestSuite) TestUpdateContinuousScreeningMatchStatus_Datase
 		return attrs.EventType == models.ScreeningReviewed
 	})).Return(models.CaseEvent{}, nil)
 
-	// Expect AttachObjectRiskTags to be called with tags from screening.OpenSanctionEntityPayload
+	// Expect AttachObjectRiskTags to be called with tags from the screening's entity payload
 	// "pep" -> RiskTagPEPs, "regulatory" -> RiskTagAdverseMedia
 	suite.objectRiskTag.On("AttachObjectRiskTags", mock.Anything, mock.Anything,
 		mock.MatchedBy(func(input models.ObjectRiskTagCreate) bool {
@@ -678,6 +696,7 @@ func (suite *ScreeningTestSuite) TestUpdateContinuousScreeningMatchStatus_Datase
 
 	// Execute
 	uc := suite.makeUsecase()
+	uc.offloadedReader = offloadedReader
 	result, err := uc.UpdateContinuousScreeningMatchStatus(suite.ctx, input)
 
 	// Assert
@@ -1677,6 +1696,57 @@ func (suite *ScreeningTestSuite) TestLoadMoreContinuousScreeningMatches_NoNewMat
 	suite.Equal(3, result.NumberOfMatches) // No new matches added
 	suite.False(result.IsPartial)
 	suite.Len(result.Matches, 3) // Still only existing matches
+	suite.AssertExpectations()
+}
+
+// A dataset-triggered screening keeps its entity payload in blob storage, with an empty DB column:
+// load more must read it back to search again, and keep the new matches (customer data) in the DB.
+func (suite *ScreeningTestSuite) TestLoadMoreContinuousScreeningMatches_DatasetUpdateOffloadedEntity() {
+	stableId := pure_utils.NewId()
+	uc := suite.makeUsecase()
+	uc.offloadedReader = suite.makeOffloadedReader()
+	suite.Require().NoError(uc.offloadedReader.OffloadContinuousScreeningEntityPayload(suite.ctx, suite.orgId,
+		suite.screeningId, []byte(`{"id":"os-entity-1","schema":"Person","properties":{"name":["Jane Doe"]}}`)))
+
+	screening := models.ContinuousScreeningWithMatches{
+		ContinuousScreening: models.ContinuousScreening{
+			Id:                                suite.screeningId,
+			OrgId:                             suite.orgId,
+			ContinuousScreeningConfigStableId: stableId,
+			Status:                            models.ScreeningStatusInReview,
+			IsPartial:                         true,
+			TriggerType:                       models.ContinuousScreeningTriggerTypeDatasetUpdated,
+			OpenSanctionEntityId:              utils.Ptr("os-entity-1"),
+		},
+	}
+
+	suite.repository.On("GetContinuousScreeningWithMatchesById", mock.Anything, mock.Anything, suite.screeningId).
+		Return(screening, nil)
+	suite.enforceSecurity.On("WriteContinuousScreeningHit", suite.orgId).Return(nil)
+	suite.repository.On("LockContinuousScreeningById", mock.Anything, mock.Anything, suite.screeningId).Return(nil)
+	suite.repository.On("GetContinuousScreeningConfigByStableId", mock.Anything, mock.Anything, stableId).
+		Return(models.ContinuousScreeningConfig{StableId: stableId, OrgId: suite.orgId}, nil)
+	suite.repository.On("SearchScreeningMatchWhitelistByIds", mock.Anything, mock.Anything, suite.orgId,
+		mock.Anything, mock.Anything).Return([]models.ScreeningWhitelist{}, nil)
+	suite.repository.On("GetOrganizationById", mock.Anything, mock.Anything, suite.orgId).
+		Return(models.Organization{Id: suite.orgId}, nil)
+	suite.screeningProvider.On("Search", mock.Anything, mock.Anything, mock.MatchedBy(func(q models.OpenSanctionsQuery) bool {
+		return q.Queries[0].Filters["name"][0] == "Jane Doe"
+	})).Return(models.ScreeningRawSearchResponseWithMatches{
+		Matches: []models.ScreeningMatch{{EntityId: "new_1", Payload: []byte(`{"id":"new_1"}`)}},
+	}, nil)
+	suite.repository.On("InsertContinuousScreeningMatches", mock.Anything, mock.Anything,
+		suite.screeningId, mock.MatchedBy(func(matches []models.ContinuousScreeningMatch) bool {
+			return len(matches) == 1 && string(matches[0].Payload) == `{"id":"new_1"}`
+		})).Return([]models.ContinuousScreeningMatch{{OpenSanctionEntityId: "new_1"}}, nil)
+	suite.repository.On("UpdateContinuousScreening", mock.Anything, mock.Anything,
+		suite.screeningId, mock.Anything).Return(models.ContinuousScreening{}, nil)
+	suite.taskQueueRepository.On("EnqueueContinuousScreeningMatchEnrichmentTask",
+		mock.Anything, mock.Anything, suite.orgId, suite.screeningId).Return(nil)
+
+	_, err := uc.LoadMoreContinuousScreeningMatches(suite.ctx, suite.screeningId)
+
+	suite.NoError(err)
 	suite.AssertExpectations()
 }
 
