@@ -420,7 +420,7 @@ type SarTaskDto struct {
 	TargetPath string     `json:"target_path"`
 	Status     string     `json:"status"`
 	Attempts   int        `json:"attempts"`
-	Error      string     `json:"error,omitempty"`
+	Error      *string    `json:"error"` // null when the task has no error
 	StartedAt  *time.Time `json:"started_at"`
 	FinishedAt *time.Time `json:"finished_at"`
 }
@@ -433,7 +433,7 @@ type SarJobDto struct {
 	Status        string       `json:"status"`
 	Done          int          `json:"done"`
 	Total         int          `json:"total"`
-	LastError     string       `json:"last_error,omitempty"`
+	LastError     *string      `json:"last_error"` // null when there is no error
 	Attempt       int          `json:"attempt"`
 	MaxAttempts   int          `json:"max_attempts"`
 	Tasks         []SarTaskDto `json:"tasks"`
@@ -445,7 +445,7 @@ type SarJobDto struct {
 func AdaptSarJobDto(j models.SarGenerationJob, maxAttempts int) SarJobDto {
 	return SarJobDto{
 		Id: j.Id, DeclarationId: j.DeclarationId, Kind: string(j.Kind), Status: string(j.Status),
-		LastError: j.Error, Attempt: j.Attempt, MaxAttempts: maxAttempts,
+		LastError: pure_utils.NilIfZero(j.Error), Attempt: j.Attempt, MaxAttempts: maxAttempts,
 		Tasks: []SarTaskDto{}, CreatedAt: j.CreatedAt, UpdatedAt: j.UpdatedAt,
 	}
 }
@@ -554,11 +554,12 @@ func AdaptSarSelectionAdds(in []SarSelectionAddInput) []core.SelectionAdd {
 
 func AdaptSarJobStateDto(s core.JobState) SarJobDto {
 	out := AdaptSarJobDto(s.Job, s.MaxAttempts)
-	out.Done, out.Total, out.LastError, out.Attempt, out.MaxAttempts = s.Done, s.Total, s.LastError, s.Attempt, s.MaxAttempts
+	out.Done, out.Total, out.Attempt, out.MaxAttempts = s.Done, s.Total, s.Attempt, s.MaxAttempts
+	out.LastError = pure_utils.NilIfZero(s.LastError)
 	out.Tasks = pure_utils.Map(s.Tasks, func(t core.TaskSummary) SarTaskDto {
 		return SarTaskDto{
 			Id: t.Id, Kind: t.Kind, TargetPath: t.TargetPath, Status: string(t.Status), Attempts: t.Attempts,
-			Error: t.Error, StartedAt: t.StartedAt, FinishedAt: t.FinishedAt,
+			Error: pure_utils.NilIfZero(t.Error), StartedAt: t.StartedAt, FinishedAt: t.FinishedAt,
 		}
 	})
 	return out
