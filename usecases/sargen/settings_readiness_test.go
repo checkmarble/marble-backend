@@ -32,6 +32,11 @@ func TestSettingsReadiness_CompleteMatchesStartGeneration(t *testing.T) {
 			complete: false, wantInvalid: "organisme.adresse.pays"},
 		{name: "blocking non-required stored value", values: with(func(m map[string]string) { m["unknown.path"] = "x" }),
 			complete: true},
+		{name: "blank optional group", values: with(func(m map[string]string) {
+			m["contact.coordonnees.nom"], m["contact.coordonnees.tel"] = "", " "
+		}), complete: true},
+		{name: "partly filled optional group", values: with(func(m map[string]string) { m["contact.coordonnees.nom"] = "Martin" }),
+			complete: false, wantMissing: "contact.coordonnees.tel"},
 		{name: "complete", values: complete, complete: true},
 	}
 	for _, tc := range cases {

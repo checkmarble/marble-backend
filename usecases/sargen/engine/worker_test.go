@@ -26,6 +26,17 @@ func workerJob(f *fakes, attempt int) *river.Job[models.SarGenerationArgs] {
 	}
 }
 
+// requireRetryable asserts an ordinary error, which River retries: neither a
+// cancel (River would stop retrying) nor a snooze.
+func requireRetryable(t *testing.T, err error) {
+	t.Helper()
+	require.Error(t, err)
+	var cancel *river.JobCancelError
+	require.False(t, errors.As(err, &cancel), "got a cancel: %v", err)
+	var snooze *river.JobSnoozeError
+	require.False(t, errors.As(err, &snooze), "got a snooze: %v", err)
+}
+
 // workerRunnerStub is a JobRunner returning a fixed error.
 type workerRunnerStub struct{ err error }
 
@@ -36,12 +47,13 @@ func TestWorker_LastAttemptMarksJobFailed(t *testing.T) {
 	_, f := newTestOrchestrator(t)
 	w := NewWorker(workerRunnerStub{err: errProvider}, f.Repo, fakeExecFactory{}, time.Minute)
 
-	// Not the last attempt: River retries, the job is left as it was.
-	require.Error(t, w.Work(ctx, workerJob(f, 1)))
+	// Not the last attempt: River retries (an ordinary error, neither a cancel
+	// nor a snooze), the job is left as it was.
+	requireRetryable(t, w.Work(ctx, workerJob(f, 1)))
 	require.Equal(t, models.SarJobStatusPending, jobOf(t, f).Status)
 
 	// Last attempt: the job is failed before the error is returned.
-	require.Error(t, w.Work(ctx, workerJob(f, testMaxAttempts)))
+	requireRetryable(t, w.Work(ctx, workerJob(f, testMaxAttempts)))
 	j := jobOf(t, f)
 	require.Equal(t, models.SarJobStatusFailed, j.Status)
 	require.NotEmpty(t, j.Error)
@@ -97,8 +109,7 @@ func TestWorker_ShutdownSnoozesAndGoneJobCancels(t *testing.T) {
 	dctx, dcancel := context.WithTimeout(context.Background(), 0)
 	defer dcancel()
 	err = w.Work(dctx, workerJob(f, 1))
-	require.False(t, errors.As(err, &snooze))
-	require.Error(t, err)
+	requireRetryable(t, err)
 
 	real := NewWorker(o, f.Repo, fakeExecFactory{}, 0)
 	job := workerJob(f, 1)

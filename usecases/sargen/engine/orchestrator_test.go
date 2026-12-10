@@ -3,7 +3,6 @@ package engine
 import (
 	"context"
 	"encoding/json"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -205,9 +204,15 @@ func TestApplyTaskOutput_ConcurrentManualEdit(t *testing.T) {
 
 	task := f.Repo.Task(t, "a", tgtPP1)
 	require.Equal(t, models.SarJobStatusDone, task.Status)
-	out := strings.ToLower(string(task.Output))
-	require.Contains(t, out, "conflict", "the refused fill must be kept as a conflict in the task output")
-	require.Contains(t, string(task.Output), pathNomPP1)
+	// The refused fill is kept as a conflict in the task output (decoded: the
+	// "conflicts" key is always present, null when empty).
+	var out taskResult
+	require.NoError(t, json.Unmarshal(task.Output, &out))
+	require.Len(t, out.Conflicts, 1)
+	require.Equal(t, core.Path(pathNomPP1), out.Conflicts[0].Path)
+	require.Equal(t, "MANUAL", out.Conflicts[0].Current.Value, "the kept manual value")
+	require.Equal(t, "LLM", out.Conflicts[0].Value, "the proposed model value")
+	require.NotContains(t, out.Applied, core.Path(pathNomPP1))
 }
 
 func TestRunJob_RateLimitSnoozes(t *testing.T) {
@@ -245,8 +250,17 @@ func TestRunJob_TechnicalFailureReturnsErrorForRiverRetry(t *testing.T) {
 	c := Spec("c", tgtPP2, "a")
 	f.Format.Waves = [][]core.TaskSpec{{a}, {b, c}}
 	f.Runner.On("a", tgtPP1, Step{Out: outputWith(Fill(pathNomPP1, "DUPONT"))})
-	f.Runner.On("b", tgtPP1, Step{Err: errProvider})
-	f.Runner.On("c", tgtPP2, Step{Out: outputWith(Fill(pathNomPP2, "MARTIN"))})
+	// B fails only once C has started: the test is about a task already in
+	// flight, not about which goroutine the scheduler runs first (runWave
+	// starts no task after a failure).
+	cStarted := make(chan struct{})
+	f.Runner.On("b", tgtPP1, Step{Err: errProvider, Before: func() {
+		select {
+		case <-cStarted:
+		case <-time.After(5 * time.Second):
+		}
+	}})
+	f.Runner.On("c", tgtPP2, Step{Out: outputWith(Fill(pathNomPP2, "MARTIN")), Before: func() { close(cStarted) }})
 
 	err := o.RunJob(ctx, f.JobId)
 	require.Error(t, err)
@@ -540,14 +554,17 @@ func TestRunJob_ModelCannotMarkValuesReviewed(t *testing.T) {
 			Options: []core.QuestionOption{{Label: "x", Fills: []core.Fill{optFill}}},
 		}},
 	}})
+	// Observed on the worker goroutine, asserted on the test goroutine.
+	var reviewedBeforeB bool
 	f.Runner.On("b", tgtPP1, Step{
 		Before: func() {
 			v, _ := valueOf(t, f, pathNomPP1)
-			require.False(t, v.Reviewed, "a model value is never stored as reviewed")
+			reviewedBeforeB = v.Reviewed
 		},
 		Out: outputWith(Fill(pathNomPP1, "DURAND")),
 	})
 	require.NoError(t, o.RunJob(ctx, f.JobId))
+	require.False(t, reviewedBeforeB, "a model value is never stored as reviewed")
 
 	v, _ := valueOf(t, f, pathNomPP1)
 	require.Equal(t, "DURAND", v.Value, "the later correction applies")

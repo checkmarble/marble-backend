@@ -351,7 +351,7 @@ func (r *memRepo) ClaimSarGenerationTask(_ context.Context, _ repositories.Execu
 		return 0, false, nil
 	}
 	now := r.now()
-	t.Status, t.Attempts, t.StartedAt, t.Error = models.SarJobStatusRunning, t.Attempts+1, &now, ""
+	t.Status, t.Attempts, t.StartedAt, t.FinishedAt, t.Error = models.SarJobStatusRunning, t.Attempts+1, &now, nil, ""
 	return t.Attempts, true, nil
 }
 
