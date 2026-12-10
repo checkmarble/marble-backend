@@ -381,6 +381,10 @@ func RunServer(config CompiledConfig, mode api.ServerMode) error {
 		return errors.Wrap(err, "failed to get deployment ID from Marble DB")
 	}
 	license := infra.VerifyLicense(ctx, licenseConfig, deploymentMetadata.Value)
+	offlineLicenseSigner := infra.NewOfflineLicenseSigner(ctx,
+		utils.GetEnv("OFFLINE_LICENSE_KEY_ID", ""),
+		utils.GetEnv("OFFLINE_LICENSE_PRIVATE_KEY", ""),
+	)
 
 	LoadFeatureFlags(ctx, repositories)
 
@@ -436,6 +440,7 @@ func RunServer(config CompiledConfig, mode api.ServerMode) error {
 		usecases.WithOffloadingBucketUrl(serverConfig.offloadingBucketUrl),
 		usecases.WithCaseManagerBucketUrl(serverConfig.caseManagerBucket),
 		usecases.WithLicense(license),
+		usecases.WithOfflineLicenseSigner(offlineLicenseSigner),
 		usecases.WithAnalyticsEnabled(analyticsConfig.Enabled),
 		usecases.WithAllowInsecureWebhookURLs(utils.GetEnv("ENV", "production") == "development"),
 		usecases.WithAllowInsecureTenantOIDC(apiConfig.Env == "development"),

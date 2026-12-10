@@ -625,10 +625,11 @@ func (usecases *UsecasesWithCreds) NewAnalyticsUseCase() AnalyticsUseCase {
 
 func (usecases *UsecasesWithCreds) NewLicenseUsecase() ProtectedLicenseUseCase {
 	return ProtectedLicenseUseCase{
-		enforceSecurity:    security.NewEnforceSecurity(usecases.Credentials),
-		transactionFactory: usecases.NewTransactionFactory(),
-		executorFactory:    usecases.NewExecutorFactory(),
-		licenseRepository:  usecases.Repositories.MarbleDbRepository,
+		enforceSecurity:      security.NewEnforceSecurity(usecases.Credentials),
+		transactionFactory:   usecases.NewTransactionFactory(),
+		executorFactory:      usecases.NewExecutorFactory(),
+		licenseRepository:    usecases.Repositories.MarbleDbRepository,
+		offlineLicenseSigner: usecases.offlineLicenseSigner,
 	}
 }
 
