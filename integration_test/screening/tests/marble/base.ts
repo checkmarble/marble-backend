@@ -39,8 +39,7 @@ export const startDatabase = async (
 		.withNetworkAliases("db")
 		.withUsername("postgres")
 		.withPassword("marble")
-		.withDatabase("marble")
-		.withCommand(["-c", "wal_level=logical"]);
+		.withDatabase("marble");
 
 	return pg.start();
 };
@@ -50,7 +49,7 @@ export const startS3 = async (
 ): Promise<StartedTestContainer> => {
 	console.log("starting s3...");
 
-	const s3 = new GenericContainer("ghcr.io/versity/versitygw:v1.6.0")
+	const s3 = new GenericContainer("ghcr.io/versity/versitygw:v1.7.0")
 		.withNetwork(network)
 		.withNetworkAliases("s3")
 		.withExposedPorts(7070)
@@ -69,9 +68,15 @@ export const startS3 = async (
 		endpoint: uri(network, c, 7070),
 		region: "us-east-1",
 		credentials: { accessKeyId: "root", secretAccessKey: "azertyuiop" },
+		forcePathStyle: true,
 	});
 
-	await client.send(new CreateBucketCommand({ Bucket: "marble" }));
+	try {
+		await client.send(new CreateBucketCommand({ Bucket: "marble" }));
+	} catch (error) {
+		await Promise.allSettled([c.stop()]);
+		throw error;
+	}
 
 	return c;
 };
@@ -100,12 +105,12 @@ export const startApi = async (
 
 	const client = await getContainerRuntimeClient();
 
-	await client.image.pull(ImageName.fromString("debian:trixie"), {
+	await client.image.pull(ImageName.fromString("ubuntu:26.04"), {
 		force: true,
 		platform: NATIVE_ARCH,
 	});
 
-	const api = new GenericContainer("debian:trixie")
+	const api = new GenericContainer("ubuntu:26.04")
 		.withPlatform(NATIVE_ARCH)
 		.withNetwork(network)
 		.withNetworkAliases("api")
@@ -147,12 +152,12 @@ export const startWorker = async (
 
 	const client = await getContainerRuntimeClient();
 
-	await client.image.pull(ImageName.fromString("debian:trixie"), {
+	await client.image.pull(ImageName.fromString("ubuntu:26.04"), {
 		force: true,
 		platform: NATIVE_ARCH,
 	});
 
-	const worker = new GenericContainer("debian:trixie")
+	const worker = new GenericContainer("ubuntu:26.04")
 		.withPlatform(NATIVE_ARCH)
 		.withNetwork(network)
 		.withNetworkAliases("worker")

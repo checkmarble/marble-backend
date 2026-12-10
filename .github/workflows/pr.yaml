@@ -11,6 +11,8 @@ concurrency:
 jobs:
   test:
     uses: ./.github/workflows/test.yaml
+    with:
+      run-e2e: true
     permissions:
       contents: read
       pull-requests: read
