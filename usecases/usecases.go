@@ -45,6 +45,7 @@ type Usecases struct {
 	hasOpensanctionsSetup        bool
 	hasNameRecognizerSetup       bool
 	license                      models.LicenseValidation
+	offlineLicenseSigner         infra.OfflineLicenseSigner
 	metricsCollectionConfig      infra.MetricCollectionConfig
 	firebaseAdmin                idp.Adminer
 	aiAgentConfig                infra.AIAgentConfiguration
@@ -132,6 +133,12 @@ func WithFailedWebhooksRetryPageSize(size int) Option {
 func WithLicense(license models.LicenseValidation) Option {
 	return func(o *options) {
 		o.license = license
+	}
+}
+
+func WithOfflineLicenseSigner(signer infra.OfflineLicenseSigner) Option {
+	return func(o *options) {
+		o.offlineLicenseSigner = signer
 	}
 }
 
@@ -275,6 +282,7 @@ type options struct {
 	offloadingConfig             infra.OffloadingConfig
 	failedWebhooksRetryPageSize  int
 	license                      models.LicenseValidation
+	offlineLicenseSigner         infra.OfflineLicenseSigner
 	hasAnalyticsSetup            bool
 	hasOpensanctionsSetup        bool
 	hasNameRecognitionSetup      bool
@@ -325,6 +333,7 @@ func newUsecasesWithOptions(repositories repositories.Repositories, o *options) 
 		offloadingConfig:             o.offloadingConfig,
 		failedWebhooksRetryPageSize:  o.failedWebhooksRetryPageSize,
 		license:                      o.license,
+		offlineLicenseSigner:         o.offlineLicenseSigner,
 		hasAnalyticsSetup:            o.hasAnalyticsSetup,
 		hasOpensanctionsSetup:        o.hasOpensanctionsSetup,
 		hasNameRecognizerSetup:       o.hasNameRecognitionSetup,

@@ -79,10 +79,10 @@ func RunTaskQueue(apiVersion string, only, onlyArgs string) error {
 		}
 	}
 
-	licenseConfig := models.LicenseConfiguration{
-		LicenseKey:             utils.GetEnv("LICENSE_KEY", ""),
-		KillIfReadLicenseError: utils.GetEnv("KILL_IF_READ_LICENSE_ERROR", false),
-	}
+	licenseConfig := infra.NewLicenseConfiguration(
+		utils.GetEnv("LICENSE_KEY", ""),
+		utils.GetEnv("KILL_IF_READ_LICENSE_ERROR", false),
+	)
 
 	workerConfig := WorkerConfig{
 		deltaSearchRates:             deltaSearchRates,
@@ -269,7 +269,7 @@ func RunTaskQueue(apiVersion string, only, onlyArgs string) error {
 		utils.LogAndReportSentryError(ctx, err)
 		return errors.Wrap(err, "failed to get deployment ID from Marble DB")
 	}
-	license := infra.VerifyLicense(licenseConfig, deploymentMetadata.Value)
+	license := infra.VerifyLicense(ctx, licenseConfig, deploymentMetadata.Value)
 
 	LoadFeatureFlags(ctx, repositories)
 

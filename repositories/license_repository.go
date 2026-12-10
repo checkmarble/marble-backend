@@ -83,6 +83,7 @@ func (repo *MarbleDbRepository) CreateLicense(ctx context.Context, exec Executor
 				"continuous_screening",
 				"user_scoring",
 				"lexisnexis",
+				"graph_exploration",
 			).
 			Values(
 				license.Id,
@@ -104,6 +105,7 @@ func (repo *MarbleDbRepository) CreateLicense(ctx context.Context, exec Executor
 				license.LicenseEntitlements.ContinuousScreening,
 				license.LicenseEntitlements.UserScoring,
 				license.LicenseEntitlements.LexisNexis,
+				license.LicenseEntitlements.GraphExploration,
 			),
 	)
 	return err
@@ -148,6 +150,7 @@ func (repo *MarbleDbRepository) UpdateLicense(ctx context.Context, exec Executor
 		query = query.Set("continuous_screening", licenseEntitlements.ContinuousScreening)
 		query = query.Set("user_scoring", licenseEntitlements.UserScoring)
 		query = query.Set("lexisnexis", licenseEntitlements.LexisNexis)
+		query = query.Set("graph_exploration", licenseEntitlements.GraphExploration)
 	}
 
 	err := ExecBuilder(

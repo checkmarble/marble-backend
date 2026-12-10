@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/cockroachdb/errors"
+	"github.com/google/uuid"
 	"github.com/guregu/null/v5"
 )
 
@@ -139,7 +140,25 @@ func (l *UpdateLicenseInput) Validate() error {
 	return nil
 }
 
+type OfflineLicense struct {
+	Id             string
+	LicenseId      string
+	Kid            string
+	SignedAt       time.Time
+	ExpirationDate time.Time
+	SignedBy       uuid.UUID
+	Token          string
+	LicenseEntitlements
+}
+
+type CreateOfflineLicenseInput struct {
+	LicenseId           uuid.UUID
+	ExpirationDate      null.Time
+	LicenseEntitlements null.Value[LicenseEntitlements]
+}
+
 type LicenseConfiguration struct {
 	LicenseKey             string
+	OfflineLicense         string
 	KillIfReadLicenseError bool
 }
