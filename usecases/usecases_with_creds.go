@@ -590,9 +590,16 @@ func (usecases *UsecasesWithCreds) NewSarGenerationUsecase() *sargen.Usecase {
 // NewSarGenerationWorker builds the River worker of SAR generation jobs. The
 // orchestrator reads with the declaration's organization, not the credentials.
 // timeout is SAR_GENERATION_TIMEOUT and parallelism SAR_GENERATION_PARALLELISM
-// (<= 0 -> engine defaults), both parsed by the worker config.
-func (usecases *UsecasesWithCreds) NewSarGenerationWorker(timeout time.Duration, parallelism int) *engine.Worker {
+// (<= 0 -> engine defaults), traceBucketUrl SAR_GENERATION_TRACE_BUCKET_URL
+// (empty: no trace is stored), all parsed by the worker config.
+func (usecases *UsecasesWithCreds) NewSarGenerationWorker(timeout time.Duration, parallelism int,
+	traceBucketUrl string,
+) *engine.Worker {
 	repo := usecases.Repositories.MarbleDbRepository
+	var traces engine.TraceStore
+	if traceBucketUrl != "" {
+		traces = engine.BlobTraceStore{Blobs: usecases.Repositories.BlobRepository, BucketUrl: traceBucketUrl}
+	}
 	o := engine.NewOrchestrator(engine.Deps{
 		ExecutorFactory:    usecases.NewExecutorFactory(),
 		TransactionFactory: usecases.NewTransactionFactory(),
@@ -602,6 +609,7 @@ func (usecases *UsecasesWithCreds) NewSarGenerationWorker(timeout time.Duration,
 		DataModels:         utils.Ptr(usecases.NewDataModelUseCase()),
 		Runner:             engine.UnavailableRunner{}, // no LLM agent yet
 		Prompts:            engine.FSPrompts{FS: usecases.aiPromptsFS},
+		Traces:             traces,
 		FormatGetter:       formats.Get,
 		Parallelism:        parallelism,
 	})

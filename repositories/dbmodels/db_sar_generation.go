@@ -45,7 +45,6 @@ func AdaptSarGenerationJob(db DBSarGenerationJob) (models.SarGenerationJob, erro
 	}, nil
 }
 
-// DBSarGenerationTask does not include the trace column (loaded on demand).
 type DBSarGenerationTask struct {
 	Id         uuid.UUID       `db:"id"`
 	JobId      uuid.UUID       `db:"job_id"`
@@ -58,6 +57,7 @@ type DBSarGenerationTask struct {
 	Output     json.RawMessage `db:"output"`
 	Wrote      bool            `db:"wrote"`
 	Error      *string         `db:"error"`
+	TraceFile  *string         `db:"trace_file"`
 	StartedAt  *time.Time      `db:"started_at"`
 	FinishedAt *time.Time      `db:"finished_at"`
 }
@@ -77,13 +77,14 @@ func AdaptSarGenerationTask(db DBSarGenerationTask) (models.SarGenerationTask, e
 		Output:     db.Output,
 		Wrote:      db.Wrote,
 		Error:      utils.Or(db.Error, ""),
+		TraceFile:  utils.Or(db.TraceFile, ""),
 		StartedAt:  db.StartedAt,
 		FinishedAt: db.FinishedAt,
 	}, nil
 }
 
 // DBSarGenerationTaskSummary is the light projection of a task (no input,
-// output or trace).
+// output or trace file).
 type DBSarGenerationTaskSummary struct {
 	Id         uuid.UUID  `db:"id"`
 	JobId      uuid.UUID  `db:"job_id"`

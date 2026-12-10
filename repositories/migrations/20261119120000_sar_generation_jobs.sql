@@ -33,7 +33,9 @@ CREATE TABLE sar_generation_tasks (
     -- wrote: applying the task changed the declaration document.
     wrote boolean NOT NULL DEFAULT false,
     error text,
-    trace jsonb,
+    -- trace_file: key of the trace of the last run in SAR_GENERATION_TRACE_BUCKET_URL
+    -- (null when traces are not stored).
+    trace_file text,
     started_at timestamp with time zone,
     finished_at timestamp with time zone,
     created_at timestamp with time zone NOT NULL DEFAULT now()

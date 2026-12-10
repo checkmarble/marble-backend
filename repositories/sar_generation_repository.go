@@ -304,8 +304,7 @@ func (repo *MarbleDbRepository) CreateSarGenerationTasks(
 	return nil
 }
 
-// ListSarGenerationTasks returns the tasks of a job in creation order, without
-// their trace (it can be large: it is read in the database, for debugging).
+// ListSarGenerationTasks returns the tasks of a job in creation order.
 func (repo *MarbleDbRepository) ListSarGenerationTasks(
 	ctx context.Context, exec Executor, jobId uuid.UUID,
 ) ([]models.SarGenerationTask, error) {
@@ -321,7 +320,7 @@ func (repo *MarbleDbRepository) ListSarGenerationTasks(
 }
 
 // ListSarGenerationTaskSummaries is the light listing for progress views: no
-// input, output or trace.
+// input, output or trace file.
 func (repo *MarbleDbRepository) ListSarGenerationTaskSummaries(
 	ctx context.Context, exec Executor, jobId uuid.UUID,
 ) ([]models.SarGenerationTask, error) {
@@ -404,12 +403,12 @@ func execGuardedTaskUpdate(
 	return updated, nil
 }
 
-// CompleteSarGenerationTask stores the output, the trace and whether the task
+// CompleteSarGenerationTask stores the output, the trace key and whether the task
 // changed the document (wrote), and marks the task done, only if it is still
 // running at the given attempt. It returns false when no row matched
 // (superseded worker, or already finished).
 func (repo *MarbleDbRepository) CompleteSarGenerationTask(
-	ctx context.Context, exec Executor, id uuid.UUID, attempt int, wrote bool, output, trace []byte,
+	ctx context.Context, exec Executor, id uuid.UUID, attempt int, wrote bool, output []byte, traceFile string,
 ) (bool, error) {
 	if err := validateMarbleDbExecutor(exec); err != nil {
 		return false, err
@@ -419,7 +418,7 @@ func (repo *MarbleDbRepository) CompleteSarGenerationTask(
 		Set("status", string(models.SarJobStatusDone)).
 		Set("wrote", wrote).
 		Set("output", pure_utils.NormalizeNullJSON(output)).
-		Set("trace", pure_utils.NormalizeNullJSON(trace)).
+		Set("trace_file", pure_utils.NilIfZero(traceFile)).
 		Set("finished_at", squirrel.Expr("now()"))
 	return execGuardedTaskUpdate(ctx, exec, query, id, attempt)
 }
@@ -427,7 +426,7 @@ func (repo *MarbleDbRepository) CompleteSarGenerationTask(
 // FailSarGenerationTask marks the task failed, with the same attempt guard as
 // CompleteSarGenerationTask.
 func (repo *MarbleDbRepository) FailSarGenerationTask(
-	ctx context.Context, exec Executor, id uuid.UUID, attempt int, errMsg string, trace []byte,
+	ctx context.Context, exec Executor, id uuid.UUID, attempt int, errMsg string, traceFile string,
 ) (bool, error) {
 	if err := validateMarbleDbExecutor(exec); err != nil {
 		return false, err
@@ -436,7 +435,7 @@ func (repo *MarbleDbRepository) FailSarGenerationTask(
 		Update(dbmodels.TABLE_SAR_GENERATION_TASKS).
 		Set("status", string(models.SarJobStatusFailed)).
 		Set("error", pure_utils.NilIfZero(errMsg)).
-		Set("trace", pure_utils.NormalizeNullJSON(trace)).
+		Set("trace_file", pure_utils.NilIfZero(traceFile)).
 		Set("finished_at", squirrel.Expr("now()"))
 	return execGuardedTaskUpdate(ctx, exec, query, id, attempt)
 }

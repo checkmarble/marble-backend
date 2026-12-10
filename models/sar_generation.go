@@ -54,9 +54,9 @@ type SarGenerationTask struct {
 	Output     []byte
 	Wrote      bool // applying the task changed the document (set when done)
 	Error      string
-	// Trace is not loaded by the task listing (it can be large): it is read in
-	// the database, for debugging.
-	Trace      []byte
+	// TraceFile is the key of the trace of the last run in the trace bucket
+	// (SAR_GENERATION_TRACE_BUCKET_URL), for debugging; "" when not stored.
+	TraceFile  string
 	StartedAt  *time.Time
 	FinishedAt *time.Time
 }
