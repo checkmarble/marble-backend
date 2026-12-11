@@ -460,48 +460,65 @@ func (repo *ClientDbRepository) DeleteUniqueIndex(ctx context.Context, exec Exec
 	return err
 }
 
+type indexInCreation struct {
+	IndexName   string
+	TableName   string
+	Phase       string
+	PercentDone float64
+}
+
+// listIndexesInCreation identifies builds by their index OID rather than by parsing the query text.
+// pg_stat_progress_create_index.index_relid is 0 for non-concurrent builds, which match no pg_class row,
+// so only concurrent builds are returned. The progress view covers every database in the cluster, while
+// index_relid only identifies an index within its own database, so rows are also filtered on datid.
+func (repo *ClientDbRepository) listIndexesInCreation(ctx context.Context, exec Executor) ([]indexInCreation, error) {
+	sql := `
+	SELECT
+		pgc_idx.relname AS index_name,
+		pgc_table.relname AS table_name,
+		pgi.phase,
+		(CASE
+			WHEN pgi.blocks_total > 0 THEN round(pgi.blocks_done / pgi.blocks_total::numeric * 100, 2)
+			ELSE 100
+		END)::float8 AS percent_done
+	FROM pg_stat_activity AS pga
+	INNER JOIN pg_stat_progress_create_index AS pgi ON pga.pid = pgi.pid
+	INNER JOIN pg_class AS pgc_idx ON pgc_idx.oid = pgi.index_relid
+	INNER JOIN pg_index AS pgx ON pgx.indexrelid = pgc_idx.oid
+	INNER JOIN pg_class AS pgc_table ON pgc_table.oid = pgx.indrelid
+	INNER JOIN pg_namespace AS pgn ON pgn.oid = pgc_idx.relnamespace
+	WHERE pgn.nspname = $1
+		AND pga.leader_pid IS NULL
+		AND pgi.datid = (SELECT oid FROM pg_database WHERE datname = current_database())
+	`
+
+	rows, err := exec.Query(ctx, sql, exec.DatabaseSchema().Schema)
+	if err != nil {
+		return nil, errors.Wrap(err, "error while querying DB to read indexes in creation")
+	}
+
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (indexInCreation, error) {
+		var idx indexInCreation
+		err := row.Scan(&idx.IndexName, &idx.TableName, &idx.Phase, &idx.PercentDone)
+		return idx, err
+	})
+}
+
 func (repo *ClientDbRepository) ListIndicesPendingCreation(ctx context.Context, exec Executor) ([]string, error) {
 	if err := validateClientDbExecutor(exec); err != nil {
 		return nil, err
 	}
 
-	sql := `
-		select
-			coalesce(
-					pgai.indexrelname,
-					split_part(trim(split_part(query, 'concurrently', 2)), ' ', 1)
-			) as index,
-			pgi.phase,
-			case
-			when pgi.blocks_total > 0 then round(pgi.blocks_done / pgi.blocks_total::numeric * 100, 2)
-			else 100
-			end AS "% done"
-		from pg_stat_activity pga
-		left join pg_stat_progress_create_index pgi on pga.pid = pgi.pid
-		left join pg_class pgc on pgc.oid = pgi.relid
-		left join pg_stat_all_indexes pgai on pgai.relname = pgc.relname and pgai.indexrelid = pgi.index_relid
-		left join pg_namespace pgn on pgn.oid  = pgc.relnamespace
-		where
-			pgn.nspname = $1
-			and pga.query ~* E'^\\ycreate(?:\\s+unique)?\\s+index\\s+concurrently\\y'
-			and pga.leader_pid is null
-		;
-	`
-
-	rows, err := exec.Query(ctx, sql, exec.DatabaseSchema().Schema)
+	inCreation, err := repo.listIndexesInCreation(ctx, exec)
 	if err != nil {
-		return nil, errors.Wrap(err, "error while querying DB to read indexes")
+		return nil, errors.Wrap(err, "error while listing indexes pending creation")
 	}
 
-	indices, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (string, error) {
-		var indexName string
-
-		err := row.Scan(&indexName, nil, nil)
-
-		return indexName, err
-	})
-
-	return indices, err
+	names := make([]string, 0, len(inCreation))
+	for _, idx := range inCreation {
+		names = append(names, idx.IndexName)
+	}
+	return names, nil
 }
 
 func (repo *ClientDbRepository) ListInvalidIndices(ctx context.Context, exec Executor) ([]string, error) {
