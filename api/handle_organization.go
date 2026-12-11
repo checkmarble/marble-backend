@@ -163,6 +163,27 @@ func handleDeleteOrganization(uc usecases.Usecases) func(c *gin.Context) {
 	}
 }
 
+func handleListOrganizationIndexes(uc usecases.Usecases) func(c *gin.Context) {
+	return func(c *gin.Context) {
+		ctx := c.Request.Context()
+
+		organizationId, err := uuid.Parse(c.Param("organization_id"))
+		if err != nil {
+			c.Status(http.StatusBadRequest)
+			return
+		}
+
+		usecase := usecasesWithCreds(ctx, uc).NewOrganizationIndexesUsecase()
+		indexes, err := usecase.ListIndexes(ctx, organizationId)
+		if presentError(ctx, c, err) {
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{
+			"indexes": pure_utils.Map(indexes, dto.AdaptClientDbIndexDto),
+		})
+	}
+}
+
 func handleGetOrganizationFeatureAccess(uc usecases.Usecases) func(c *gin.Context) {
 	return func(c *gin.Context) {
 		ctx := c.Request.Context()

@@ -521,6 +521,78 @@ func (repo *ClientDbRepository) ListIndicesPendingCreation(ctx context.Context, 
 	return names, nil
 }
 
+// ListClientDbIndexes lists every index of the client schema, whatever created it, for monitoring.
+func (repo *ClientDbRepository) ListClientDbIndexes(ctx context.Context, exec Executor) ([]models.ClientDbIndex, error) {
+	if err := validateClientDbExecutor(exec); err != nil {
+		return nil, err
+	}
+
+	sql := `
+	SELECT
+		pgc_idx.relname AS index_name,
+		pgc_table.relname AS table_name,
+		pg_get_indexdef(pgx.indexrelid) AS definition,
+		pgx.indisunique,
+		pgx.indisvalid,
+		pgi.phase,
+		(CASE
+			WHEN pgi.phase IS NULL THEN NULL
+			WHEN pgi.blocks_total > 0 THEN round(pgi.blocks_done / pgi.blocks_total::numeric * 100, 2)
+			ELSE 100
+		END)::float8 AS percent_done,
+		pg_relation_size(pgx.indexrelid) AS size_bytes,
+		COALESCE(psui.idx_scan, 0) AS idx_scan
+	FROM pg_index AS pgx
+	INNER JOIN pg_class AS pgc_idx ON pgc_idx.oid = pgx.indexrelid
+	INNER JOIN pg_class AS pgc_table ON pgc_table.oid = pgx.indrelid
+	INNER JOIN pg_namespace AS pgn ON pgn.oid = pgc_idx.relnamespace
+	LEFT JOIN pg_stat_progress_create_index AS pgi ON pgi.index_relid = pgx.indexrelid
+		AND pgi.datid = (SELECT oid FROM pg_database WHERE datname = current_database())
+	LEFT JOIN pg_stat_user_indexes AS psui ON psui.indexrelid = pgx.indexrelid
+	WHERE pgn.nspname = $1
+	ORDER BY pgc_table.relname, pgc_idx.relname
+	`
+
+	rows, err := exec.Query(ctx, sql, exec.DatabaseSchema().Schema)
+	if err != nil {
+		return nil, errors.Wrap(err, "error while querying DB to list indexes")
+	}
+
+	indexes, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (models.ClientDbIndex, error) {
+		var idx models.ClientDbIndex
+		var isValid bool
+		err := row.Scan(
+			&idx.Name,
+			&idx.TableName,
+			&idx.Definition,
+			&idx.IsUnique,
+			&isValid,
+			&idx.Phase,
+			&idx.PercentDone,
+			&idx.SizeBytes,
+			&idx.Scans,
+		)
+		idx.Status = clientDbIndexStatus(idx.Phase != nil, isValid)
+		return idx, err
+	})
+	if err != nil {
+		return nil, errors.Wrap(err, "error while collecting rows for indexes")
+	}
+
+	return indexes, nil
+}
+
+// clientDbIndexStatus gives in progress precedence over failed, since a concurrent build in progress is not valid yet.
+func clientDbIndexStatus(inProgress, isValid bool) models.ClientDbIndexStatus {
+	if inProgress {
+		return models.ClientDbIndexStatusInProgress
+	} else if isValid {
+		return models.ClientDbIndexStatusValid
+	} else {
+		return models.ClientDbIndexStatusFailed
+	}
+}
+
 func (repo *ClientDbRepository) ListInvalidIndices(ctx context.Context, exec Executor) ([]string, error) {
 	if err := validateClientDbExecutor(exec); err != nil {
 		return nil, err

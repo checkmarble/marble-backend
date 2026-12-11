@@ -348,6 +348,14 @@ func (usecases *UsecasesWithCreds) NewScenarioPublicationUsecase() *ScenarioPubl
 	)
 }
 
+func (usecases *UsecasesWithCreds) NewOrganizationIndexesUsecase() OrganizationIndexesUsecase {
+	return NewOrganizationIndexesUsecase(
+		usecases.NewExecutorFactory(),
+		usecases.NewEnforceOrganizationSecurity(),
+		&usecases.Repositories.ClientDbRepository,
+	)
+}
+
 func (usecases *UsecasesWithCreds) NewClientDbIndexEditor() indexes.ClientDbIndexEditor {
 	return indexes.NewClientDbIndexEditor(
 		usecases.NewExecutorFactory(),
