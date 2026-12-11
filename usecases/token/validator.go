@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"net"
-	"slices"
 	"time"
 
 	"github.com/checkmarble/marble-backend/models"
@@ -106,17 +105,6 @@ func (v *Validator) withRoleBindings(ctx context.Context, credentials models.Cre
 	if (principalType == "api_key" || credentials.OrganizationId != uuid.Nil) &&
 		len(credentials.RoleBindings) == 0 {
 		return models.Credentials{}, errors.Errorf("%w: no applicable grant", models.UnAuthorizedError)
-	}
-
-	// Likewise, bindings whose caveats are not satisfied by this request (second
-	// factor, network, time windows) do not grant access to the organization.
-	// Organization access checks rely on the organization of the credentials
-	// alone, so they must not be issued without an active binding.
-	if credentials.OrganizationId != uuid.Nil &&
-		!slices.ContainsFunc(credentials.RoleBindings, func(binding models.RoleBinding) bool {
-			return binding.IsActive(credentials.RoleBindingBundle)
-		}) {
-		return models.Credentials{}, errors.Wrap(models.ForbiddenError, "no active role binding for this request")
 	}
 
 	credentials.TenantId = tenantId

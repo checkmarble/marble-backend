@@ -204,8 +204,13 @@ func handleGetOrganizationFeatureAccess(uc usecases.Usecases) func(c *gin.Contex
 			return
 		}
 
+		var userId *models.UserId
+		if creds.ActorIdentity.UserId != "" {
+			userId = &creds.ActorIdentity.UserId
+		}
+
 		usecase := usecasesWithCreds(ctx, uc).NewOrganizationUseCase()
-		featureAccess, err := usecase.GetOrganizationFeatureAccess(ctx, orgId, utils.Ptr(creds.ActorIdentity.UserId))
+		featureAccess, err := usecase.GetOrganizationFeatureAccess(ctx, orgId, userId)
 		if presentError(ctx, c, err) {
 			return
 		}

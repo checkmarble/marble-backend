@@ -2,12 +2,14 @@ package security
 
 import (
 	"github.com/checkmarble/marble-backend/models"
+	"github.com/checkmarble/marble-backend/utils"
 	"github.com/cockroachdb/errors"
 	"github.com/google/uuid"
 )
 
 type EnforceSecurityOrganization interface {
 	EnforceSecurity
+	ReadOrganizationFeatureAccess(organizationId uuid.UUID) error
 	ListOrganization() error
 	CreateOrganization() error
 	EditOrganization(org models.Organization) error
@@ -22,6 +24,13 @@ type EnforceSecurityOrganization interface {
 type EnforceSecurityOrganizationImpl struct {
 	EnforceSecurity
 	Credentials models.Credentials
+}
+
+// ReadOrganizationFeatureAccess does not require an active role binding, so that
+// clients can know what the organization offers while access is not granted
+// (for instance, before the second factor is used).
+func (e *EnforceSecurityOrganizationImpl) ReadOrganizationFeatureAccess(organizationId uuid.UUID) error {
+	return utils.EnforceOrganizationMembership(e.Credentials, organizationId)
 }
 
 func (e *EnforceSecurityOrganizationImpl) ListOrganization() error {

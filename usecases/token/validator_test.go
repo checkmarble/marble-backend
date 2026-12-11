@@ -153,15 +153,11 @@ func TestValidator_Validate_APIKey(t *testing.T) {
 				v := Validator{getter: mockKeyAndOrganizationGetter}
 
 				credentials, err := v.ValidateTokenOrKey(ctx, "", key, test.clientIp)
-				if len(test.permissions) == 0 {
-					// No binding is active for this request.
-					assert.ErrorIs(t, err, models.ForbiddenError)
-					return
-				}
 				assert.NoError(t, err)
 				assert.Equal(t, test.clientIp, credentials.RoleBindingBundle.ClientIp)
-				assert.Equal(t, test.permissions, credentials.Permissions)
+				assert.ElementsMatch(t, test.permissions, credentials.Permissions)
 				assert.Equal(t, len(test.permissions) > 0, credentials.HasRole(models.ADMIN))
+				assert.Equal(t, len(test.permissions) > 0, credentials.HasActiveBinding())
 			})
 		}
 	})
@@ -429,14 +425,10 @@ func TestValidator_Validate_Token(t *testing.T) {
 				}
 
 				credentials, err := v.ValidateTokenOrKey(ctx, token, "", nil)
-				if test.permissions == nil {
-					// No binding is active for this request.
-					assert.ErrorIs(t, err, models.ForbiddenError)
-					return
-				}
 				assert.NoError(t, err)
-				assert.Equal(t, test.permissions, credentials.Permissions)
+				assert.ElementsMatch(t, test.permissions, credentials.Permissions)
 				assert.Equal(t, test.usedSecondFactor || test.exempt, credentials.HasRole(models.VIEWER))
+				assert.Equal(t, test.permissions != nil, credentials.HasActiveBinding())
 			})
 		}
 	})

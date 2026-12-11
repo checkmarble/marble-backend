@@ -59,15 +59,24 @@ func (f FeatureAccessReader) GetOrganizationFeatureAccess(
 	organizationId uuid.UUID,
 	userId *models.UserId,
 ) (models.OrganizationFeatureAccess, error) {
+	if err := f.enforceSecurity.ReadOrganization(organizationId); err != nil {
+		return models.OrganizationFeatureAccess{}, err
+	}
+
+	return f.GetOrganizationFeatureAccessUnchecked(ctx, organizationId, userId)
+}
+
+// Callers are responsible for enforcing access to the organization.
+func (f FeatureAccessReader) GetOrganizationFeatureAccessUnchecked(
+	ctx context.Context,
+	organizationId uuid.UUID,
+	userId *models.UserId,
+) (models.OrganizationFeatureAccess, error) {
 	cache := f.cache.NewExecutor(organizationId)
 
 	cacheKey := cache.Key("feature-access")
 	if userId != nil {
 		cacheKey = cache.Key("feature-access", "user", string(*userId))
-	}
-
-	if err := f.enforceSecurity.ReadOrganization(organizationId); err != nil {
-		return models.OrganizationFeatureAccess{}, err
 	}
 
 	if entitlements, err := repositories.RedisLoadMap[models.OrganizationFeatureAccess](ctx, cache, cacheKey); err == nil {

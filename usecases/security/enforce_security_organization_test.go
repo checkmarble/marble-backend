@@ -1,6 +1,7 @@
 package security
 
 import (
+	"net"
 	"testing"
 
 	"github.com/checkmarble/marble-backend/models"
@@ -8,6 +9,32 @@ import (
 	"github.com/cockroachdb/errors"
 	"github.com/stretchr/testify/assert"
 )
+
+func TestReadOrganizationFeatureAccess_WithoutActiveBinding(t *testing.T) {
+	orgId := utils.TextToUUID("org")
+	office, err := models.ParseSubnet("10.0.0.0/8")
+	assert.NoError(t, err)
+
+	creds := models.Credentials{
+		OrganizationId: orgId,
+		ActorIdentity:  models.Identity{UserId: "principal"},
+		RoleBindings: []models.RoleBinding{{
+			Role:        models.ADMIN,
+			OrgId:       orgId,
+			Permissions: models.ADMIN.Permissions(),
+			Conditions:  models.RoleBindingConditions{Networks: []models.Subnet{office}},
+		}},
+		RoleBindingBundle: models.RoleBindingBundle{ClientIp: net.ParseIP("192.168.1.1")},
+	}
+	e := EnforceSecurityOrganizationImpl{
+		EnforceSecurity: &EnforceSecurityImpl{Credentials: creds},
+		Credentials:     creds,
+	}
+
+	assert.NoError(t, e.ReadOrganizationFeatureAccess(orgId))
+	assert.ErrorIs(t, e.ReadOrganizationFeatureAccess(utils.TextToUUID("other")), models.ForbiddenError)
+	assert.ErrorIs(t, e.ReadOrganization(orgId), models.ForbiddenError)
+}
 
 func TestEditScreeningProvider(t *testing.T) {
 	orgId := utils.TextToUUID("org")
