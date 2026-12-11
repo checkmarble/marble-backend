@@ -346,6 +346,7 @@ func addRoutes(r *gin.Engine, conf Configuration, uc usecases.Usecases, auth uti
 	router.PUT("/organizations/:organization_id/subnets", tom, handleUpdateOrganizationSubnets(uc))
 
 	// TODO: deprecated, still used by the back-office. Modify back-office to use the new endpoint below with organization_id query param
+	router.GET("/organizations/:organization_id/indexes", tom, handleListOrganizationIndexes(uc))
 	router.GET("/organizations/:organization_id/feature_access", tom, handleGetOrganizationFeatureAccess(uc))
 	router.GET("/feature_access", tom, handleGetOrganizationFeatureAccess(uc))
 	router.PATCH("/organizations/:organization_id/feature_access", tom,
