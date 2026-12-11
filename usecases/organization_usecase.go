@@ -25,6 +25,16 @@ type OrganizationUsecaseFeatureAccessReader interface {
 	) (models.OrganizationFeatureAccess, error)
 }
 
+type organizationUsecaseFeatureAccessReader interface {
+	OrganizationUsecaseFeatureAccessReader
+
+	GetOrganizationFeatureAccessUnchecked(
+		ctx context.Context,
+		organizationId uuid.UUID,
+		user *models.UserId,
+	) (models.OrganizationFeatureAccess, error)
+}
+
 type organizationUsecaseScreeningChecksRepository interface {
 	HasScreeningConfigs(ctx context.Context, exec repositories.Executor, orgId uuid.UUID) (bool, error)
 	GetContinuousScreeningConfigsByOrgId(ctx context.Context, exec repositories.Executor, orgId uuid.UUID, provider models.ScreeningProvider) ([]models.ContinuousScreeningConfig, error)
@@ -39,7 +49,7 @@ type OrganizationUseCase struct {
 	organizationCreator          organization.OrganizationCreator
 	organizationSchemaRepository repositories.OrganizationSchemaRepository
 	executorFactory              executor_factory.ExecutorFactory
-	featureAccessReader          OrganizationUsecaseFeatureAccessReader
+	featureAccessReader          organizationUsecaseFeatureAccessReader
 	screeningConfigRepository    organizationUsecaseScreeningChecksRepository
 	isManagedMarble              bool
 }
@@ -53,7 +63,7 @@ func NewOrganizationUseCase(
 	organizationCreator organization.OrganizationCreator,
 	organizationSchemaRepository repositories.OrganizationSchemaRepository,
 	executorFactory executor_factory.ExecutorFactory,
-	featureAccessReader OrganizationUsecaseFeatureAccessReader,
+	featureAccessReader organizationUsecaseFeatureAccessReader,
 	screeningConfigRepository organizationUsecaseScreeningChecksRepository,
 	isManagedMarble bool,
 ) OrganizationUseCase {
@@ -243,7 +253,11 @@ func (usecase *OrganizationUseCase) GetOrganizationFeatureAccess(
 	organizationId uuid.UUID,
 	userId *models.UserId,
 ) (models.OrganizationFeatureAccess, error) {
-	return usecase.featureAccessReader.GetOrganizationFeatureAccess(ctx, organizationId, userId)
+	if err := usecase.enforceSecurity.ReadOrganizationFeatureAccess(organizationId); err != nil {
+		return models.OrganizationFeatureAccess{}, err
+	}
+
+	return usecase.featureAccessReader.GetOrganizationFeatureAccessUnchecked(ctx, organizationId, userId)
 }
 
 func (usecase *OrganizationUseCase) UpdateOrganizationFeatureAccess(

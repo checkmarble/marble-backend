@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/checkmarble/marble-backend/models"
+	"github.com/google/uuid"
 	"github.com/hashicorp/go-set/v2"
 
 	crdberrors "github.com/cockroachdb/errors"
@@ -50,7 +51,25 @@ type Authentication struct {
 	screeningIndexerToken string
 }
 
+// AuthedBy authenticates the request and requires an active role binding on the
+// organization of the credentials.
 func (a *Authentication) AuthedBy(methods ...AuthType) gin.HandlerFunc {
+	authenticate := a.Authenticate(methods...)
+	requireActiveBinding := a.RequireActiveBinding()
+
+	return func(c *gin.Context) {
+		authenticate(c)
+		if c.IsAborted() {
+			return
+		}
+
+		requireActiveBinding(c)
+	}
+}
+
+// Authenticate only establishes the identity of the caller. Routes using it alone
+// must not rely on the credentials to grant access to the organization.
+func (a *Authentication) Authenticate(methods ...AuthType) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		// If the middleware is executing, but no route was matched, we
 		// short-circuit with a 404.
@@ -72,7 +91,6 @@ func (a *Authentication) AuthedBy(methods ...AuthType) gin.HandlerFunc {
 				return
 			}
 			if token != "" && token == a.screeningIndexerToken {
-				c.Next()
 				return
 			}
 		}
@@ -145,7 +163,20 @@ func (a *Authentication) AuthedBy(methods ...AuthType) gin.HandlerFunc {
 				With(slog.Any("Roles", activeRoles.Slice()))
 			c.Request = c.Request.WithContext(context.WithValue(newContext, ContextKeyLogger, logger))
 		}
-		c.Next()
+	}
+}
+
+// RequireActiveBinding rejects credentials bound to an organization where none of
+// their role bindings is active for this request (second factor, network, time
+// windows failing), since they would otherwise grant access to the organization.
+func (a *Authentication) RequireActiveBinding() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		creds, _ := CredentialsFromCtx(c.Request.Context())
+
+		if creds.OrganizationId != uuid.Nil && !creds.HasActiveBinding() {
+			_ = c.Error(crdberrors.Errorf("no active role binding for this request: %w", models.ForbiddenError))
+			c.AbortWithStatus(http.StatusForbidden)
+		}
 	}
 }
 

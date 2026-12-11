@@ -461,6 +461,7 @@ func (usecases *Usecases) AstEvaluationEnvironmentFactory(params ast_eval.Evalua
 	enforceSecurity := &security.EnforceSecurityImpl{
 		Credentials: models.Credentials{
 			OrganizationId: params.OrganizationId,
+			RoleBindings:   []models.RoleBinding{{OrgId: params.OrganizationId}},
 		},
 	}
 
