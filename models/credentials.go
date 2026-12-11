@@ -46,6 +46,15 @@ func (c Credentials) HasRole(roles ...Role) bool {
 	return false
 }
 
+// HasActiveBinding reports whether any role binding has its caveats satisfied
+// by the current request, which is required for the credentials to grant any
+// access to their organization.
+func (c Credentials) HasActiveBinding() bool {
+	return slices.ContainsFunc(c.RoleBindings, func(binding RoleBinding) bool {
+		return binding.IsActive(c.RoleBindingBundle)
+	})
+}
+
 func (c Credentials) HasPermission(perm Permission) bool {
 	for _, binding := range c.RoleBindings {
 		if binding.IsActive(c.RoleBindingBundle) && slices.Contains(binding.Permissions, perm) {

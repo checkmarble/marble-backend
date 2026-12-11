@@ -122,12 +122,16 @@ func addRoutes(r *gin.Engine, conf Configuration, uc usecases.Usecases, auth uti
 			handleGetContinuousScreeningFull(uc))
 	}
 
-	router := r.Group("/", auth.AuthedBy(utils.FederatedBearerToken, utils.PublicApiKey),
+	authenticated := r.Group("/", auth.Authenticate(utils.FederatedBearerToken, utils.PublicApiKey),
 		allowedNetworksGuard.Guard(usecases.AllowedNetworksOther))
 
-	router.GET("/credentials", tom, handleGetCredentials())
+	authenticated.GET("/credentials", tom, handleGetCredentials())
+	authenticated.GET("/me/organizations", tom, handleMyOrganizations(uc))
+	authenticated.GET("/feature_access", tom, handleGetOrganizationFeatureAccess(uc))
+
+	router := authenticated.Group("/", auth.RequireActiveBinding())
+
 	router.PATCH("/config/usage-tracking", tom, handleUpdateUsageTracking(uc))
-	router.GET("/me/organizations", tom, handleMyOrganizations(uc))
 
 	infra.RouteWithFeatureFlag(router, infra.CUSTOM_ROLES_FEATURE_FLAG, func(r gin.IRoutes) {
 		r.GET("/roles", tom, handleGetRoles(uc))
@@ -345,9 +349,8 @@ func addRoutes(r *gin.Engine, conf Configuration, uc usecases.Usecases, auth uti
 	router.DELETE("/organizations/:organization_id", tom, handleDeleteOrganization(uc))
 	router.PUT("/organizations/:organization_id/subnets", tom, handleUpdateOrganizationSubnets(uc))
 
-	// TODO: deprecated, still used by the back-office. Modify back-office to use the new endpoint below with organization_id query param
+	// TODO: deprecated, still used by the back-office. Modify back-office to use the /feature_access endpoint with organization_id query param
 	router.GET("/organizations/:organization_id/feature_access", tom, handleGetOrganizationFeatureAccess(uc))
-	router.GET("/feature_access", tom, handleGetOrganizationFeatureAccess(uc))
 	router.PATCH("/organizations/:organization_id/feature_access", tom,
 		handlePatchOrganizationFeatureAccess(uc))
 

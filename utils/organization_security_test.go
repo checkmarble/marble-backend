@@ -1,6 +1,7 @@
 package utils
 
 import (
+	"net"
 	"testing"
 
 	"github.com/checkmarble/marble-backend/models"
@@ -12,9 +13,29 @@ func TestEnforceOrganizationAccess(t *testing.T) {
 	orgId := TextToUUID("1234")
 	err := EnforceOrganizationAccess(models.Credentials{
 		OrganizationId: orgId,
-		RoleBindings:   []models.RoleBinding{},
+		RoleBindings:   []models.RoleBinding{{OrgId: orgId}},
 	}, orgId)
 	assert.NoError(t, err)
+}
+
+func TestEnforceOrganizationAccess_NoActiveBinding(t *testing.T) {
+	orgId := TextToUUID("1234")
+	office, err := models.ParseSubnet("10.0.0.0/8")
+	assert.NoError(t, err)
+
+	creds := models.Credentials{
+		OrganizationId: orgId,
+		RoleBindings: []models.RoleBinding{{
+			OrgId:      orgId,
+			Conditions: models.RoleBindingConditions{Networks: []models.Subnet{office}},
+		}},
+		RoleBindingBundle: models.RoleBindingBundle{ClientIp: net.ParseIP("192.168.1.1")},
+	}
+
+	assert.ErrorIs(t, EnforceOrganizationAccess(creds, orgId), models.ForbiddenError)
+	assert.NoError(t, EnforceOrganizationMembership(creds, orgId))
+	assert.ErrorIs(t, EnforceOrganizationMembership(creds, TextToUUID("other")), models.ForbiddenError)
+	assert.ErrorIs(t, EnforceOrganizationMembership(models.Credentials{}, orgId), models.ForbiddenError)
 }
 
 func TestEnforceOrganizationAccess_EmptyCredential(t *testing.T) {

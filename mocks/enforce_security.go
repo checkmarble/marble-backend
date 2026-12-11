@@ -18,6 +18,11 @@ func (e *EnforceSecurity) ReadOrganization(organizationId uuid.UUID) error {
 	return args.Error(0)
 }
 
+func (e *EnforceSecurity) ReadOrganizationFeatureAccess(organizationId uuid.UUID) error {
+	args := e.Called(organizationId)
+	return args.Error(0)
+}
+
 func (e *EnforceSecurity) Permission(permission models.Permission) error {
 	args := e.Called(permission)
 	return args.Error(0)

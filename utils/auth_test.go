@@ -101,6 +101,18 @@ func TestAuthedBy(t *testing.T) {
 			expectedStatus: http.StatusUnauthorized,
 		},
 		{
+			name:    "forbidden when validation is forbidden",
+			methods: []AuthType{PublicApiKey},
+			setupHeaders: func(r *http.Request) {
+				r.Header.Set("X-API-Key", "test-api-key")
+			},
+			setupValidator: func(v *MockValidator) {
+				v.On("ValidateTokenOrKey", mock.Anything, "", "test-api-key", mock.Anything).
+					Return(models.Credentials{}, errors.Errorf("%w: forbidden", models.ForbiddenError))
+			},
+			expectedStatus: http.StatusForbidden,
+		},
+		{
 			name:    "forbidden when no role binding is active",
 			methods: []AuthType{PublicApiKey},
 			setupHeaders: func(r *http.Request) {
@@ -108,7 +120,7 @@ func TestAuthedBy(t *testing.T) {
 			},
 			setupValidator: func(v *MockValidator) {
 				v.On("ValidateTokenOrKey", mock.Anything, "", "test-api-key", mock.Anything).
-					Return(models.Credentials{}, errors.Errorf("%w: no active role binding for this request", models.ForbiddenError))
+					Return(credentialsWithoutActiveBinding(), nil)
 			},
 			expectedStatus: http.StatusForbidden,
 		},
@@ -247,6 +259,78 @@ func TestAuthedBy(t *testing.T) {
 
 			assert.Equal(t, tt.expectedStatus, w.Code)
 			validator.AssertExpectations(t)
+		})
+	}
+}
+
+func credentialsWithoutActiveBinding() models.Credentials {
+	orgId := TextToUUID("org")
+	office, _ := models.ParseSubnet("10.0.0.0/8")
+
+	return models.Credentials{
+		OrganizationId: orgId,
+		ActorIdentity:  models.Identity{Email: "test@example.com"},
+		RoleBindings: []models.RoleBinding{{
+			Role:       models.ADMIN,
+			OrgId:      orgId,
+			Conditions: models.RoleBindingConditions{Networks: []models.Subnet{office}},
+		}},
+		RoleBindingBundle: models.RoleBindingBundle{ClientIp: net.ParseIP("192.168.1.1")},
+	}
+}
+
+func TestAuthenticateAndRequireActiveBinding(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	activeCreds := credentialsWithoutActiveBinding()
+	activeCreds.RoleBindingBundle.ClientIp = net.ParseIP("10.1.2.3")
+
+	tests := []struct {
+		name                 string
+		creds                models.Credentials
+		requireActiveBinding bool
+		expectedStatus       int
+	}{
+		{"authenticate only, inactive binding", credentialsWithoutActiveBinding(), false, http.StatusOK},
+		{"require active binding, inactive binding", credentialsWithoutActiveBinding(), true, http.StatusForbidden},
+		{"require active binding, active binding", activeCreds, true, http.StatusOK},
+		{
+			"require active binding, no organization",
+			models.Credentials{ActorIdentity: models.Identity{Email: "test@example.com"}},
+			true,
+			http.StatusOK,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			validator := new(MockValidator)
+			validator.On("ValidateTokenOrKey", mock.Anything, "test-jwt", "", mock.Anything).
+				Return(tt.creds, nil)
+
+			auth := NewAuthentication(validator, "test-indexer-token")
+
+			w := httptest.NewRecorder()
+			_, engine := gin.CreateTestContext(w)
+
+			handlers := []gin.HandlerFunc{auth.Authenticate(FederatedBearerToken)}
+			if tt.requireActiveBinding {
+				handlers = append(handlers, auth.RequireActiveBinding())
+			}
+			handlers = append(handlers, func(c *gin.Context) {
+				creds, found := CredentialsFromCtx(c.Request.Context())
+				assert.True(t, found)
+				assert.Equal(t, tt.creds.OrganizationId, creds.OrganizationId)
+				c.Status(http.StatusOK)
+			})
+
+			engine.GET("/test", handlers...)
+
+			req := httptest.NewRequest(http.MethodGet, "/test", nil)
+			req.Header.Set("Authorization", "Bearer test-jwt")
+			engine.ServeHTTP(w, req)
+
+			assert.Equal(t, tt.expectedStatus, w.Code)
 		})
 	}
 }
