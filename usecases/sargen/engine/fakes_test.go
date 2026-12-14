@@ -196,6 +196,8 @@ type memRepo struct {
 	dataModel models.DataModel
 	// Touches counts heartbeats per job.
 	Touches int
+	// FailStatusWrite, when set, is returned by the writes of the failed status.
+	FailStatusWrite error
 	// StatusHistory lists the successful job status transitions.
 	StatusHistory []models.SarJobStatus
 	// UpdateCalls counts document writes (to assert "version unchanged").
@@ -287,6 +289,9 @@ func (r *memRepo) SetSarGenerationJobStatus(ctx context.Context, _ repositories.
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if status == models.SarJobStatusFailed && r.FailStatusWrite != nil {
+		return false, r.FailStatusWrite
+	}
 	j := r.jobs[id]
 	if j.Status != models.SarJobStatusPending && j.Status != models.SarJobStatusRunning {
 		return false, nil

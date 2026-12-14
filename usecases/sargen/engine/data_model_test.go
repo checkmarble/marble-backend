@@ -164,10 +164,15 @@ func TestDataModelTool_ReturnsSemanticTypeNullableAndMetadata(t *testing.T) {
 	tc.DataModel = demoDataModel()
 	raw := toolsCall(t, CommonTools(tc), "data_model", `{"table":"transactions"}`)
 
-	var out struct {
-		Fields []map[string]any `json:"fields"`
+	var wrapped struct {
+		Type string `json:"type"`
+		Data struct {
+			Fields []map[string]any `json:"fields"`
+		} `json:"data"`
 	}
-	require.NoError(t, json.Unmarshal([]byte(raw), &out))
+	require.NoError(t, json.Unmarshal([]byte(raw), &wrapped))
+	assert.Equal(t, clientDataType, wrapped.Type, "client-written descriptions come in the untrusted-data envelope")
+	out := wrapped.Data
 	by := map[string]map[string]any{}
 	for _, f := range out.Fields {
 		by[f["name"].(string)] = f

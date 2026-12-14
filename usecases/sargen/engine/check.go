@@ -205,7 +205,7 @@ func (c *checker) checkFills(final json.RawMessage) checkResult {
 			}
 		}
 	}
-	withoutFill := func(skip int) *core.Document {
+	withoutFill := func(skip int) (*core.Document, core.ApplyResult) {
 		d := c.tc.Doc.Clone()
 		rest := make([]core.Fill, 0, len(fills))
 		for i, f := range fills {
@@ -213,10 +213,10 @@ func (c *checker) checkFills(final json.RawMessage) checkResult {
 				rest = append(rest, f)
 			}
 		}
-		core.ApplyFills(c.tc.Format.Spec(), d, rest, c.applyOptions(d))
-		return d
+		res := core.ApplyFills(c.tc.Format.Spec(), d, rest, c.applyOptions(d))
+		return d, res
 	}
-	ruleIssues := c.newRuleIssues(clone, good, rejectedIdx, withoutFill)
+	ruleIssues := c.newRuleIssues(clone, applied, good, rejectedIdx, withoutFill)
 	for i, g := range good {
 		issue, bad := rejectedIdx[i]
 		if !bad {
@@ -287,8 +287,8 @@ func (c *checker) issuesBefore() map[ruleKey]bool {
 // `required` issue, an issue already in the document and an issue elsewhere are
 // not the fills' doing and are ignored: the fill that triggers a rule is sent
 // back to the model with the message of the rule.
-func (c *checker) newRuleIssues(after *core.Document, good []pendingFill, rejected map[int]core.Issue,
-	without func(goodIdx int) *core.Document,
+func (c *checker) newRuleIssues(after *core.Document, afterRes core.ApplyResult, good []pendingFill,
+	rejected map[int]core.Issue, without func(goodIdx int) (*core.Document, core.ApplyResult),
 ) map[core.Path]core.Issue {
 	var written []int
 	for i := range good {
@@ -315,14 +315,22 @@ func (c *checker) newRuleIssues(after *core.Document, good []pendingFill, reject
 			out[p] = is
 		}
 	}
-	withoutIssues := map[int][]core.Issue{} // Validate(without(i)), once per fill
+	// The issues are raised on resolved paths (`pp[pp-3]`) while a fill may
+	// carry a provisional key (`pp[+p]`): the fill is compared by its rewritten
+	// path. The replays create their own items, so their issues are compared
+	// on the path rewritten by their own mapping.
+	type replay struct {
+		issues []core.Issue
+		res    core.ApplyResult
+	}
+	withoutIssues := map[int]replay{} // Validate(without(i)), once per fill
 	for _, is := range fresh {
 		var under []int
 		for _, i := range written {
-			w := good[i].fill.Path
+			w := afterRes.Rewrite(good[i].fill.Path)
 			switch {
 			case is.Path == w:
-				blame(w, is)
+				blame(good[i].fill.Path, is)
 			case strings.HasPrefix(string(w), string(is.Path)+".") || strings.HasPrefix(string(w), string(is.Path)+"["):
 				under = append(under, i)
 			}
@@ -333,11 +341,14 @@ func (c *checker) newRuleIssues(after *core.Document, good []pendingFill, reject
 		var culprits []int
 		for _, i := range under {
 			if _, ok := withoutIssues[i]; !ok {
-				withoutIssues[i] = c.tc.Format.Validate(without(i))
+				d, r := without(i)
+				withoutIssues[i] = replay{c.tc.Format.Validate(d), r}
 			}
+			rp := withoutIssues[i]
+			want := rp.res.Rewrite(provisionalForm(afterRes, is.Path))
 			stays := false
-			for _, other := range withoutIssues[i] {
-				if other.Code == is.Code && other.Path == is.Path {
+			for _, other := range rp.issues {
+				if other.Code == is.Code && other.Path == want {
 					stays = true
 					break
 				}
@@ -354,6 +365,22 @@ func (c *checker) newRuleIssues(after *core.Document, good []pendingFill, reject
 		}
 	}
 	return out
+}
+
+// provisionalForm is the inverse of ApplyResult.Rewrite: it gives back the
+// provisional key (`pp[+p]`) a resolved path (`pp[pp-3]`) was created from, so
+// that it can be rewritten by the mapping of another application of the fills.
+func provisionalForm(r core.ApplyResult, p core.Path) core.Path {
+	bestK, bestV := core.Path(""), core.Path("")
+	for k, v := range r.Resolved {
+		if (p == v || strings.HasPrefix(string(p), string(v)+".")) && len(v) > len(bestV) {
+			bestK, bestV = k, v
+		}
+	}
+	if bestV == "" {
+		return p
+	}
+	return core.Path(string(bestK) + strings.TrimPrefix(string(p), string(bestV)))
 }
 
 func boolToInt(b bool) int {
@@ -467,8 +494,8 @@ func (c *checker) optionFills(ws []wireFill, questionPaths []core.Path, doc *cor
 		}
 		if node := c.tc.Format.Spec().NodeAt(f.Path.Template()); node != nil {
 			switch node.EffectiveNature() {
-			case core.NatureSetting, core.NatureComputed:
-				return nil, fmt.Sprintf("%s is a setting or a computed field", f.Path)
+			case core.NatureSetting, core.NatureComputed, core.NatureAnalyst:
+				return nil, fmt.Sprintf("%s is a setting, an analyst or a computed field", f.Path)
 			}
 		}
 		f.Origin, f.TaskID = core.OriginManual, nil
@@ -645,10 +672,11 @@ func proves(o models.SarSelectedObject, field, raw string) bool {
 	if got == raw {
 		return true
 	}
-	// A raw value cut by read_object (maxStringChars, then truncationMark) proves
-	// the longer field it is the beginning of.
+	// A raw value cut by read_object (exactly maxStringChars runes, then
+	// truncationMark) proves the longer field it is the beginning of: a shorter
+	// prefix is not what the tool emits.
 	if prefix, cut := strings.CutSuffix(raw, truncationMark); cut {
-		if g, p := []rune(got), []rune(prefix); len(g) > maxStringChars && len(p) <= len(g) && slices.Equal(g[:len(p)], p) {
+		if g, p := []rune(got), []rune(prefix); len(g) > maxStringChars && len(p) == maxStringChars && slices.Equal(g[:len(p)], p) {
 			return true
 		}
 	}

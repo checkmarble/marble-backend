@@ -581,7 +581,7 @@ func (uc *Usecase) UpdateFields(ctx context.Context, id uuid.UUID, version int, 
 	var resolved map[core.Path]core.Path
 	st, err := uc.editDeclaration(ctx, id, version, func(e *declarationEdit) error {
 		e.AfterSave = func(tx repositories.Transaction) error {
-			return uc.resolveAnsweredQuestions(ctx, tx, id, e.Doc, filled)
+			return uc.resolveAnsweredQuestions(ctx, tx, id, e.Format.Spec(), e.Doc, filled)
 		}
 		var err error
 		resolved, err = uc.applyManualFills(ctx, e.Format, e.Doc, fills)

@@ -262,6 +262,12 @@ func TestProves_TruncatedRawValueOfALongText(t *testing.T) {
 	assert.True(t, proves(o, "memo", long))
 	// Not a prefix of the real value.
 	assert.False(t, proves(o, "memo", strings.Repeat("a", maxStringChars)+truncationMark))
+	// A real prefix, but not the cut the tool emits (maxStringChars runes).
+	longer := strings.Repeat("é", maxStringChars) + strings.Repeat("x", 500)
+	o2 := models.SarSelectedObject{Snapshot: map[string]any{"memo": longer}}
+	assert.False(t, proves(o2, "memo", "é… [truncated]"))
+	assert.False(t, proves(o2, "memo", strings.Repeat("é", maxStringChars-1)+truncationMark))
+	assert.True(t, proves(o2, "memo", strings.Repeat("é", maxStringChars)+truncationMark), "the exact cut of the tool")
 	// A field that is not longer than the bound is not "truncated".
 	assert.False(t, proves(o, "short", "ab"+truncationMark))
 }

@@ -479,7 +479,9 @@ func (r *jobRun) handleWaveError(ctx context.Context, err error) error {
 	defer cancel()
 	fail := func(msg string, marked error) error {
 		if _, serr := r.o.generation.SetSarGenerationJobStatus(dctx, exec, r.job.Id, models.SarJobStatusFailed, msg); serr != nil {
-			return errors.Wrap(err, "cannot fail job: "+serr.Error())
+			// The row is still running: the cause is kept as text only, never as
+			// a marker, so that the worker retries instead of cancelling.
+			return errors.Newf("cannot fail job: %v (cause: %v)", serr, err)
 		}
 		return marked
 	}
@@ -764,7 +766,9 @@ func (r *jobRun) runTask(ctx context.Context, rt readyTask) (claimed bool, err e
 				// tasks start): same outcome as the check, the job is failed and
 				// the worker does not retry.
 				if jerr := r.failJob(ctx, runErr.Error()); jerr != nil {
-					return true, errors.Wrap(failed, jerr.Error())
+					// Text only: the markers of failed would make the worker cancel
+					// the River job while the job row is still running.
+					return true, errors.Newf("%v (cause: %v)", jerr, failed)
 				}
 			}
 			return true, failed

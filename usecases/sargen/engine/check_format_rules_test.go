@@ -61,15 +61,17 @@ func TestCheckFills_ExistingRuleIssueDoesNotBlockTheFills(t *testing.T) {
 	require.Len(t, res.Fills, 1)
 }
 
-// An existing rule issue on a path the task does not write does not block the
-// task's other fills.
+// An existing rule issue on a path the task does not write (the enseigneSigle
+// of a SIREN entity) does not block the task's other fills: a different
+// writable field is kept.
 func TestCheckFills_RuleIssueOnAnotherPathIsIgnored(t *testing.T) {
 	c := ruleChecker(t, "SIREN", true)
-	other := `{"path":"personnes.pm[pm-1].activiteCoordonnee.enseigneSigle","value":"Dupont","source":{"field":"last_name","raw_value":"Dupont"}}`
-	res := c.checkFills(json.RawMessage(`{"fills":[` + other + `]}`))
-	for _, m := range res.Corrections {
-		assert.NotContains(t, m, ruleEnseigne)
-	}
+	other := "personnes.pm[pm-1].activiteCoordonnee.denominationSociale"
+	fill := `{"path":"` + other + `","value":"Dupont","source":{"field":"last_name","raw_value":"Dupont"}}`
+	res := c.checkFills(json.RawMessage(`{"fills":[` + fill + `]}`))
+	assert.Empty(t, res.Corrections)
+	require.Len(t, res.Fills, 1, "the fill on the other path is kept")
+	assert.Equal(t, core.Path(other), res.Fills[0].Path)
 }
 
 func TestDryRun_ReportsTheRuleIssue(t *testing.T) {
@@ -164,4 +166,36 @@ func TestCheckFills_GroupRuleKeepsTheSiblingOutsideTheGroup(t *testing.T) {
 func TestHardErrors_DropsWarningLevelErrors(t *testing.T) {
 	a := &agentRun{soft: map[string]bool{"fills[0] p : w": true}}
 	assert.Equal(t, []string{"fills[1] q : b"}, a.hardErrors([]string{"fills[0] p : w", "fills[1] q : b"}))
+}
+
+// A rule issue is raised on resolved paths (`pp[pp-3]`) while a fill on a new
+// person carries a provisional key (`pp[+p]`): both exclusive dates written to
+// a new person are sent back, like on an existing person.
+func TestCheckFills_ScopeLevelRuleOnANewItemGoesBackForTheFill(t *testing.T) {
+	tc := agentToolContext(t)
+	spec := agentSpec("fill", "personnes.pp")
+	spec.Inputs = []core.ObjectRef{{Table: "persons", ObjectID: "p1"}}
+	c := newChecker(tc, spec, tc.TaskId, []core.Path{"personnes.pp"})
+	scope := "personnes.pp[+p].etatCivil"
+	birth := `{"path":"` + scope + `.dateNaissance","value":"1980-04-01","source":{"field":"birth_date","raw_value":"1980-04-01"}}`
+	estimation := `{"path":"` + scope + `.dateNaissanceEstimation","value":"1980","source":{"field":"birth_date","raw_value":"1980-04-01"}}`
+	res := c.checkFills(json.RawMessage(`{"fills":[` + birth + `,` + estimation + `]}`))
+	require.NotEmpty(t, res.Corrections, "both exclusive dates were accepted: %v", res.Fills)
+	assert.Contains(t, res.Corrections[0], "one or the other, not both")
+	assert.Contains(t, res.Corrections[0], "personnes.pp[+p]", "the correction keeps the model's own path")
+}
+
+// An option never writes an analyst field (the analysis text), like a setting
+// or a computed field: ChooseQuestionOption refuses all three, so the option
+// must be dropped when the question is kept, not fail at the analyst's click.
+func TestOptionFills_AnalystFieldIsRefused(t *testing.T) {
+	tc := agentToolContext(t)
+	c := newChecker(tc, agentSpec("fill", agentPersonPath), tc.TaskId, []core.Path{agentPersonPath, "analyse"})
+	fills, note := c.optionFills([]wireFill{{Path: "analyse", Value: "Texte"}}, []core.Path{"analyse"}, tc.Doc)
+	assert.Empty(t, fills)
+	assert.Contains(t, note, "analyst")
+
+	fills, note = c.optionFills([]wireFill{{Path: agNomPath, Value: "Dupont"}}, []core.Path{agNomPath}, tc.Doc)
+	assert.Empty(t, note, "control: an ordinary field is kept")
+	assert.Len(t, fills, 1)
 }

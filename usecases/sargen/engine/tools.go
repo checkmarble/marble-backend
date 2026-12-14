@@ -515,7 +515,9 @@ func describeTable(dm models.DataModel, args json.RawMessage) string {
 	if table.Description != "" {
 		out["description"] = table.Description
 	}
-	return toolJSON(out)
+	// Field descriptions, metadata and the table description are written by the
+	// client: untrusted data, like the objects of read_object.
+	return toolJSON(envelope(out))
 }
 
 func validateFills(f core.Format, args json.RawMessage) string {

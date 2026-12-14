@@ -25,13 +25,16 @@ const (
 func TestPathInSpec(t *testing.T) {
 	tc := agentToolContext(t)
 	spec := tc.Format.Spec()
+	existing := tc.Doc.AddItem("personnes.pp[pp-1].etatCivil.prenom", "prenom")
+	require.Equal(t, core.Path("personnes.pp[pp-1].etatCivil.prenom[prenom-1]"), existing)
 	for p, want := range map[core.Path]bool{
 		agNomPath:                      true, // field
 		agentPersonPath:                true, // existing element
 		"personnes.pp[pp-1].etatCivil": true, // group
 		"personnes.pp":                 true, // list
-		"personnes.pp[+a].etatCivil.nomNaissance":       true, // element created by the same answer
-		"personnes.pp[pp-1].etatCivil.prenom[prenom-7]": true, // repeated field instance: a value
+		"personnes.pp[+a].etatCivil.nomNaissance": true, // element created by the same answer
+		existing: true, // existing repeated field instance
+		"personnes.pp[pp-1].etatCivil.prenom[prenom-7]": false, // repeated field instance that does not exist
 		unknownFieldPP1:     false,
 		missingItemPath:     false,
 		"personnes.inconnu": false,

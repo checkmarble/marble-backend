@@ -445,6 +445,41 @@ func TestAgent_BudgetCheckedBeforeEachTurn(t *testing.T) {
 	assert.NotEmpty(t, out.Questions, "the unfilled required paths become questions")
 }
 
+// delayFirstLLM delays only its first call.
+type delayFirstLLM struct {
+	inner LLM
+	delay time.Duration
+	mu    sync.Mutex
+	calls int
+}
+
+func (d *delayFirstLLM) Step(ctx context.Context, req AgentRequest) (AgentStep, error) {
+	d.mu.Lock()
+	d.calls++
+	first := d.calls == 1
+	d.mu.Unlock()
+	if first {
+		time.Sleep(d.delay)
+	}
+	return d.inner.Step(ctx, req)
+}
+
+// The grace turn granted by the time bound is the last provider call: when its
+// answer is empty, the loop does not go round and call the provider again just
+// because the (now fast) grace call made the time left look sufficient.
+func TestAgent_EmptyGraceAnswerOnTheTimeBoundEndsTheRun(t *testing.T) {
+	scripted := newScriptedLLM(
+		ToolCallStep("read_object", agReadP1Args),
+		ScriptedStep{}, // empty answer on the grace turn
+		ScriptedStep{},
+	)
+	llm := &delayFirstLLM{inner: scripted, delay: 200 * time.Millisecond}
+	out, err := agRun(t, llm, fakeAgentPrompts{}, AgentLimits{Timeout: 300 * time.Millisecond}, agentToolContext(t), agentSpec("fill", agentPersonPath))
+	require.NoError(t, err)
+	assert.Equal(t, 2, scripted.Calls(), "the tool call turn and the grace turn, nothing past the time bound")
+	assert.Empty(t, out.Fills)
+}
+
 // agentPlaceSpec is a structured task (no fills), like the TRACFIN placement.
 func agentPlaceSpec() core.TaskSpec {
 	return core.TaskSpec{

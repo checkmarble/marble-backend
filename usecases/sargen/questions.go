@@ -140,7 +140,7 @@ func (uc *Usecase) ChooseQuestionOption(ctx context.Context, questionId uuid.UUI
 					return err
 				}
 				// The other open questions on the paths just written are answered too.
-				return uc.resolveAnsweredQuestions(ctx, tx, q.DeclarationId, e.Doc, written)
+				return uc.resolveAnsweredQuestions(ctx, tx, q.DeclarationId, e.Format.Spec(), e.Doc, written)
 			}
 			spec := e.Format.Spec()
 			// The analyst's click is the proof: the fill takes the analyst
@@ -242,7 +242,7 @@ func (uc *Usecase) AnswerQuestion(ctx context.Context, questionId uuid.UUID, ver
 				if err := uc.resolveOpenQuestion(ctx, tx, questionId); err != nil {
 					return err
 				}
-				return uc.resolveAnsweredQuestions(ctx, tx, q.DeclarationId, e.Doc, []core.Path{target})
+				return uc.resolveAnsweredQuestions(ctx, tx, q.DeclarationId, e.Format.Spec(), e.Doc, []core.Path{target})
 			}
 			n := e.Format.Spec().NodeAt(target.Template())
 			if n == nil || n.Kind != core.NodeField || n.IsRepeatable() {
@@ -390,10 +390,11 @@ func (uc *Usecase) declineQuestion(ctx context.Context, q core.Question, version
 // resolveAnsweredQuestions closes (resolved) the open questions of the
 // declaration (questions and review findings of any severity) whose paths all
 // have a non-empty value in doc, among those touching one of the paths just
-// filled (origin does not matter). The element paths of a finding are not
-// fields: they do not count. A finding without paths is never closed here.
+// filled (origin does not matter). Only the field paths of a finding count
+// (an instance of a repeated field included): a group, an item or a list has
+// no value of its own. A finding without field path is never closed here.
 func (uc *Usecase) resolveAnsweredQuestions(ctx context.Context, tx repositories.Transaction,
-	declarationId uuid.UUID, doc *core.Document, filled []core.Path,
+	declarationId uuid.UUID, spec *core.Spec, doc *core.Document, filled []core.Path,
 ) error {
 	open, err := uc.generation.ListSarQuestions(ctx, tx, declarationId, models.SarQuestionStatusOpen)
 	if err != nil {
@@ -407,8 +408,11 @@ func (uc *Usecase) resolveAnsweredQuestions(ctx context.Context, tx repositories
 		}
 		touched, all, fields := false, true, 0
 		for _, p := range q.Paths {
-			if finding && strings.HasSuffix(p, "]") {
-				continue // a finding is answered by its fields, an element path cannot be filled
+			if finding {
+				// A finding is answered by its fields: a group, an item or a list cannot be filled.
+				if n := spec.NodeAt(core.Path(p).Template()); n == nil || n.Kind != core.NodeField {
+					continue
+				}
 			}
 			fields++
 			if v, ok := doc.Values[core.Path(p)]; !ok || v.Value == "" {

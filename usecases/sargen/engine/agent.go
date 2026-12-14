@@ -556,6 +556,14 @@ func (a *agentRun) loop(parent context.Context) (core.TaskOutput, error) {
 		if err := parent.Err(); err != nil {
 			return core.TaskOutput{Trace: a.tr.render()}, errors.Wrap(err, "task interrupted")
 		}
+		if graceUsed {
+			// The one grace turn was given and did not end the task (an empty
+			// answer, a refused call): whatever the bounds say now (the grace
+			// call itself moved lastCall), no further provider call is made. The
+			// bound that granted the grace turn is the cause, not a call the
+			// grace turn made and that was refused.
+			return a.limitOutput(graceReason), nil
+		}
 		outOfTime := turns > 0 && time.Until(deadline) < lastCall
 		outOfTokens := inputTokens >= lim.MaxInputTokens
 		if outOfTime || outOfTokens || turns >= lim.MaxTurns || budgetHit {
@@ -567,11 +575,6 @@ func (a *agentRun) loop(parent context.Context) (core.TaskOutput, error) {
 				reason = "maximum number of input tokens reached"
 			case outOfTime && turns < lim.MaxTurns:
 				reason = "maximum duration reached"
-			}
-			if graceUsed {
-				// The bound that granted the grace turn is the cause, not a call the
-				// grace turn made and that was refused.
-				return a.limitOutput(graceReason), nil
 			}
 			graceUsed, graceReason = true, reason
 			// The grace turn keeps the tool declarations (some providers reject
