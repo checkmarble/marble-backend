@@ -15,6 +15,7 @@ import (
 	"github.com/checkmarble/marble-backend/mocks"
 	"github.com/checkmarble/marble-backend/models"
 	"github.com/checkmarble/marble-backend/repositories"
+	"github.com/checkmarble/marble-backend/usecases/executor_factory"
 	"github.com/checkmarble/marble-backend/usecases/sargen/core"
 	"github.com/checkmarble/marble-backend/usecases/sargen/formats"
 )
@@ -46,17 +47,17 @@ func newFakeRunner() *fakeRunner {
 	return &fakeRunner{script: map[string][]Step{}, calls: map[string]int{}}
 }
 
-func key(kind, target string) string { return kind + "|" + target }
+func key[K ~string](kind K, target string) string { return string(kind) + "|" + target }
 
 // On scripts the steps of a task.
-func (r *fakeRunner) On(kind, target string, steps ...Step) {
+func (r *fakeRunner) On(kind core.TaskKind, target string, steps ...Step) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.script[key(kind, target)] = steps
 }
 
 // Count returns how many times the task was run.
-func (r *fakeRunner) Count(kind, target string) int {
+func (r *fakeRunner) Count(kind core.TaskKind, target string) int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.calls[key(kind, target)]
@@ -96,7 +97,7 @@ type fakeFormat struct {
 	// PlanFn, when set, replaces Waves.
 	PlanFn       func(st core.PlanState) []core.TaskSpec
 	ComputeFn    func(doc *core.Document) core.ComputeResult
-	StructuredFn func(kind string, doc *core.Document, out json.RawMessage) error
+	StructuredFn func(kind core.TaskKind, doc *core.Document, out json.RawMessage) error
 }
 
 func (f *fakeFormat) Plan(st core.PlanState) []core.TaskSpec {
@@ -133,7 +134,7 @@ func (f *fakeFormat) Compute(doc *core.Document) core.ComputeResult {
 	return f.ComputeFn(doc)
 }
 
-func (f *fakeFormat) ApplyStructured(kind string, doc *core.Document, out json.RawMessage) error {
+func (f *fakeFormat) ApplyStructured(kind core.TaskKind, doc *core.Document, out json.RawMessage) error {
 	if f.StructuredFn == nil {
 		return nil
 	}
@@ -141,10 +142,10 @@ func (f *fakeFormat) ApplyStructured(kind string, doc *core.Document, out json.R
 }
 
 // Spec builds a TaskSpec; PromptPath is "prompts/<kind>.md".
-func Spec(kind, target string, dependsOnKinds ...string) core.TaskSpec {
+func Spec(kind core.TaskKind, target string, dependsOnKinds ...core.TaskKind) core.TaskSpec {
 	return core.TaskSpec{
-		Kind: kind, TargetPath: core.Path(target), PromptPath: "prompts/" + kind + ".md",
-		Tier: core.TierLight, DependsOnKinds: dependsOnKinds,
+		Kind: kind, TargetPath: core.Path(target), PromptPath: "prompts/" + string(kind) + ".md",
+		Tier: models.AiModelTierLight, DependsOnKinds: dependsOnKinds,
 	}
 }
 
@@ -425,12 +426,12 @@ func (r *memRepo) CloseSarQuestions(_ context.Context, _ repositories.Executor, 
 }
 
 // Task returns a copy of the task of the job with this kind and target.
-func (r *memRepo) Task(t *testing.T, kind, target string) models.SarGenerationTask {
+func (r *memRepo) Task(t *testing.T, kind core.TaskKind, target string) models.SarGenerationTask {
 	t.Helper()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, tk := range r.tasks {
-		if tk.Kind == kind && tk.TargetPath == target {
+		if tk.Kind == string(kind) && tk.TargetPath == target {
 			return *tk
 		}
 	}
@@ -444,7 +445,7 @@ func (r *memRepo) SetTask(t *testing.T, kind, target string, change func(*models
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, tk := range r.tasks {
-		if tk.Kind == kind && tk.TargetPath == target {
+		if tk.Kind == string(kind) && tk.TargetPath == target {
 			change(tk)
 			return
 		}
@@ -452,12 +453,18 @@ func (r *memRepo) SetTask(t *testing.T, kind, target string, change func(*models
 	require.Failf(t, "task not found", "%s|%s", kind, target)
 }
 
-type fakeExecFactory struct{}
+// fakeExecFactory embeds the interface: only NewExecutor is used.
+type fakeExecFactory struct {
+	executor_factory.ExecutorFactory
+}
 
 func (fakeExecFactory) NewExecutor() repositories.Executor { return &mocks.Executor{} }
 
 // fakeTxFactory runs fn on a placeholder transaction: no rollback, no lock.
-type fakeTxFactory struct{}
+// It embeds the interface: only Transaction is used.
+type fakeTxFactory struct {
+	executor_factory.TransactionFactory
+}
 
 func (fakeTxFactory) Transaction(_ context.Context, fn func(tx repositories.Transaction) error) error {
 	return fn(&mocks.Transaction{})

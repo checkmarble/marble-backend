@@ -55,7 +55,7 @@ func (f *format) Validate(doc *core.Document) []core.Issue { return Validate(f.s
 
 // Plan, ApplyStructured, Compute and Tools are filled in by later tasks.
 func (f *format) Plan(core.PlanState) []core.TaskSpec { return nil }
-func (f *format) ApplyStructured(string, *core.Document, json.RawMessage) error {
+func (f *format) ApplyStructured(core.TaskKind, *core.Document, json.RawMessage) error {
 	return nil
 }
 func (f *format) Compute(*core.Document) core.ComputeResult   { return core.ComputeResult{} }
@@ -63,7 +63,7 @@ func (f *format) Tools(core.ToolContext) map[string]core.Tool { return nil }
 
 // RequiredSettings lists the organization settings needed to generate a
 // declaration: the declarant contact is optional in the XSD but always needed
-// to file (core.SettingsRequirer).
+// to file (core.Format.RequiredSettings).
 func (f *format) RequiredSettings() []core.Path {
 	return []core.Path{
 		"declarant.coordonnees.nom",

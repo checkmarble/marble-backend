@@ -10,6 +10,7 @@ import (
 
 	"github.com/checkmarble/marble-backend/models"
 	"github.com/checkmarble/marble-backend/repositories"
+	"github.com/checkmarble/marble-backend/usecases/executor_factory"
 	"github.com/checkmarble/marble-backend/utils"
 )
 
@@ -32,11 +33,11 @@ type Worker struct {
 
 	runner          JobRunner
 	jobs            JobStore
-	executorFactory ExecutorFactory
+	executorFactory executor_factory.ExecutorFactory
 	timeout         time.Duration
 }
 
-func NewWorker(runner JobRunner, jobs JobStore, ef ExecutorFactory, timeout time.Duration) *Worker {
+func NewWorker(runner JobRunner, jobs JobStore, ef executor_factory.ExecutorFactory, timeout time.Duration) *Worker {
 	if timeout <= 0 {
 		timeout = DefaultTimeout
 	}
