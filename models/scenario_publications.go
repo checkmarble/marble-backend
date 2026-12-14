@@ -14,6 +14,8 @@ type ScenarioPublication struct {
 	ScenarioIterationId string
 	PublicationAction   PublicationAction
 	CreatedAt           time.Time
+	// Nil when the publication was not made by a user, e.g. with an API key.
+	PublishedBy *UserRef
 }
 
 type PublicationAction int
@@ -106,6 +108,7 @@ type CreateScenarioPublicationInput struct {
 	ScenarioId          string
 	ScenarioIterationId string
 	PublicationAction   PublicationAction
+	PublishedBy         *string
 }
 
 type PublicationPreparationStatus struct {

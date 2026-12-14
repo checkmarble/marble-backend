@@ -17,23 +17,33 @@ type ScenarioIterationWithBodyDto struct {
 }
 
 type ScenarioIterationDto struct {
-	Id         string    `json:"id"`
-	ScenarioId string    `json:"scenario_id"`
-	Version    *int      `json:"version"`
-	CreatedAt  time.Time `json:"created_at"`
-	UpdatedAt  time.Time `json:"updated_at"`
-	Archived   bool      `json:"archived"`
+	Id          string     `json:"id"`
+	ScenarioId  string     `json:"scenario_id"`
+	Version     *int       `json:"version"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
+	Archived    bool       `json:"archived"`
+	VersionNote *string    `json:"version_note"`
+	CommittedAt *time.Time `json:"committed_at"`
+	CommittedBy *UserRef   `json:"committed_by"`
 }
 
 func AdaptScenarioIterationMetadataDto(si models.ScenarioIterationMetadata) ScenarioIterationDto {
 	return ScenarioIterationDto{
-		Id:         si.Id,
-		ScenarioId: si.ScenarioId,
-		Version:    si.Version,
-		CreatedAt:  si.CreatedAt,
-		UpdatedAt:  si.UpdatedAt,
-		Archived:   si.Archived,
+		Id:          si.Id,
+		ScenarioId:  si.ScenarioId,
+		Version:     si.Version,
+		CreatedAt:   si.CreatedAt,
+		UpdatedAt:   si.UpdatedAt,
+		Archived:    si.Archived,
+		VersionNote: si.VersionNote,
+		CommittedAt: si.CommittedAt,
+		CommittedBy: AdaptUserRef(si.CommittedBy),
 	}
+}
+
+type CommitScenarioIterationBody struct {
+	VersionNote *string `json:"version_note"`
 }
 
 type ScenarioIterationBodyDto struct {
@@ -83,15 +93,8 @@ func AdaptScenarioIterationWithBodyDto(si models.ScenarioIteration) (ScenarioIte
 	}
 
 	return ScenarioIterationWithBodyDto{
-		ScenarioIterationDto: ScenarioIterationDto{
-			Id:         si.Id,
-			ScenarioId: si.ScenarioId,
-			Version:    si.Version,
-			CreatedAt:  si.CreatedAt,
-			UpdatedAt:  si.UpdatedAt,
-			Archived:   si.Archived,
-		},
-		Body: body,
+		ScenarioIterationDto: AdaptScenarioIterationMetadataDto(si.ToMetadata()),
+		Body:                 body,
 	}, nil
 }
 

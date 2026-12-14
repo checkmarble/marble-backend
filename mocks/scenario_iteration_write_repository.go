@@ -29,10 +29,10 @@ func (s *ScenarioIterationWriteRepository) UpdateScenarioIteration(ctx context.C
 	return args.Get(0).(models.ScenarioIteration), args.Error(1)
 }
 
-func (s *ScenarioIterationWriteRepository) UpdateScenarioIterationVersion(ctx context.Context,
-	exec repositories.Executor, scenarioIterationId string, newVersion int,
+func (s *ScenarioIterationWriteRepository) CommitScenarioIterationVersion(ctx context.Context,
+	exec repositories.Executor, scenarioIterationId string, input models.CommitScenarioIterationInput,
 ) error {
-	args := s.Called(ctx, exec, scenarioIterationId, newVersion)
+	args := s.Called(ctx, exec, scenarioIterationId, input)
 	return args.Error(0)
 }
 
