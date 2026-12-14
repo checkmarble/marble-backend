@@ -8,9 +8,12 @@ import (
 	"github.com/google/uuid"
 )
 
+// StableRuleId identifies a rule across iterations: drafts created from an iteration keep it.
+// StableId holds the same value under the key org export/import files use.
 type RuleDto struct {
 	Id                   string    `json:"id"`
 	StableId             string    `json:"stable_id"`
+	StableRuleId         string    `json:"stable_rule_id"`
 	ScenarioIterationId  string    `json:"scenario_iteration_id"`
 	DisplayOrder         int       `json:"display_order"`
 	Name                 string    `json:"name"`
@@ -67,6 +70,7 @@ func AdaptRuleDto(rule models.Rule) (RuleDto, error) {
 	return RuleDto{
 		Id:                   rule.Id,
 		StableId:             rule.StableRuleId,
+		StableRuleId:         rule.StableRuleId,
 		ScenarioIterationId:  rule.ScenarioIterationId,
 		DisplayOrder:         rule.DisplayOrder,
 		Name:                 rule.Name,
