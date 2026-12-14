@@ -522,19 +522,15 @@ func (r *jobRun) reviewSpecsOnly(ctx context.Context, specs []core.TaskSpec) []c
 	return kept
 }
 
-// checkPrompt fails the job when the prompt of a spec, or the instructions of
-// the format, does not exist.
+// checkPrompt fails the job when the prompt of a spec, the instructions of the
+// format or a generic template (system instruction, task layout) does not exist.
 func (r *jobRun) checkPrompt(ctx context.Context, s core.TaskSpec) error {
 	missing := ""
-	switch {
-	case s.PromptPath != "" && !r.o.prompts.Exists(s.PromptPath):
-		missing = s.PromptPath
-	default:
-		// The format's own instructions are prepended to every step prompt.
-		if fi, ok := r.format.(FormatInstructions); ok {
-			if p := fi.InstructionsPromptPath(); p != "" && !r.o.prompts.Exists(p) {
-				missing = p
-			}
+	// The format's own instructions are written before every step prompt.
+	for _, p := range append([]string{s.PromptPath, r.format.InstructionsPromptPath()}, genericPromptPaths...) {
+		if p != "" && !r.o.prompts.Exists(p) {
+			missing = p
+			break
 		}
 	}
 	if missing == "" {

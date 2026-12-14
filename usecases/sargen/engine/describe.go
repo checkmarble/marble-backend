@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/checkmarble/marble-backend/usecases/sargen/core"
@@ -28,8 +29,9 @@ const (
 	describeMaxItemLines = 300
 )
 
-// DescribeSubtree renders the part of the document entrusted to a task in
-// three sections.
+// PartDescription is the part of the document entrusted to a task, in three
+// sections. Their titles and the text introducing them are in the task prompt
+// template (models.SarGenerationTaskPromptPath); an empty section is left out.
 //
 //   - Fields: one line per field template (`work.transactions[].sens`), written
 //     once whatever the number of items, with what the field_spec tool would
@@ -37,7 +39,7 @@ const (
 //     targets, code list name, nature, description trimmed to 200 runes, and for
 //     a repeatable node its bounds. Fields the model never writes (setting,
 //     computed, analyst, export identifiers) are left out.
-//   - Code lists: every list used by the fields, written once as `code = label`
+//   - CodeLists: every list used by the fields, written once as `code = label`
 //     lines with its unknown-code rule; a list of more than 60 codes is named
 //     with its size and the hint to use search_code. A field line only names its
 //     list.
@@ -46,16 +48,37 @@ const (
 //     UntrustedBlock: the rest comes from the format). An empty list item reads
 //     "(empty)".
 //
-// The Fields and Code lists sections are bounded by describeMaxBytes, the Items
-// section by describeMaxItemLines. The output is deterministic, except for the
-// random nonce of the UntrustedBlock, drawn once per description.
-func DescribeSubtree(spec *core.Spec, doc *core.Document, allowed []core.Path) string {
+// Fields and CodeLists are bounded together by describeMaxBytes, Items by
+// describeMaxItemLines. The output is deterministic, except for the random
+// nonce of the UntrustedBlock, drawn once per description.
+type PartDescription struct {
+	Fields, CodeLists, Items string
+}
+
+// Empty tells whether the description has no section.
+func (p PartDescription) Empty() bool {
+	return p.Fields == "" && p.CodeLists == "" && p.Items == ""
+}
+
+// String joins the sections, without their titles.
+func (p PartDescription) String() string {
+	var parts []string
+	for _, s := range []string{p.Fields, p.CodeLists, p.Items} {
+		if s != "" {
+			parts = append(parts, s)
+		}
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+// DescribeSubtree describes the part of the document entrusted to a task.
+func DescribeSubtree(spec *core.Spec, doc *core.Document, allowed []core.Path) PartDescription {
 	return describeSubtree(spec, doc, allowed, describeMaxBytes)
 }
 
-func describeSubtree(spec *core.Spec, doc *core.Document, allowed []core.Path, limit int) string {
+func describeSubtree(spec *core.Spec, doc *core.Document, allowed []core.Path, limit int) PartDescription {
 	if spec == nil || doc == nil {
-		return ""
+		return PartDescription{}
 	}
 	d := &describer{spec: spec, doc: doc, limit: limit, tmplSeen: map[string]bool{}, listSeen: map[string]bool{}, nonce: newNonce(),
 		allowed: allowed, headers: map[string]bool{}}
@@ -68,29 +91,23 @@ func describeSubtree(spec *core.Spec, doc *core.Document, allowed []core.Path, l
 		seen[p] = true
 		d.entry(p)
 	}
-	var out []string
-	if len(d.fields) > 0 || d.omitted > 0 {
-		out = append(out, "### Fields (replace `[]` with the item key, or with a provisional key `[+x]` to create an element)",
-			"Every field of this part is described below with the same content field_spec returns, except the lines marked (detail: field_spec): call field_spec only for those or for a field outside this list.")
-		out = append(out, d.fields...)
-		if d.omitted > 0 {
-			out = append(out, fmt.Sprintf("- (%d more fields not described here: use field_spec)", d.omitted))
-		}
+	var out PartDescription
+	fields := slices.Clone(d.fields)
+	if d.omitted > 0 {
+		fields = append(fields, fmt.Sprintf("- (%d more fields not described here: use field_spec)", d.omitted))
 	}
-	if len(d.lists) > 0 {
-		out = append(out, "", "### Code lists")
-		for _, name := range d.lists {
-			out = append(out, d.listSection(name))
-		}
+	out.Fields = strings.Join(fields, "\n")
+	lists := make([]string, 0, len(d.lists))
+	for _, name := range d.lists {
+		lists = append(lists, d.listSection(name))
 	}
-	if len(d.items) > 0 || d.itemsCut > 0 {
-		out = append(out, "", "### Items")
-		out = append(out, d.items...)
-		if d.itemsCut > 0 {
-			out = append(out, fmt.Sprintf("- (%d more lines not shown: read the values with the tools available)", d.itemsCut))
-		}
+	out.CodeLists = strings.Join(lists, "\n")
+	items := slices.Clone(d.items)
+	if d.itemsCut > 0 {
+		items = append(items, fmt.Sprintf("- (%d more lines not shown: read the values with the tools available)", d.itemsCut))
 	}
-	return strings.Join(out, "\n")
+	out.Items = strings.Join(items, "\n")
+	return out
 }
 
 type describer struct {

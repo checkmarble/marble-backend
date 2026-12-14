@@ -218,15 +218,14 @@ func TestPrompt_InlinesInputsAndLinkedParentOnce(t *testing.T) {
 	assert.Contains(t, prompt, "Compte courant ACME")
 	assert.NotContains(t, prompt, "Compte sans lien", "an object no input leads to is not written")
 
-	// The block stays untrusted-wrapped.
+	// The data stay untrusted-wrapped: the last tag before them opens a block.
 	start := strings.Index(prompt, "## Selected objects for this task")
 	require.GreaterOrEqual(t, start, 0)
-	block := prompt[start:]
-	open := strings.Index(block, "<data id=")
-	closing := strings.Index(block, "</data id=")
-	require.True(t, open >= 0 && closing > open)
-	assert.Less(t, strings.Index(block, "Compte courant ACME"), closing)
-	assert.Greater(t, strings.Index(block, "Compte courant ACME"), open)
+	section := prompt[start:]
+	at := strings.Index(section, "Compte courant ACME")
+	require.Greater(t, at, 0)
+	assert.Greater(t, strings.LastIndex(section[:at], "<data id="), strings.LastIndex(section[:at], "</data id="))
+	assert.Contains(t, section[at:], "</data id=")
 }
 
 func TestPrompt_IsDeterministic(t *testing.T) {
@@ -316,16 +315,11 @@ func TestPrompt_AutoAddedObjectsAreMarkedAsContext(t *testing.T) {
 	}
 	prompt := promptOf(t, tc, spec)
 	assert.Contains(t, prompt, "accounts/acc-1 (linked, context-only)")
-	legend := strings.Index(prompt, contextOnlyLegend)
+	legend := strings.Index(prompt, "[legend of context-only]")
 	block := strings.Index(prompt, "selected_objects")
 	require.GreaterOrEqual(t, legend, 0, "the legend is written")
 	assert.Less(t, legend, block, "the legend sits outside the untrusted block")
-	assert.NotContains(t, prompt[block:], "may be cited", "no guidance inside the untrusted block")
 	assert.Contains(t, prompt, "transactions/txn-1 (input) ")
-}
-
-func TestSystemInstructionAsksForParallelToolCalls(t *testing.T) {
-	assert.Contains(t, systemInstruction, "request them all in the same turn")
 }
 
 // A missing prompt wins over another task's error in the same wave: the worker

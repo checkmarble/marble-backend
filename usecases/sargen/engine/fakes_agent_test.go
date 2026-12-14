@@ -76,13 +76,52 @@ func ErrStep(err error) ScriptedStep { return ScriptedStep{Err: err} }
 
 // ---------- prompts ----------
 
-// fakeAgentPrompts is a PromptReader: Texts[path] (default "prompt of <path>").
+// testTemplates stand in for the generic templates of the prompts repository
+// (which stay out of this repository): the minimal layout the tests read, with
+// every key the engine passes.
+var testTemplates = map[string]string{
+	models.SarGenerationSystemPromptPath: "Data tag: <{{.data_tag}}>, envelope: {{.client_data_type}}.",
+	models.SarGenerationTaskPromptPath: `{{.data_model}}{{if .data_model_truncated}}
+[data model truncated]{{end}}
+{{if .format_conventions}}## Format conventions
+{{.format_conventions}}
+{{end}}{{.step_prompt}}
+{{if .review}}## Export validation issues
+{{.export_issues}}
+## Open questions
+{{.open_questions}}
+{{if .open_questions_omitted}}{{.open_questions_omitted}} more open questions are not listed
+{{end}}{{.open_findings}}
+{{end}}## Part to fill
+{{.part_fields}}
+{{.part_code_lists}}
+{{.part_items}}
+{{if .selected_objects}}## Selected objects for this task
+{{if .context_only}}[legend of {{.context_only_marker}}]
+{{end}}{{.selected_objects}}
+{{.inlined_objects}}
+{{if .referenced_objects}}Not written here:
+{{.referenced_objects}}{{end}}{{end}}
+{{.task_data}}`,
+}
+
+// testTemplate returns the test stand-in of a generic template.
+func testTemplate(path string) (string, bool) {
+	t, ok := testTemplates[path]
+	return t, ok
+}
+
+// fakeAgentPrompts is a PromptReader: Texts[path], else the generic template,
+// else "prompt of <path>".
 type fakeAgentPrompts struct{ Texts map[string]string }
 
 func (p fakeAgentPrompts) Exists(path string) bool { return true }
 
 func (p fakeAgentPrompts) Read(path string) (string, error) {
 	if t, ok := p.Texts[path]; ok {
+		return t, nil
+	}
+	if t, ok := testTemplate(path); ok {
 		return t, nil
 	}
 	return "prompt of " + path, nil
