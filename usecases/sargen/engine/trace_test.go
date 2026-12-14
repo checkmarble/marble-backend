@@ -19,7 +19,7 @@ func TestAgent_ProviderAndModelKeptWhenFirstTurnFails(t *testing.T) {
 	assert.Equal(t, "fake-model", entries[0].Model)
 }
 
-func TestAgent_TraceBoundsArgsAndTotalsUsage(t *testing.T) {
+func TestAgent_TraceKeepsArgsWholeAndTotalsUsage(t *testing.T) {
 	huge := `{"table":"persons","object_id":"` + strings.Repeat("x", 30000) + `"}`
 	steps := []ScriptedStep{
 		{Step: AgentStep{ToolCalls: []ToolCall{{Name: "read_object", Args: []byte(huge)}}, Usage: AgentUsage{InputTokens: 10, OutputTokens: 1}}},
@@ -32,8 +32,7 @@ func TestAgent_TraceBoundsArgsAndTotalsUsage(t *testing.T) {
 	assert.EqualValues(t, 3, entries[0].OutputTokens)
 	for _, e := range entries {
 		if e.Type == TraceToolCall {
-			assert.LessOrEqual(t, len([]rune(e.Args)), TraceResultMax+len("… [truncated]"))
-			assert.Contains(t, e.Args, "truncated")
+			assert.Equal(t, huge, e.Args, "the trace keeps what the model sent")
 		}
 	}
 }
