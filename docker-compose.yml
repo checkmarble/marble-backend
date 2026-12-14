@@ -53,9 +53,9 @@ services:
       - ./contrib/screening-manifest.json:/app/manifests/manifest.json
     environment:
       YENTE_INDEX_TYPE: elasticsearch
-      YENTE_INDEX_URL: "http://es:9200"
+      YENTE_INDEX_URL: "http://elasticsearch:9200"
       YENTE_UPDATE_TOKEN: ""
-      MARBLE_SCREENING_INDEXER_TOKEN: "random-token"
+      MARBLE_SCREENING_INDEXER_TOKEN: ${SCREENING_INDEXER_TOKEN}
       YENTE_MANIFEST: "/app/manifests/manifest.json"
     extra_hosts:
       - "marble-backend:host-gateway"
@@ -96,8 +96,8 @@ services:
         condition: service_healthy
     environment:
       MANIFEST_URL: "/tmp/manifest.json"
-      INDEX_URL: "http://es:9200"
-      MARBLE_SCREENING_INDEXER_TOKEN: "random-token"
+      INDEX_URL: "http://elasticsearch:9200"
+      MARBLE_SCREENING_INDEXER_TOKEN: ${SCREENING_INDEXER_TOKEN}
     volumes:
       - ./contrib/screening-manifest.json:/tmp/manifest.json
     extra_hosts:
