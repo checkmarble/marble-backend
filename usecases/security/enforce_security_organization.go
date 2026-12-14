@@ -10,6 +10,7 @@ import (
 type EnforceSecurityOrganization interface {
 	EnforceSecurity
 	ReadOrganizationFeatureAccess(organizationId uuid.UUID) error
+	ReadOrganizationIndexes() error
 	ListOrganization() error
 	CreateOrganization() error
 	EditOrganization(org models.Organization) error
@@ -31,6 +32,14 @@ type EnforceSecurityOrganizationImpl struct {
 // (for instance, before the second factor is used).
 func (e *EnforceSecurityOrganizationImpl) ReadOrganizationFeatureAccess(organizationId uuid.UUID) error {
 	return utils.EnforceOrganizationMembership(e.Credentials, organizationId)
+}
+
+// ReadOrganizationIndexes is restricted to Marble admins, as it exposes the internal state of any organization's client schema.
+func (e *EnforceSecurityOrganizationImpl) ReadOrganizationIndexes() error {
+	if !e.Credentials.HasRole(models.MARBLE_ADMIN) {
+		return errors.Wrap(models.ForbiddenError, "only marble admins can read organization indexes")
+	}
+	return nil
 }
 
 func (e *EnforceSecurityOrganizationImpl) ListOrganization() error {

@@ -36,6 +36,43 @@ func TestReadOrganizationFeatureAccess_WithoutActiveBinding(t *testing.T) {
 	assert.ErrorIs(t, e.ReadOrganization(orgId), models.ForbiddenError)
 }
 
+func TestReadOrganizationIndexes(t *testing.T) {
+	orgId := utils.TextToUUID("org")
+
+	tts := []struct {
+		name    string
+		role    models.Role
+		allowed bool
+	}{
+		{"marble admin can read indexes", models.MARBLE_ADMIN, true},
+		{"org admin cannot read indexes", models.ADMIN, false},
+		{"viewer cannot read indexes", models.VIEWER, false},
+	}
+
+	for _, tt := range tts {
+		t.Run(tt.name, func(t *testing.T) {
+			creds := models.Credentials{
+				OrganizationId: orgId,
+				ActorIdentity:  models.Identity{UserId: "principal"},
+				RoleBindings:   models.NativeRoleBindings([]models.Role{tt.role}),
+			}
+			e := EnforceSecurityOrganizationImpl{
+				EnforceSecurity: &EnforceSecurityImpl{Credentials: creds},
+				Credentials:     creds,
+			}
+
+			err := e.ReadOrganizationIndexes()
+
+			if tt.allowed {
+				assert.NoError(t, err)
+			} else {
+				assert.True(t, errors.Is(err, models.ForbiddenError),
+					"expected a ForbiddenError, got %v", err)
+			}
+		})
+	}
+}
+
 func TestEditScreeningProvider(t *testing.T) {
 	orgId := utils.TextToUUID("org")
 
