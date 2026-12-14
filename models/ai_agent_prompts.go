@@ -58,6 +58,14 @@ var AiAgentExpectedFiles = []string{
 	AiAgentScreeningHitSystemPromptPath,
 }
 
+// Generic SAR generation prompts, shared by every format: the system instruction and the
+// layout of a task prompt. Both are text/template files of the private prompts repository; the
+// engine passes them the data blocks it renders (see usecases/sargen/engine/prompt_template.go).
+const (
+	SarGenerationSystemPromptPath = "sar_generation/system.md"
+	SarGenerationTaskPromptPath   = "sar_generation/task.md"
+)
+
 // AiAgentPromptsMapFS is a minimal, read-only, in-memory fs.FS backed by a name -> content map.
 // It exists so a downloaded ai prompts bundle (see infra.InitAiPromptsFS) can be held entirely
 // in memory - filled deterministically against AiAgentExpectedFiles, never a generic dump of

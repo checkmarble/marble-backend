@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/cockroachdb/errors"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -259,7 +260,7 @@ func TestFieldSpecAndDescribe_ShowUnknownCode(t *testing.T) {
 	assert.NotContains(t, m["unknown_code_rule"], "strict")
 	assert.NotContains(t, m["unknown_code_rule"], "needs a source that establishes it")
 
-	d := DescribeSubtree(tc.Format.Spec(), tc.Doc, []core.Path{agentPersonPath})
+	d := describeText(tc.Format.Spec(), tc.Doc, []core.Path{agentPersonPath})
 	assert.Contains(t, d, `unknown code "Je ne sais pas": use it when the data say nothing`)
 }
 
@@ -274,9 +275,18 @@ func (f instructedFormat) InstructionsPromptPath() string { return f.path }
 
 type mapPrompts struct{ texts map[string]string }
 
-func (p mapPrompts) Exists(path string) bool { _, ok := p.texts[path]; return ok }
+// mapPrompts holds texts, plus the generic templates (testTemplate) unless
+// texts overrides them.
+func (p mapPrompts) Exists(path string) bool {
+	_, err := p.Read(path)
+	return err == nil
+}
+
 func (p mapPrompts) Read(path string) (string, error) {
 	if t, ok := p.texts[path]; ok {
+		return t, nil
+	}
+	if t, ok := testTemplate(path); ok {
 		return t, nil
 	}
 	return "", assert.AnError
@@ -346,6 +356,39 @@ func TestRunJob_MissingFormatInstructionsFailsTheJob(t *testing.T) {
 	j := jobOf(t, f)
 	assert.Equal(t, models.SarJobStatusFailed, j.Status)
 	assert.Contains(t, j.Error, "missing prompt: fmt/format.md")
+}
+
+// The generic templates are checked before the tasks like the step prompts.
+func TestRunJob_MissingGenericTemplateFailsTheJob(t *testing.T) {
+	ctx := context.Background()
+	o, f := newTestOrchestrator(t)
+	seedDocument(t, f, withTwoPersons)
+	f.Prompts.Missing[models.SarGenerationTaskPromptPath] = true
+	f.Format.Waves = [][]core.TaskSpec{{Spec("a", tgtPP1)}}
+
+	require.Error(t, o.RunJob(ctx, f.JobId))
+	j := jobOf(t, f)
+	assert.Equal(t, models.SarJobStatusFailed, j.Status)
+	assert.Equal(t, "missing prompt: "+models.SarGenerationTaskPromptPath, j.Error)
+}
+
+// A template that exists but cannot be used (a syntax error, a key the engine
+// does not pass) fails the job like a missing prompt, before any model call.
+func TestAgent_UnusableTemplateFailsLikeAMissingPrompt(t *testing.T) {
+	for name, texts := range map[string]map[string]string{
+		"syntax error": {models.SarGenerationTaskPromptPath: "{{if .review}}"},
+		"unknown key":  {models.SarGenerationSystemPromptPath: "{{.no_such_key}}"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			texts["prompts/fill.md"] = "STEP PROMPT"
+			llm := newScriptedLLM(FinalStep(agFinal()))
+			_, err := agRun(t, llm, mapPrompts{texts: texts}, AgentLimits{}, agentToolContext(t), agentSpec("fill", agentPersonPath))
+			require.Error(t, err)
+			assert.True(t, errors.Is(err, ErrPromptMissing), "the job fails without retry")
+			assert.Regexp(t, `^unusable prompt: sar_generation/(task|system)\.md$`, err.Error())
+			assert.Equal(t, 0, llm.Calls())
+		})
+	}
 }
 
 // ---------- C: analyst reason ----------
