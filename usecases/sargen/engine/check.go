@@ -876,7 +876,9 @@ func (c *checker) checkStructured(final json.RawMessage) (err error) {
 //   - decimal: the number of raw, or value x 100 == raw exactly (cents to euros)
 //     with a justification (forced low).
 func relationError(n *core.Node, codes []core.Code, value, raw, justification string, confidence core.Confidence, boolSource bool) (msg string, forceLow bool) {
-	mismatch := fmt.Sprintf("the value does not match the cited source value (source value: \"%s\")", shorten(raw, 100))
+	// The raw value is client data: it is never echoed outside a <data> block,
+	// the model already read it from the cited field.
+	mismatch := "the value does not match the cited source value: read the cited field of the source object again"
 	judged := func(what string) (string, bool) {
 		if strings.TrimSpace(justification) == "" || confidence == core.ConfidenceNone {
 			return "justify the correspondence between the source value and " + what + " (justification and confidence level)", false

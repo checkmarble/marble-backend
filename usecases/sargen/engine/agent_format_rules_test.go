@@ -373,7 +373,7 @@ func TestAnalystReason_EveryCheckerErrorKindIsMapped(t *testing.T) {
 		"source without field (field)":                                                                                 "source without field",
 		"table and object_id go together: give both or neither":                                                        "the table and the identifier of the source object go together",
 		"the source object persons/p9 is not part of the selection":                                                    "the source object is not part of the selection",
-		"the value does not match the cited source value (source value: \"x\")":                                        "the value does not match the one of the cited source",
+		"the value does not match the cited source value: read the cited field of the source object again":             "the value does not match the one of the cited source",
 		"justify the correspondence between the source value and the chosen code (justification and confidence level)": "the correspondence with the source value is not justified",
 		"justify the conversion from cents to euros (justification)":                                                   "the conversion from cents to euros is not justified",
 		"a copied value must cite at least one source":                                                                 "a copied value must cite at least one source",

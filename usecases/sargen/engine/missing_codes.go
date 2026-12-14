@@ -13,11 +13,6 @@ import (
 	"github.com/checkmarble/marble-backend/usecases/sargen/core"
 )
 
-// maxMissingCodeQuestions bounds the questions one generation adds for fields
-// left empty (a hundred transactions all missing a country would otherwise
-// bury the analyst; the issues of the validator stay listed anyway).
-const maxMissingCodeQuestions = 30
-
 // missingCodeQuestions asks the analyst about the required coded fields the
 // generation left empty, when the code list of the field has an unknown code
 // (core.CodeList.UnknownCode): one question per field, with one option that
@@ -29,8 +24,9 @@ const maxMissingCodeQuestions = 30
 // may fill (copied nature, never a setting, computed or analyst field) are
 // asked about, and only when nothing is stored at the path: a value the analyst
 // cleared by hand is left alone. A field that already has an open question (the
-// question of the model) is not asked twice. The
-// severity follows the field, as for any other question: blocking when the
+// question of the model) is not asked twice. There is no cap: each of these
+// fields blocks the export anyway, the question only offers the unknown code
+// in one click. The severity follows the field, as for any other question: blocking when the
 // field is mandatory in the format, else a warning (see buildTodo).
 func missingCodeQuestions(format core.Format, doc *core.Document, declarationId uuid.UUID, skip map[string]bool) []models.SarQuestion {
 	spec := format.Spec()
@@ -45,7 +41,7 @@ func missingCodeQuestions(format core.Format, doc *core.Document, declarationId 
 		if issue.Code != core.CodeRequired && !strings.HasPrefix(issue.Code, "rule:") {
 			continue
 		}
-		if len(out) >= maxMissingCodeQuestions || asked[string(issue.Path)] {
+		if asked[string(issue.Path)] {
 			continue
 		}
 		node := spec.NodeAt(issue.Path.Template())

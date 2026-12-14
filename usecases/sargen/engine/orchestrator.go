@@ -291,6 +291,8 @@ func (o *Orchestrator) RunJob(ctx context.Context, jobId uuid.UUID) error {
 		return errors.Wrap(err, "cannot read selection")
 	}
 	// The declaration's organization, never one from user credentials.
+	// No enum values nor navigation options: the agent reads the values of the
+	// selected objects, and a column means what its description says.
 	dataModel, err := o.dataModels.GetDataModel(ctx, decl.OrganizationId, models.DataModelReadOptions{}, true)
 	if err != nil {
 		return errors.Wrap(err, "cannot read data model")
