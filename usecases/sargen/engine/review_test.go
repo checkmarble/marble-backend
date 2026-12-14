@@ -464,7 +464,7 @@ func TestChecker_AnswerableIsTheSharedRule(t *testing.T) {
 }
 
 const (
-	computedPath = "personnes.pp[pp-1].etatCivil.nomNaissance"
+	computedPath = "personnes.pp[pp-1].etatCivil.nomDusage" // not nomPP1: the mapping is not the identity
 	inputPath1   = "personnes.pp[pp-2].etatCivil.nomNaissance"
 	inputPath2   = "personnes.pp[pp-2].etatCivil.nomDusage"
 )
@@ -535,7 +535,7 @@ func TestCheckReview_ContestingFindingOnComputedPathIsMappedBeforeTheCoverCheck(
 	c, tc, qid := reviewChecker(t)
 	tc.Format = &fakeFormat{Format: tc.Format, ComputedInputs: map[core.Path][]core.Path{computedPath: {nomPP1}}}
 	c.tc = tc
-	findings, errs := c.checkReview(reviewJSON(computedPath, "Dupont", "Dupont", qid.String(), computedPath))
+	findings, errs := c.checkReview(reviewJSON(string(nomPP1), "Dupont", "Dupont", qid.String(), computedPath))
 	// The option writes the input field: allowed since the finding is about it.
 	require.Empty(t, errs)
 	require.Len(t, findings, 1)

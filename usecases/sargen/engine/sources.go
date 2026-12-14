@@ -46,8 +46,9 @@ func AllowedSources(doc *core.Document, selection []models.SarSelectedObject, dm
 
 // pathInSpec reports whether p names something of the declaration the analyst
 // can act on: a node of the format (field, group, item or list) and, for each
-// keyed element on the way, an existing element of doc (a provisional key, an
-// element created by the same answer, is not checked). Without a spec nothing
+// keyed element on the way (an instance of a repeated field included: it is an
+// item of the document like any other), an existing element of doc (a
+// provisional key, an element created by the same answer, is not checked). Without a spec nothing
 // is refused.
 func pathInSpec(spec *core.Spec, doc *core.Document, p core.Path) bool {
 	if spec == nil {
@@ -61,9 +62,7 @@ func pathInSpec(spec *core.Spec, doc *core.Document, p core.Path) bool {
 		if item.HasProvisionalKey() || doc == nil {
 			continue
 		}
-		// A repeated field instance is a value, not an element: its node is
-		// enough.
-		if n := spec.NodeAt(item.Template()); n != nil && n.Kind != core.NodeField && !doc.HasItem(item) {
+		if !doc.HasItem(item) {
 			return false
 		}
 	}

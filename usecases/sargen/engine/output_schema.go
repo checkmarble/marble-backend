@@ -99,7 +99,7 @@ const validateParamsJSON = `{"type":"object","additionalProperties":false,"requi
    "path":{"type":"string","description":"path of the field"},
    "value":{"type":"string","description":"candidate value in the field's format"},
    "source":{"anyOf":[{"type":"object","additionalProperties":false,"properties":{
-     "field":{"type":"string"},"raw_value":{"type":"string"},"table":{"type":"string"},"object_id":{"type":"string"}}},{"type":"null"}]},
+     "field":{"type":"string"},"raw_value":{"type":"string"},"table":{"anyOf":[{"type":"string"},{"type":"null"}]},"object_id":{"anyOf":[{"type":"string"},{"type":"null"}]}}},{"type":"null"}]},
    "rule_id":{"anyOf":[{"type":"string"},{"type":"null"}]},
    "justification":{"anyOf":[{"type":"string"},{"type":"null"}]},
    "confidence":{"anyOf":[{"type":"string","enum":["low","medium","high"]},{"type":"null"}]}}}}}}`

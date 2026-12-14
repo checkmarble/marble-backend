@@ -4,6 +4,7 @@ import (
 	"context"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -335,8 +336,26 @@ func TestRunJob_MissingPromptWinsOverAnotherTaskError(t *testing.T) {
 	seedDocument(t, f, withTwoPersons)
 	a, b := Spec("a", tgtPP1), Spec("b", tgtPP2)
 	f.Format.Waves = [][]core.TaskSpec{{a, b}}
-	f.Runner.On("a", tgtPP1, Step{Err: errProvider})
-	f.Runner.On("b", tgtPP2, Step{Err: promptMissing("prompts/b.md", nil), Before: func() { time.Sleep(40 * time.Millisecond) }})
+	// The wave starts no new task after a failure: "a" fails only once "b" has
+	// started, so both run whatever the scheduling, and "b" ends after "a".
+	bStarted := make(chan struct{})
+	aFailed := make(chan struct{})
+	var onceA, onceB sync.Once
+	f.Runner.On("a", tgtPP1, Step{
+		Before: func() {
+			<-bStarted
+			onceA.Do(func() { close(aFailed) })
+		},
+		Err: errProvider,
+	})
+	f.Runner.On("b", tgtPP2, Step{
+		Before: func() {
+			onceB.Do(func() { close(bStarted) })
+			<-aFailed
+			time.Sleep(40 * time.Millisecond) // let the error of "a" be recorded first
+		},
+		Err: promptMissing("prompts/b.md", nil),
+	})
 
 	err := o.RunJob(ctx, f.JobId)
 	require.Error(t, err)

@@ -47,3 +47,25 @@ func TestFindingStaysOpenWhileAFieldIsEmptyOrWithoutPath(t *testing.T) {
 	assert.Equal(t, models.SarQuestionStatusOpen, f.Gen.Questions[two.Id].Status)
 	assert.Equal(t, models.SarQuestionStatusOpen, f.Gen.Questions[none.Id].Status)
 }
+
+// An existing instance of a repeated field is a field of the finding (its path
+// ends with `]` but it holds a value), and a group path never has a value: the
+// finding closes once its field is edited, whatever the groups it also cites.
+func TestFindingClosesOnARepeatedFieldInstanceAndIgnoresGroupPaths(t *testing.T) {
+	uc, f, declId := genReady(t, false)
+	_, err := uc.UpdateFields(f.Ctx, declId, f.Repo.Declarations[declId].Version, []core.Fill{
+		{Path: "personnes.pp[+a].etatCivil.prenom[+f]", Value: "Paul"},
+	})
+	require.NoError(t, err)
+	prenom := core.Path("personnes.pp[pp-1].etatCivil.prenom[prenom-1]")
+	require.Equal(t, "Paul", decodeDoc(t, f.Repo.Declarations[declId].Document).Values[prenom].Value)
+
+	onInstance := f.SeedReviewFinding(t, declId, []core.Path{prenom}, "major", "prénom douteux")
+	onGroup := f.SeedReviewFinding(t, declId, []core.Path{"context.general", closingField}, "minor", "groupe et champ")
+	_, err = uc.UpdateFields(f.Ctx, declId, f.Repo.Declarations[declId].Version, []core.Fill{
+		{Path: prenom, Value: "Pierre"}, {Path: closingField, Value: "Banque Test"},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, models.SarQuestionStatusResolved, f.Gen.Questions[onInstance.Id].Status)
+	assert.Equal(t, models.SarQuestionStatusResolved, f.Gen.Questions[onGroup.Id].Status)
+}

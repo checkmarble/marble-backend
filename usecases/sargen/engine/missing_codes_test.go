@@ -146,9 +146,17 @@ func TestRunJob_RemoveOptionKeptWithItsKeepSiblingAndBlockingSeverity(t *testing
 }
 
 // A question whose removing option is refused is dropped as a whole: no blocking
-// question is ever left without its options.
+// question is ever left without its options. The rejection is reported on the
+// removal target. The cases that fail the scope check and the one that passes it
+// (an item inside the question's paths that does not exist, so only doc.HasItem
+// refuses it) are told apart.
 func TestRunJob_QuestionWithARefusedRemovalOptionIsDropped(t *testing.T) {
-	for name, remove := range map[string]core.Path{"not a path of the question": tgtPP2, "missing item": "personnes.pp[pp-9]"} {
+	inScopeMissing := core.Path(string(tgtPP1) + ".referencesFinancieres.referenceFinanciereIban[x-9]")
+	for name, remove := range map[string]core.Path{
+		"not a path of the question":     tgtPP2,
+		"missing item outside the scope": "personnes.pp[pp-9]",
+		"missing item inside the scope":  inScopeMissing,
+	} {
 		t.Run(name, func(t *testing.T) {
 			o, f := newTestOrchestrator(t)
 			seedDocument(t, f, withTwoPersons)
@@ -160,6 +168,12 @@ func TestRunJob_QuestionWithARefusedRemovalOptionIsDropped(t *testing.T) {
 			require.NoError(t, o.RunJob(context.Background(), f.JobId))
 
 			assert.Empty(t, questionsOf(t, f, ""), "no question at all")
+			var res taskResult
+			require.NoError(t, json.Unmarshal(f.Repo.Task(t, "a", tgtPP1).Output, &res))
+			require.Len(t, res.Rejected, 1, "the refusal is reported, not silent")
+			assert.Equal(t, remove, res.Rejected[0].Path)
+			assert.Equal(t, core.CodeOutOfScope, res.Rejected[0].Code)
+			assert.Contains(t, res.Rejected[0].Message, "item to remove")
 		})
 	}
 }
