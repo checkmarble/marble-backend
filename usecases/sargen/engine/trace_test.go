@@ -65,3 +65,9 @@ func TestTraceEntry_NoCacheReadsOmitsTheKey(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(b), `"cached_input_tokens":3`)
 }
+
+func TestCleanJSON_KeepsLargeIntegersExact(t *testing.T) {
+	got := cleanJSON(json.RawMessage(`{"value":9007199254740993,"d":1.50,"s":"a\u0000b"}`))
+	assert.JSONEq(t, `{"value":9007199254740993,"d":1.50,"s":"ab"}`, string(got))
+	assert.Contains(t, string(got), "9007199254740993")
+}

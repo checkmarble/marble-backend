@@ -745,6 +745,31 @@ func TestAgent_StructuredOutputInsideSelectionPasses(t *testing.T) {
 	assert.JSONEq(t, `{"x":1}`, string(out.Structured))
 }
 
+// manualOverwriteFormat scripts a structured application that rewrites a path.
+type manualOverwriteFormat struct {
+	core.Format
+	path  core.Path
+	value string
+}
+
+func (f *manualOverwriteFormat) ApplyStructured(_ core.TaskKind, doc *core.Document, _ json.RawMessage) error {
+	doc.Values[f.path] = core.Value{Value: f.value, Origin: core.OriginLLM}
+	return nil
+}
+
+func TestAgent_StructuredOutputChangingAManualValueIsCorrected(t *testing.T) {
+	tc := agentToolContext(t)
+	tc.Doc.Values[agNomPath] = core.Value{Value: "Durand", Origin: core.OriginManual}
+	tc.Format = &manualOverwriteFormat{Format: tc.Format, path: agNomPath, value: "Dupont"}
+	llm := newScriptedLLM(FinalStep(`{"x":1}`), FinalStep(`{"x":2}`))
+	out, err := agRun(t, llm, fakeAgentPrompts{}, AgentLimits{MaxCorrections: 1}, tc, structuredSpec())
+	require.NoError(t, err)
+
+	require.Equal(t, 2, llm.Calls())
+	assert.Contains(t, agLastIsCorrection(t, llm.Requests[1]), "values written or reviewed by the analyst: "+string(agNomPath))
+	assert.Empty(t, out.Structured, "never handed over once refused")
+}
+
 func TestAgent_RefFillsAreOrderedAfterTheOthers(t *testing.T) {
 	// The reference to the person created in the same answer comes first in
 	// the LLM's list; it must be checked (and applied) after the creation.

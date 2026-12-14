@@ -501,6 +501,9 @@ func TestReview_FindingOnComputedFieldCoveredByAnOpenQuestionIsDropped(t *testin
 	}}})
 	require.NoError(t, o.RunJob(ctx, f.JobId))
 	assert.Equal(t, map[string][]string{"valeur manquante": {inputPath1}}, openTexts(t, f))
+	out := string(f.Repo.Task(t, core.TaskKindReview, tgtPP1).Output)
+	assert.Contains(t, out, "covered_by_question", "the dropped finding leaves a trace")
+	assert.Contains(t, out, "same paths as an open question")
 }
 
 // Without an open question the finding is stored on the input fields.

@@ -71,7 +71,7 @@ func TestRunJob_ModelNotConfiguredFailsJobAndCancelsRiverJob(t *testing.T) {
 	require.True(t, errors.As(err, &cancelErr), "got %v", err)
 	j := jobOf(t, f)
 	require.Equal(t, models.SarJobStatusFailed, j.Status)
-	require.Equal(t, "generation impossible: no model configured for generation (tier light)", j.Error)
+	require.Equal(t, "generation impossible: the generation model is unavailable", j.Error)
 }
 
 func TestLlmberjackLLM_ConfigErrorsAreNonRetryable(t *testing.T) {
@@ -112,6 +112,54 @@ func TestRunJob_StructuredOutputInsideSelectionIsApplied(t *testing.T) {
 
 	require.NoError(t, o.RunJob(ctx, f.JobId))
 	require.Len(t, f.Repo.Doc(t).ItemKeys("personnes.pp"), 1)
+}
+
+func TestRunJob_StructuredOutputChangingManualOrReviewedValuesIsRejectedWhole(t *testing.T) {
+	const manual, reviewed = core.Path("personnes.pp[pp-1].nom"), core.Path("personnes.pp[pp-1].prenom")
+	ctx := context.Background()
+	o, f := newTestOrchestrator(t)
+	seedDocument(t, f, func(d *core.Document) {
+		withTwoPersons(d)
+		d.Values[manual] = core.Value{Value: "Durand", Origin: core.OriginManual}
+		d.Values[reviewed] = core.Value{Value: "Paul", Origin: core.OriginLLM, Reviewed: true}
+	})
+	f.Format.Waves = [][]core.TaskSpec{{Spec("place", "")}}
+	f.Format.StructuredFn = func(_ core.TaskKind, doc *core.Document, _ json.RawMessage) error {
+		doc.AddItem("personnes.pp", "pp") // would be fine alone
+		doc.Values[manual] = core.Value{Value: "Dupont", Origin: core.OriginLLM}
+		delete(doc.Values, reviewed)
+		return nil
+	}
+	f.Runner.On("place", "", Step{Out: core.TaskOutput{Structured: json.RawMessage(`{"x":1}`)}})
+
+	require.NoError(t, o.RunJob(ctx, f.JobId))
+	doc := f.Repo.Doc(t)
+	require.Len(t, doc.ItemKeys("personnes.pp"), 2, "nothing of the structured output is applied")
+	require.Equal(t, "Durand", doc.Values[manual].Value)
+	require.Equal(t, "Paul", doc.Values[reviewed].Value)
+	out := string(f.Repo.Task(t, "place", "").Output)
+	require.Contains(t, out, core.CodeOriginNotAllowed)
+	require.Contains(t, out, "values written or reviewed by the analyst: "+string(manual)+", "+string(reviewed))
+}
+
+func TestRunJob_StructuredOutputOnlyAddingItemsKeepsManualValues(t *testing.T) {
+	ctx := context.Background()
+	o, f := newTestOrchestrator(t)
+	seedDocument(t, f, func(d *core.Document) {
+		withTwoPersons(d)
+		d.Values["personnes.pp[pp-1].nom"] = core.Value{Value: "Durand", Origin: core.OriginManual}
+	})
+	f.Format.Waves = [][]core.TaskSpec{{Spec("place", "")}}
+	f.Format.StructuredFn = func(_ core.TaskKind, doc *core.Document, _ json.RawMessage) error {
+		doc.AddItem("personnes.pp", "pp")
+		return nil
+	}
+	f.Runner.On("place", "", Step{Out: core.TaskOutput{Structured: json.RawMessage(`{"x":1}`)}})
+
+	require.NoError(t, o.RunJob(ctx, f.JobId))
+	doc := f.Repo.Doc(t)
+	require.Len(t, doc.ItemKeys("personnes.pp"), 3)
+	require.Equal(t, "Durand", doc.Values["personnes.pp[pp-1].nom"].Value)
 }
 
 // A structured output that leaves the document byte-identical (the understanding

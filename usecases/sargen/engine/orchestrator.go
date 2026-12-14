@@ -883,6 +883,10 @@ func (r *jobRun) applyOutput(ctx context.Context, tx repositories.Transaction, r
 				structuredRejected = append(structuredRejected, rejectedView{
 					Path: rt.spec.TargetPath, Code: core.CodeSourceOutOfScope,
 					Message: "structured output rejected: " + outsideSelectionMessage(bad)})
+			} else if manual := manualValuesChanged(doc, cand); len(manual) > 0 {
+				structuredRejected = append(structuredRejected, rejectedView{
+					Path: rt.spec.TargetPath, Code: core.CodeOriginNotAllowed,
+					Message: manualValuesMessage(manual)})
 			} else {
 				// A structured output that leaves the document identical (a
 				// note kept in the task output only) writes nothing and bumps
@@ -1106,6 +1110,11 @@ func (r *jobRun) applyOutput(ctx context.Context, tx repositories.Transaction, r
 				}
 			}
 			if !contested && coveredByQuestion(fd.Paths, openQuestions) {
+				if len(fd.Paths) > 0 {
+					result.Rejected = append(result.Rejected, rejectedView{
+						Path: fd.Paths[0], Code: "covered_by_question",
+						Message: "finding: same paths as an open question, not stored"})
+				}
 				continue
 			}
 			paths := make([]string, len(fd.Paths))

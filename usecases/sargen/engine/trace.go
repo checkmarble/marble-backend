@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -9,7 +10,8 @@ import (
 )
 
 // Trace entry types (TraceEntry.Type). TaskOutput.Trace is the JSON array of
-// the entries, stored in sar_generation_tasks.trace.
+// the entries, written to the trace bucket (TraceStore); its key is kept in
+// the task's trace_file.
 const (
 	TraceHeader     = "header"      // first element: provider, model, prompt_path, prompt_sha256, total tokens
 	TraceInstruct   = "instruction" // system instruction
@@ -54,8 +56,11 @@ func clean(s string) string { return strings.ReplaceAll(s, "\x00", "") }
 // cleanJSON strips NUL characters from every string and key of a JSON document
 // (a NUL arrives as the escape \u0000, invisible to a plain byte search).
 func cleanJSON(raw json.RawMessage) json.RawMessage {
+	// UseNumber keeps numbers as written (no float64 rounding of large integers).
 	var v any
-	if err := json.Unmarshal(raw, &v); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&v); err != nil || dec.More() {
 		return json.RawMessage(strings.ReplaceAll(clean(string(raw)), `\u0000`, ""))
 	}
 	b, err := json.Marshal(cleanValue(v))

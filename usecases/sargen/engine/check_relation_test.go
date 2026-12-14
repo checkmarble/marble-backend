@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"github.com/checkmarble/marble-backend/models"
+	"strings"
 	"testing"
 
 	"github.com/checkmarble/marble-backend/usecases/sargen/core"
@@ -248,4 +250,18 @@ func TestAgent_DecimalCentsRawMustBeInteger(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, out.Fills, "a fractional raw value is never a cents amount")
 	assert.NotEmpty(t, out.Questions)
+}
+
+func TestProves_TruncatedRawValueOfALongText(t *testing.T) {
+	long := strings.Repeat("é", maxStringChars) + " fin du texte"
+	o := models.SarSelectedObject{Snapshot: map[string]any{"memo": long, "short": "abc"}}
+	// What read_object shows for the field.
+	shown := boundedSnapshot(o)["memo"].(string)
+	require.True(t, strings.HasSuffix(shown, truncationMark))
+	assert.True(t, proves(o, "memo", shown), "the truncated text read by the model proves the field")
+	assert.True(t, proves(o, "memo", long))
+	// Not a prefix of the real value.
+	assert.False(t, proves(o, "memo", strings.Repeat("a", maxStringChars)+truncationMark))
+	// A field that is not longer than the bound is not "truncated".
+	assert.False(t, proves(o, "short", "ab"+truncationMark))
 }

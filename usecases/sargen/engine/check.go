@@ -645,6 +645,13 @@ func proves(o models.SarSelectedObject, field, raw string) bool {
 	if got == raw {
 		return true
 	}
+	// A raw value cut by read_object (maxStringChars, then truncationMark) proves
+	// the longer field it is the beginning of.
+	if prefix, cut := strings.CutSuffix(raw, truncationMark); cut {
+		if g, p := []rune(got), []rune(prefix); len(g) > maxStringChars && len(p) <= len(g) && slices.Equal(g[:len(p)], p) {
+			return true
+		}
+	}
 	if decimalRe.MatchString(got) && decimalRe.MatchString(raw) && normDecimal(got) == normDecimal(raw) {
 		return true
 	}
@@ -841,6 +848,9 @@ func (c *checker) checkStructured(final json.RawMessage) (err error) {
 	}
 	if bad := sourcesOutsideSelection(c.tc.Doc, clone, c.sc); len(bad) > 0 {
 		return errors.New(outsideSelectionMessage(bad))
+	}
+	if changed := manualValuesChanged(c.tc.Doc, clone); len(changed) > 0 {
+		return errors.New(manualValuesMessage(changed))
 	}
 	return nil
 }

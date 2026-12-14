@@ -655,6 +655,14 @@ func (a *agentRun) loop(parent context.Context) (core.TaskOutput, error) {
 				c := call
 				a.req.History = append(a.req.History, AgentMessage{Role: RoleTool, Text: clean(result), ToolCall: &c})
 			}
+		case len(step.Final) > 0 && step.Truncated:
+			// Cut by the output limit: the answer is incomplete JSON and asking
+			// again would cut it again, at the same cost. End on a quality limit
+			// (what an earlier answer validated is kept).
+			a.tr.add(TraceEntry{Type: TraceOutput, Text: clean(string(step.Final)),
+				InputTokens: usage.InputTokens, OutputTokens: usage.OutputTokens,
+				CachedInputTokens: usage.CachedInputTokens, DurationMs: usage.DurationMs})
+			return a.limitOutput("answer cut by the model's output limit"), nil
 		case len(step.Final) > 0:
 			final := cleanJSON(step.Final)
 			a.tr.add(TraceEntry{Type: TraceOutput, Text: string(final),

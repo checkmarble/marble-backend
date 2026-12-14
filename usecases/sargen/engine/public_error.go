@@ -22,8 +22,8 @@ func PublicError(err error) string {
 	case errors.Is(err, ErrPromptMissing):
 		return err.Error() // "missing prompt: <path>"
 	case errors.Is(err, ErrLLMUnavailable):
-		// Configuration errors are our own messages (no provider detail).
-		return "generation impossible: " + errors.UnwrapAll(err).Error()
+		// Fixed text: the cause is logged, never shown (it could carry provider detail).
+		return "generation impossible: the generation model is unavailable"
 	case errors.Is(err, ErrJobNotRunning):
 		return ErrJobNotRunning.Error()
 	case errors.Is(err, ErrTaskLimitReached):
@@ -32,8 +32,11 @@ func PublicError(err error) string {
 			return cause
 		}
 		return ErrTaskLimitReached.Error()
-	case errors.Is(err, ErrRateLimitedTooLong), errors.Is(err, models.LLMRateLimitedError):
+	case errors.Is(err, ErrRateLimitedTooLong):
 		return ErrRateLimitedTooLong.Error()
+	case errors.Is(err, models.LLMRateLimitedError):
+		// A single rate limit pauses the job, which resumes by itself.
+		return "LLM provider rate limit reached: the generation resumes shortly"
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
 		return "time limit exceeded"
 	case errors.Is(err, ErrLLMCall):

@@ -313,6 +313,18 @@ func TestAgent_EmptyAnswersCorrectedThenQualityLimit(t *testing.T) {
 	assert.Empty(t, out.Fills)
 }
 
+func TestAgent_TruncatedAnswerEndsOnQualityLimitWithoutCorrection(t *testing.T) {
+	step := FinalStep(`{"fills":[{"path":"` + agNomPath + `","value":"Dup`)
+	step.Step.Truncated = true
+	llm := newScriptedLLM(step, FinalStep(`{"fills":[],"questions":[]}`))
+	out, err := agRun(t, llm, fakeAgentPrompts{}, AgentLimits{}, agentToolContext(t), agentSpec("fill", agentPersonPath))
+	require.NoError(t, err, "a cut answer is a quality limit, not a technical error")
+	assert.Equal(t, 1, llm.Calls(), "the cut answer is not sent back for correction")
+	require.NotEmpty(t, out.Questions)
+	assert.Empty(t, out.Fills)
+	assert.Contains(t, string(out.Trace), "answer cut by the model's output limit")
+}
+
 func TestAgentLimits_HeavyTierHasLargerBudgets(t *testing.T) {
 	l := AgentLimits{}.forTier(models.AiModelTierLight)
 	assert.Equal(t, 15, l.MaxTurns)
