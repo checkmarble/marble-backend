@@ -33,13 +33,6 @@ func (s *ScenarioPublisherRepository) ListScenarioIterations(ctx context.Context
 	return args.Get(0).([]models.ScenarioIteration), args.Error(1)
 }
 
-func (s *ScenarioPublisherRepository) UpdateScenarioIterationVersion(ctx context.Context,
-	exec repositories.Executor, scenarioIterationId string, newVersion int,
-) error {
-	args := s.Called(ctx, exec, scenarioIterationId, newVersion)
-	return args.Error(0)
-}
-
 func (s *ScenarioPublisherRepository) ArchiveScenarioIteration(ctx context.Context, exec repositories.Executor, scenarioIterationId string) error {
 	args := s.Called(ctx, exec, scenarioIterationId)
 	return args.Error(0)

@@ -274,6 +274,7 @@ func (repo *MarbleDbRepository) ListLiveIterationsAndNeighbors(ctx context.Conte
 		LeftJoin(dbmodels.TABLE_RULES + " AS sir ON sir.scenario_iteration_id = si.id").
 		Where("si.id in (select id from live union select id from test_run union select id from neighbors)").
 		GroupBy("si.id")
+	sql = withScenarioIterationCommit(sql)
 
 	return SqlToListOfModels(ctx, exec, sql, dbmodels.AdaptScenarioIterationWithRules)
 }
