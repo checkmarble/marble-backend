@@ -3,6 +3,7 @@ package engine
 import (
 	"bytes"
 	"context"
+	"strings"
 	"text/template"
 
 	"github.com/cockroachdb/errors"
@@ -93,8 +94,9 @@ func (d taskPromptData) asMap() map[string]any {
 	}
 }
 
-// renderPrompt reads the template at path and executes it with data. A failure
-// is logged with its cause; the error returned carries only the public message.
+// renderPrompt reads the template at path and executes it with data, without
+// the blank space around it (a template file ends with a newline). A failure is
+// logged with its cause; the error returned carries only the public message.
 func renderPrompt(ctx context.Context, prompts PromptReader, path string, data map[string]any) (string, error) {
 	fail := func(public func(string, error) error, cause error) (string, error) {
 		utils.LoggerFromContext(ctx).ErrorContext(ctx, "sar generation: prompt cannot be rendered",
@@ -113,7 +115,7 @@ func renderPrompt(ctx context.Context, prompts PromptReader, path string, data m
 	if err := t.Execute(&buf, data); err != nil {
 		return fail(promptUnusable, err)
 	}
-	return buf.String(), nil
+	return strings.TrimSpace(buf.String()), nil
 }
 
 // promptUnusable is the error of a prompt template that exists but cannot be
