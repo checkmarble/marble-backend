@@ -35,7 +35,10 @@ func TestCheckSarGenerationConfigured(t *testing.T) {
 				require.NoError(t, err)
 				return
 			}
-			require.ErrorIs(t, err, models.BadParameterError)
+			require.ErrorIs(t, err, models.ForbiddenError)
+			var sarErr *models.SarError
+			require.ErrorAs(t, err, &sarErr)
+			require.Equal(t, models.SarCodeAiUnavailable, sarErr.Code)
 		})
 	}
 }

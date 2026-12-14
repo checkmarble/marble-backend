@@ -94,8 +94,8 @@ type AiAccessChecker interface {
 // the organization feature access CaseAiAssist (license / entitlement).
 type caseReviewAiAccess interface {
 	HasAiCaseReviewEnabled(ctx context.Context, orgId uuid.UUID) (bool, error)
-	// CheckSarGenerationConfigured refuses (BadParameterError, English message) when the
-	// server AI configuration or the prompts cannot run a generation.
+	// CheckSarGenerationConfigured refuses (ForbiddenError, code sar_ai_unavailable) when
+	// the server AI configuration (provider, models) cannot run a generation.
 	CheckSarGenerationConfigured() error
 }
 

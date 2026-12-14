@@ -44,7 +44,6 @@ func AllowedSources(doc *core.Document, selection []models.SarSelectedObject, dm
 	}
 }
 
-// ancestorItems returns the item prefixes of p (segments ending with a key).
 // pathInSpec reports whether p names something of the declaration the analyst
 // can act on: a node of the format (field, group, item or list) and, for each
 // keyed element on the way, an existing element of doc (a provisional key, an
@@ -71,6 +70,7 @@ func pathInSpec(spec *core.Spec, doc *core.Document, p core.Path) bool {
 	return true
 }
 
+// ancestorItems returns the item prefixes of p (segments ending with a key).
 func ancestorItems(p core.Path) []core.Path {
 	segs := strings.Split(string(p), ".")
 	var out []core.Path
@@ -145,6 +145,35 @@ func sourcesOutsideSelection(before, after *core.Document, sc scope) []core.Obje
 		return strings.Compare(a.ObjectID, b.ObjectID)
 	})
 	return bad
+}
+
+// manualValuesChanged lists the paths whose value in before was written by the
+// analyst (origin manual) or reviewed, and that changed (value, origin or
+// reviewed flag) or disappeared in after. A structured output must leave them
+// untouched; the result is sorted.
+func manualValuesChanged(before, after *core.Document) []core.Path {
+	var out []core.Path
+	for p, old := range before.Values {
+		if old.Origin != core.OriginManual && !old.Reviewed {
+			continue
+		}
+		cur, ok := after.Values[p]
+		if !ok || cur.Value != old.Value || cur.Origin != old.Origin || cur.Reviewed != old.Reviewed {
+			out = append(out, p)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// manualValuesMessage is the message of a structured output refused for
+// changing values written or reviewed by the analyst.
+func manualValuesMessage(paths []core.Path) string {
+	list := make([]string, len(paths))
+	for i, p := range paths {
+		list[i] = string(p)
+	}
+	return "structured output rejected: it changes values written or reviewed by the analyst: " + strings.Join(list, ", ")
 }
 
 // outsideSelectionMessage is the message of a structured output that

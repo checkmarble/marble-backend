@@ -247,7 +247,7 @@ func (uc *Usecase) AnswerQuestion(ctx context.Context, questionId uuid.UUID, ver
 			n := e.Format.Spec().NodeAt(target.Template())
 			if n == nil || n.Kind != core.NodeField || n.IsRepeatable() {
 				return models.NewSarError(models.BadParameterError, models.SarCodeInvalidRequest,
-					"this question is settled by one of its options")
+					"this question targets an element, not a field: choose one of its options, edit the element or dismiss the question")
 			}
 			if !core.FieldAnswerable(e.Format, target) {
 				return models.NewSarError(models.BadParameterError, models.SarCodeInvalidRequest,

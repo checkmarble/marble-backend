@@ -84,6 +84,9 @@ type AgentRequest struct {
 type AgentStep struct {
 	ToolCalls []ToolCall
 	Final     json.RawMessage
+	// Truncated is set when the provider cut the answer at its output limit:
+	// Final is then an incomplete document that sending back cannot fix.
+	Truncated bool
 	Provider  string
 	Model     string
 	Usage     AgentUsage
@@ -231,6 +234,7 @@ func (l *llmberjackLLM) Step(ctx context.Context, req AgentRequest) (step AgentS
 	}
 	if len(step.ToolCalls) == 0 && strings.TrimSpace(c.Text) != "" {
 		step.Final = json.RawMessage(c.Text)
+		step.Truncated = c.FinishReason == llmberjack.FinishReasonMaxTokens
 	}
 	return step, nil
 }
