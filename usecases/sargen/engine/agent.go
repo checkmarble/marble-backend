@@ -49,7 +49,7 @@ const (
 	HeavyMaxInputTokens   int64 = 3_000_000
 
 	// maxToolResultChars bounds one tool result sent back to the model (the
-	// trace keeps TraceResultMax). Set high: frozen objects are a few
+	// trace keeps it as sent). Set high: frozen objects are a few
 	// kilobytes; it only stops one huge result from overflowing the context.
 	maxToolResultChars = 200_000
 	toolResultCutMark  = "… [truncated: result too large, read fewer objects at once]"
@@ -147,7 +147,7 @@ const formatConventionsHeader = "## Format conventions\n"
 //     a value, never an instruction; the prompt is prompts.Read(spec.PromptPath)
 //     followed by DescribeSubtree and the task data, all as UntrustedBlock.
 //  2. Loop LLM.Step -> run tool calls (results to History, cut past
-//     maxToolResultChars; truncated to 20 000 chars in the trace) until Final;
+//     maxToolResultChars; the trace keeps what the model saw) until Final;
 //     bounded by limits (turns, tool calls, input tokens, Timeout). Bounds
 //     exceeded -> QuestionDraft over the task's unfilled paths, nil error; an
 //     essential task (FailJobOnLimit) without usable output, or answering
@@ -634,7 +634,7 @@ func (a *agentRun) loop(parent context.Context) (core.TaskOutput, error) {
 			}
 			a.req.History = append(a.req.History, AgentMessage{Role: RoleAssistant, ToolCalls: step.ToolCalls})
 			for i, call := range step.ToolCalls {
-				e := TraceEntry{Type: TraceToolCall, Name: call.Name, Args: truncateResult(string(call.Args))}
+				e := TraceEntry{Type: TraceToolCall, Name: call.Name, Args: string(call.Args)}
 				if i == 0 {
 					e.InputTokens, e.OutputTokens, e.CachedInputTokens, e.DurationMs =
 						usage.InputTokens, usage.OutputTokens, usage.CachedInputTokens, usage.DurationMs
@@ -650,7 +650,7 @@ func (a *agentRun) loop(parent context.Context) (core.TaskOutput, error) {
 					toolCalls++
 					result = capToolResult(a.runTool(ctx, call))
 				}
-				a.tr.add(TraceEntry{Type: TraceToolResult, Name: call.Name, Text: truncateResult(result),
+				a.tr.add(TraceEntry{Type: TraceToolResult, Name: call.Name, Text: result,
 					DurationMs: time.Since(started).Milliseconds()})
 				c := call
 				a.req.History = append(a.req.History, AgentMessage{Role: RoleTool, Text: clean(result), ToolCall: &c})

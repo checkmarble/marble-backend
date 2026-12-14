@@ -16,14 +16,11 @@ const (
 	TraceHeader     = "header"      // first element: provider, model, prompt_path, prompt_sha256, total tokens
 	TraceInstruct   = "instruction" // system instruction
 	TracePrompt     = "prompt"
-	TraceToolCall   = "tool_call"   // name, args (truncated to TraceResultMax chars)
-	TraceToolResult = "tool_result" // name, result (truncated to TraceResultMax chars)
+	TraceToolCall   = "tool_call"   // name, args
+	TraceToolResult = "tool_result" // name, result as sent to the model
 	TraceOutput     = "output"      // each Final, raw JSON
 	TraceCheckError = "check_error" // each output-control error sent back (or kept)
 )
-
-// TraceResultMax is the maximum length of a tool result in the trace.
-const TraceResultMax = 20000
 
 // TraceEntry is one element of the trace array. Only the fields of its Type are
 // set.
@@ -88,14 +85,6 @@ func cleanValue(v any) any {
 	default:
 		return v
 	}
-}
-
-// truncateResult bounds a tool result in the trace.
-func truncateResult(s string) string {
-	if r := []rune(s); len(r) > TraceResultMax {
-		return string(r[:TraceResultMax]) + "… [truncated]"
-	}
-	return s
 }
 
 // trace accumulates the entries of one run; the header (first element) is
