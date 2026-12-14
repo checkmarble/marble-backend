@@ -22,7 +22,8 @@ import (
 const CodeQuestionOpen = "question_open"
 
 // Export refuses (BadParameterError) when a blocking issue remains or the
-// format version is retired; a deprecated version still exports. The
+// format version is retired; a deprecated version still exports. A Pending or
+// In review SAR exports; a filed or cancelled one does not (sar_locked). The
 // declaration row is locked (FOR UPDATE) so that the exported document is
 // exactly the version the caller saw. The XML is written to the case-manager
 // bucket and one export row (sha256, document copy, declaration version, file
@@ -48,6 +49,9 @@ func (uc *Usecase) Export(ctx context.Context, id uuid.UUID, version int) (model
 			return err
 		}
 		if err := uc.checkDeclarationAccess(ctx, tx, d); err != nil {
+			return err
+		}
+		if err := requireExportable(d); err != nil {
 			return err
 		}
 		if err := uc.requireNoActiveJob(ctx, tx, id); err != nil {
@@ -180,4 +184,34 @@ func (uc *Usecase) DownloadExport(ctx context.Context, declarationId, exportId u
 		return models.Blob{}, models.NewSarError(models.NotFoundError, models.SarCodeNotFound, "export not found for this declaration")
 	}
 	return uc.blobRepository.GetBlob(ctx, uc.bucketUrl, e.FileReference)
+}
+
+// ExportSnapshot is the document saved with an export: what the regulator's
+// file holds, whatever the declaration became since.
+type ExportSnapshot struct {
+	Export    models.SarDeclarationExport
+	FormatKey string
+	Doc       *core.Document
+}
+
+// GetExportSnapshot checks the export belongs to declarationId and decodes the
+// document copy saved with it.
+func (uc *Usecase) GetExportSnapshot(ctx context.Context, declarationId, exportId uuid.UUID) (ExportSnapshot, error) {
+	exec := uc.executorFactory.NewExecutor()
+	d, err := uc.loadDeclaration(ctx, exec, declarationId)
+	if err != nil {
+		return ExportSnapshot{}, err
+	}
+	e, err := uc.repository.GetSarDeclarationExport(ctx, exec, exportId)
+	if err != nil {
+		return ExportSnapshot{}, err
+	}
+	if e.DeclarationId != declarationId {
+		return ExportSnapshot{}, models.NewSarError(models.NotFoundError, models.SarCodeNotFound, "export not found for this declaration")
+	}
+	doc, err := decodeDocument(e.Document)
+	if err != nil {
+		return ExportSnapshot{}, err
+	}
+	return ExportSnapshot{Export: e, FormatKey: d.FormatKey, Doc: doc}, nil
 }

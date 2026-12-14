@@ -49,6 +49,16 @@ const (
 	ContinuousScreeningAdded CaseEventType = "continuous_screening_added"
 	CaseEntityAdded          CaseEventType = "entity_added"
 	CaseEntityRemoved        CaseEventType = "entity_removed"
+
+	// Life cycle of a SAR (SAR generation), separate from the legacy SAR
+	// report events above. NewValue: the format key (created), the note (sent
+	// for review), the comment (sent back) or the reason (cancelled).
+	SarDeclarationCreated       CaseEventType = "sar_declaration_created"
+	SarDeclarationSentForReview CaseEventType = "sar_declaration_sent_for_review"
+	SarDeclarationRecalled      CaseEventType = "sar_declaration_recalled"
+	SarDeclarationSentBack      CaseEventType = "sar_declaration_sent_back"
+	SarDeclarationFiled         CaseEventType = "sar_declaration_filed"
+	SarDeclarationCancelled     CaseEventType = "sar_declaration_cancelled"
 )
 
 type CaseEventResourceType string
@@ -63,6 +73,7 @@ const (
 	SarResourceType                      CaseEventResourceType = "sar"
 	AnnotationResourceType               CaseEventResourceType = "annotation"
 	CaseManualEntityResourceType         CaseEventResourceType = "case_manual_entity"
+	SarDeclarationResourceType           CaseEventResourceType = "sar_declaration"
 )
 
 type CaseCommentEvent struct {

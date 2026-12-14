@@ -37,6 +37,12 @@ type SarDeclarationRepository interface {
 	ListSarDeclarationExports(ctx context.Context, exec repositories.Executor, declarationId uuid.UUID) ([]models.SarDeclarationExport, error)
 	GetSarDeclarationExportsSummary(ctx context.Context, exec repositories.Executor,
 		declarationId uuid.UUID) (int, *time.Time, error)
+	// UpdateSarDeclarationStatus saves the life cycle columns of d and records
+	// t; it never changes the version.
+	UpdateSarDeclarationStatus(ctx context.Context, exec repositories.Executor,
+		d models.SarDeclaration, t models.SarDeclarationTransition) error
+	ListSarDeclarationTransitions(ctx context.Context, exec repositories.Executor,
+		declarationId uuid.UUID) ([]models.SarDeclarationTransition, error)
 }
 
 // CaseReader loads a case (not filtered by organization: callers must check).
@@ -80,6 +86,7 @@ type Usecase struct {
 	transactionFactory  TransactionFactory
 	enforceCaseSecurity CaseSecurity
 	repository          SarDeclarationRepository
+	caseEvents          CaseEventWriter
 	caseReader          CaseReader
 	inboxReader         InboxReader
 	blobRepository      BlobStore
@@ -110,9 +117,11 @@ type Deps struct {
 	TransactionFactory  TransactionFactory
 	EnforceCaseSecurity CaseSecurity
 	Repository          SarDeclarationRepository
-	CaseReader          CaseReader
-	InboxReader         InboxReader
-	BlobRepository      BlobStore
+	// CaseEvents records the sar_declaration_* events on the case.
+	CaseEvents     CaseEventWriter
+	CaseReader     CaseReader
+	InboxReader    InboxReader
+	BlobRepository BlobStore
 	// BucketUrl is the case manager bucket (caseManagerBucketUrl).
 	BucketUrl         string
 	SelectionRepo     SarSelectionRepository
@@ -150,6 +159,7 @@ func NewUsecase(d Deps) *Usecase {
 		transactionFactory:  d.TransactionFactory,
 		enforceCaseSecurity: d.EnforceCaseSecurity,
 		repository:          d.Repository,
+		caseEvents:          d.CaseEvents,
 		caseReader:          d.CaseReader,
 		inboxReader:         d.InboxReader,
 		blobRepository:      d.BlobRepository,
@@ -301,6 +311,7 @@ func (uc *Usecase) buildState(ctx context.Context, exec repositories.Executor, d
 		ActiveJobId:     activeJobId,
 		SelectionFrozen: frozen,
 		Generation:      uc.lastGeneration(jobs),
+		AllowedActions:  allowedActions(d.Status),
 	}, nil
 }
 
@@ -383,12 +394,27 @@ func (uc *Usecase) CreateDeclaration(ctx context.Context, caseId uuid.UUID, form
 		Document:       raw,
 		Version:        1,
 		CreatedBy:      actorId(ctx),
+		Status:         models.SarStatusPending,
 	}
 	// Create and read back in one transaction: a failed read-back rolls the
 	// creation back, so a retry of the caller never makes a second declaration.
 	var state core.DeclarationState
 	err = uc.transactionFactory.Transaction(ctx, func(tx repositories.Transaction) error {
+		// One current SAR per case (backed by a unique index for concurrent
+		// creations): a new one waits until the current one is filed or cancelled.
+		existing, err := uc.repository.ListSarDeclarationsByCase(ctx, tx, caseId)
+		if err != nil {
+			return err
+		}
+		for _, e := range existing {
+			if e.Status.IsCurrent() {
+				return models.ErrSarCurrentExists
+			}
+		}
 		if err := uc.repository.CreateSarDeclaration(ctx, tx, d); err != nil {
+			return err
+		}
+		if err := uc.recordCaseEvent(ctx, tx, d, models.SarDeclarationCreated, d.FormatKey); err != nil {
 			return err
 		}
 		created, err := uc.repository.GetSarDeclaration(ctx, tx, d.Id)
@@ -451,7 +477,8 @@ type declarationEdit struct {
 }
 
 // editDeclaration loads the declaration, checks access, locks the row, refuses
-// the edit while a generation job is active (ErrGenerationInProgress, checked
+// the edit of a SAR that is not Pending (sar_locked), refuses it while a
+// generation job is active (ErrGenerationInProgress, checked
 // under the row lock) and checks the version (a stale one returns
 // models.ErrSarVersionConflict), then lets fn change the document and/or the
 // texts. fn returns an error to abort: nothing is written. A change is saved
@@ -472,6 +499,9 @@ func (uc *Usecase) editDeclaration(ctx context.Context, id uuid.UUID, version in
 			return err
 		}
 		if err := uc.checkDeclarationAccess(ctx, tx, d); err != nil {
+			return err
+		}
+		if err := requirePending(d); err != nil {
 			return err
 		}
 		if err := uc.requireNoActiveJob(ctx, tx, id); err != nil {

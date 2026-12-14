@@ -152,6 +152,9 @@ func (uc *Usecase) StartGeneration(ctx context.Context, id uuid.UUID) (models.Sa
 		if err := uc.checkDeclarationAccess(ctx, tx, locked); err != nil {
 			return err
 		}
+		if err := requirePending(locked); err != nil {
+			return err
+		}
 		jobs, err := uc.listJobsFailingStale(ctx, tx, id)
 		if err != nil {
 			return err
@@ -466,6 +469,9 @@ func (uc *Usecase) ResumeJob(ctx context.Context, jobId uuid.UUID) (models.SarGe
 		if err := uc.checkDeclarationAccess(ctx, tx, locked); err != nil {
 			return err
 		}
+		if err := requirePending(locked); err != nil {
+			return err
+		}
 		cur, err := uc.generation.GetSarGenerationJob(ctx, tx, jobId)
 		if err != nil {
 			return err
@@ -541,6 +547,9 @@ func (uc *Usecase) StartReview(ctx context.Context, id uuid.UUID) (models.SarGen
 			return err
 		}
 		if err := uc.checkDeclarationAccess(ctx, tx, locked); err != nil {
+			return err
+		}
+		if err := requirePending(locked); err != nil {
 			return err
 		}
 		jobs, err := uc.listJobsFailingStale(ctx, tx, id)

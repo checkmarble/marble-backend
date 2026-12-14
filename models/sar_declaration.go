@@ -34,6 +34,9 @@ const (
 	SarCodeQuestionBlocking          SarErrorCode = "sar_question_not_dismissable"
 	SarCodeAlreadySelected           SarErrorCode = "sar_already_selected"
 	SarCodeGenerationNotRelaunchable SarErrorCode = "sar_generation_not_relaunchable"
+	SarCodeTransitionNotAllowed      SarErrorCode = "sar_transition_not_allowed"
+	SarCodeLocked                    SarErrorCode = "sar_locked"
+	SarCodeCurrentExists             SarErrorCode = "sar_current_exists"
 )
 
 // SarError is a refusal of a SAR generation operation: a stable Code the front
@@ -65,6 +68,11 @@ func (e *SarError) Unwrap() error { return e.kind }
 var ErrSarVersionConflict = NewSarError(ConflictError, SarCodeVersionConflict,
 	"the declaration was modified in the meantime")
 
+// ErrSarCurrentExists is returned when a case already holds a current (Pending
+// or In review) SAR: a new one can be created once it is filed or cancelled.
+var ErrSarCurrentExists = NewSarError(ConflictError, SarCodeCurrentExists,
+	"this case already has a SAR in progress: file or cancel it first")
+
 type SarDeclaration struct {
 	Id             uuid.UUID
 	OrganizationId uuid.UUID
@@ -81,6 +89,58 @@ type SarDeclaration struct {
 	CreatedBy          *uuid.UUID
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
+
+	// Status is the life cycle state. SubmittedAt/By: the last send for review
+	// (kept after a recall or a send back). CancelledAt/By and CancelReason are
+	// set once the SAR is cancelled.
+	Status       SarDeclarationStatus
+	SubmittedAt  *time.Time
+	SubmittedBy  *uuid.UUID
+	CancelledAt  *time.Time
+	CancelledBy  *uuid.UUID
+	CancelReason *string
+}
+
+// SarDeclarationStatus is the life cycle state of a SAR. Pending and In review
+// are current; Filed and Cancelled are history. Only a Pending SAR can be
+// edited.
+type SarDeclarationStatus string
+
+const (
+	SarStatusPending   SarDeclarationStatus = "pending"
+	SarStatusInReview  SarDeclarationStatus = "in_review"
+	SarStatusFiled     SarDeclarationStatus = "filed"
+	SarStatusCancelled SarDeclarationStatus = "cancelled"
+)
+
+// IsCurrent: a case holds at most one current SAR.
+func (s SarDeclarationStatus) IsCurrent() bool {
+	return s == SarStatusPending || s == SarStatusInReview
+}
+
+// SarDeclarationAction is a state change of a SAR.
+type SarDeclarationAction string
+
+const (
+	SarActionSendForReview SarDeclarationAction = "send_for_review"
+	SarActionRecall        SarDeclarationAction = "recall"
+	SarActionSendBack      SarDeclarationAction = "send_back"
+	SarActionFile          SarDeclarationAction = "file"
+	SarActionCancel        SarDeclarationAction = "cancel"
+)
+
+// SarDeclarationTransition records one state change. Note is the note sent for
+// review, the comment sent back or the cancel reason; ExportId the export filed.
+type SarDeclarationTransition struct {
+	Id            uuid.UUID
+	DeclarationId uuid.UUID
+	Action        SarDeclarationAction
+	FromStatus    SarDeclarationStatus
+	ToStatus      SarDeclarationStatus
+	ActorId       *uuid.UUID
+	Note          string
+	ExportId      *uuid.UUID
+	CreatedAt     time.Time
 }
 
 // AnalystText is the text the generation reads as the analyst's analysis: what

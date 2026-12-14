@@ -95,6 +95,7 @@ func newTestUsecase(t *testing.T) (*Usecase, *fakes) {
 		TransactionFactory:  f.Tx,
 		EnforceCaseSecurity: f.Security,
 		Repository:          f.Repo,
+		CaseEvents:          f.Repo,
 		CaseReader:          fakeCaseReader{f},
 		InboxReader:         fakeInboxReader{f},
 		BlobRepository:      f.Blobs,
@@ -207,6 +208,9 @@ type fakeRepo struct {
 	// committed before the lock, or edit the copy to simulate a row that changed
 	// under the lock.
 	OnLock func(r *fakeRepo, d *models.SarDeclaration)
+	// Transitions are the recorded state changes; CaseEvents the case events.
+	Transitions []models.SarDeclarationTransition
+	CaseEvents  []models.CreateCaseEventAttributes
 }
 
 func newFakeRepo() *fakeRepo {
@@ -229,8 +233,58 @@ func (r *fakeRepo) CreateSarDeclaration(_ context.Context, exec repositories.Exe
 	if d.Version == 0 {
 		d.Version = 1
 	}
+	if d.Status == "" {
+		d.Status = models.SarStatusPending
+	}
+	if d.Status.IsCurrent() {
+		for _, e := range r.Declarations {
+			if e.CaseId == d.CaseId && e.Status.IsCurrent() {
+				return models.ErrSarCurrentExists // the unique index
+			}
+		}
+	}
 	r.Declarations[d.Id] = d
 	return nil
+}
+
+func (r *fakeRepo) UpdateSarDeclarationStatus(_ context.Context, _ repositories.Executor,
+	d models.SarDeclaration, t models.SarDeclarationTransition,
+) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	stored, ok := r.Declarations[d.Id]
+	if !ok {
+		return models.NotFoundError
+	}
+	stored.Status, stored.SubmittedAt, stored.SubmittedBy = d.Status, d.SubmittedAt, d.SubmittedBy
+	stored.CancelledAt, stored.CancelledBy, stored.CancelReason = d.CancelledAt, d.CancelledBy, d.CancelReason
+	stored.UpdatedAt = time.Now()
+	r.Declarations[d.Id] = stored
+	r.Transitions = append(r.Transitions, t)
+	return nil
+}
+
+func (r *fakeRepo) ListSarDeclarationTransitions(_ context.Context, _ repositories.Executor,
+	declarationId uuid.UUID,
+) ([]models.SarDeclarationTransition, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := []models.SarDeclarationTransition{}
+	for _, t := range r.Transitions {
+		if t.DeclarationId == declarationId {
+			out = append(out, t)
+		}
+	}
+	return out, nil
+}
+
+func (r *fakeRepo) CreateCaseEvent(_ context.Context, _ repositories.Executor,
+	attrs models.CreateCaseEventAttributes,
+) (models.CaseEvent, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.CaseEvents = append(r.CaseEvents, attrs)
+	return models.CaseEvent{EventType: attrs.EventType}, nil
 }
 
 func (r *fakeRepo) GetSarDeclaration(_ context.Context, _ repositories.Executor, id uuid.UUID) (models.SarDeclaration, error) {

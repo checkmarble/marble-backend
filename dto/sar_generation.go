@@ -182,6 +182,16 @@ type SarDeclarationDto struct {
 	// context-only objects stopped growing at the cap (50): some objects within
 	// reach were left out. Absent otherwise.
 	ContextTruncated bool `json:"context_truncated,omitempty"`
+
+	// Life cycle: Pending and In review are current, Filed and Cancelled are
+	// history. allowed_actions: the state changes the current user may make.
+	Status         string     `json:"status"`
+	AllowedActions []string   `json:"allowed_actions"`
+	SubmittedAt    *time.Time `json:"submitted_at"`
+	SubmittedBy    *uuid.UUID `json:"submitted_by"`
+	CancelledAt    *time.Time `json:"cancelled_at"`
+	CancelledBy    *uuid.UUID `json:"cancelled_by"`
+	CancelReason   *string    `json:"cancel_reason"`
 }
 
 func adaptSarValueDto(v core.Value) SarValueDto {
@@ -233,18 +243,57 @@ func AdaptSarDocumentDto(doc *core.Document) SarDocumentDto {
 
 // SarDeclarationSummaryDto is one row of the declarations list of a case.
 type SarDeclarationSummaryDto struct {
-	Id        uuid.UUID `json:"id"`
-	CaseId    uuid.UUID `json:"case_id"`
-	FormatKey string    `json:"format_key"`
-	Version   int       `json:"version"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	Id          uuid.UUID  `json:"id"`
+	CaseId      uuid.UUID  `json:"case_id"`
+	FormatKey   string     `json:"format_key"`
+	Version     int        `json:"version"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
+	Status      string     `json:"status"`
+	CancelledAt *time.Time `json:"cancelled_at"`
 }
 
 func AdaptSarDeclarationSummaryDto(d models.SarDeclaration) SarDeclarationSummaryDto {
 	return SarDeclarationSummaryDto{
 		Id: d.Id, CaseId: d.CaseId, FormatKey: d.FormatKey,
 		Version: d.Version, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt,
+		Status: string(d.Status), CancelledAt: d.CancelledAt,
+	}
+}
+
+// ---- life cycle ----
+
+type SarSendForReviewInput struct {
+	Version int    `json:"version" binding:"required,min=1"`
+	Note    string `json:"note" binding:"max=2000"`
+}
+
+// SarSendBackInput: the comment shown to the analyst.
+type SarSendBackInput struct {
+	Version int    `json:"version" binding:"required,min=1"`
+	Comment string `json:"comment" binding:"required,max=2000"`
+}
+
+type SarCancelInput struct {
+	Version int    `json:"version" binding:"required,min=1"`
+	Reason  string `json:"reason" binding:"required,max=2000"`
+}
+
+type SarTransitionDto struct {
+	Id         uuid.UUID  `json:"id"`
+	Action     string     `json:"action"`
+	FromStatus string     `json:"from_status"`
+	ToStatus   string     `json:"to_status"`
+	ActorId    *uuid.UUID `json:"actor_id"`
+	CreatedAt  time.Time  `json:"created_at"`
+	Note       string     `json:"note,omitempty"`
+	ExportId   *uuid.UUID `json:"export_id,omitempty"`
+}
+
+func AdaptSarTransitionDto(t models.SarDeclarationTransition) SarTransitionDto {
+	return SarTransitionDto{
+		Id: t.Id, Action: string(t.Action), FromStatus: string(t.FromStatus), ToStatus: string(t.ToStatus),
+		ActorId: t.ActorId, CreatedAt: t.CreatedAt, Note: t.Note, ExportId: t.ExportId,
 	}
 }
 
@@ -330,6 +379,22 @@ type SarExportDto struct {
 	Sha256             string     `json:"sha256"`
 	CreatedBy          *uuid.UUID `json:"created_by"`
 	CreatedAt          time.Time  `json:"created_at"`
+}
+
+// SarExportSnapshotDto is the document saved with an export, for the Report
+// recap: later edits of the declaration never change it.
+type SarExportSnapshotDto struct {
+	ExportId           uuid.UUID      `json:"export_id"`
+	DeclarationVersion int            `json:"declaration_version"`
+	FormatKey          string         `json:"format_key"`
+	Document           SarDocumentDto `json:"document"`
+}
+
+func AdaptSarExportSnapshotDto(e models.SarDeclarationExport, formatKey string, doc *core.Document) SarExportSnapshotDto {
+	return SarExportSnapshotDto{
+		ExportId: e.Id, DeclarationVersion: e.DeclarationVersion, FormatKey: formatKey,
+		Document: AdaptSarDocumentDto(doc),
+	}
 }
 
 func AdaptSarExportDto(e models.SarDeclarationExport) SarExportDto {
@@ -528,8 +593,12 @@ func AdaptSarDeclarationDto(st core.DeclarationState) SarDeclarationDto {
 		ContextTruncated: st.ContextTruncated,
 		ExportsCount:     st.ExportsCount, LastExportAt: st.LastExportAt, ActiveJobId: st.ActiveJobId,
 		SelectionFrozen: st.SelectionFrozen,
-		Document:        AdaptSarDocumentDto(st.Doc),
-		Issues:          pure_utils.Map(st.Issues, AdaptSarIssueDto),
+		Status:          string(d.Status),
+		AllowedActions:  pure_utils.Map(st.AllowedActions, func(a models.SarDeclarationAction) string { return string(a) }),
+		SubmittedAt:     d.SubmittedAt, SubmittedBy: d.SubmittedBy,
+		CancelledAt: d.CancelledAt, CancelledBy: d.CancelledBy, CancelReason: d.CancelReason,
+		Document: AdaptSarDocumentDto(st.Doc),
+		Issues:   pure_utils.Map(st.Issues, AdaptSarIssueDto),
 		Todo: pure_utils.Map(st.Todo, func(t core.TodoItem) SarTodoDto {
 			return SarTodoDto{
 				Kind: string(t.Kind), Severity: string(t.Severity), Code: t.Code, Message: t.Message, Params: t.Params, RefId: t.RefId,

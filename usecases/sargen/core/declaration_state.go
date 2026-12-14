@@ -84,6 +84,9 @@ type DeclarationState struct {
 	// growing because the cap (or the read budget) was reached, so some objects
 	// within reach were left out. Set by UpdateSelection only.
 	ContextTruncated bool
+	// AllowedActions are the state changes the current user may make now (set
+	// by buildState).
+	AllowedActions []models.SarDeclarationAction
 }
 
 // Candidate is an object the analyst may select.

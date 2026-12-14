@@ -1,0 +1,225 @@
+package sargen
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+
+	"github.com/checkmarble/marble-backend/models"
+	"github.com/checkmarble/marble-backend/pure_utils"
+	"github.com/checkmarble/marble-backend/repositories"
+	"github.com/checkmarble/marble-backend/usecases/sargen/core"
+	"github.com/checkmarble/marble-backend/utils"
+)
+
+// CaseEventWriter records the case events of the SAR life cycle.
+type CaseEventWriter interface {
+	CreateCaseEvent(ctx context.Context, exec repositories.Executor,
+		attrs models.CreateCaseEventAttributes) (models.CaseEvent, error)
+}
+
+// MaxTransitionNoteLength bounds the note sent for review, the comment sent
+// back and the cancel reason, in characters.
+const MaxTransitionNoteLength = 2000
+
+type transitionRule struct {
+	from      []models.SarDeclarationStatus
+	to        models.SarDeclarationStatus
+	needsNote bool // a comment (send back) or a reason (cancel) is required
+	event     models.CaseEventType
+}
+
+var transitionRules = map[models.SarDeclarationAction]transitionRule{
+	models.SarActionSendForReview: {
+		from:  []models.SarDeclarationStatus{models.SarStatusPending},
+		to:    models.SarStatusInReview,
+		event: models.SarDeclarationSentForReview,
+	},
+	models.SarActionRecall: {
+		from:  []models.SarDeclarationStatus{models.SarStatusInReview},
+		to:    models.SarStatusPending,
+		event: models.SarDeclarationRecalled,
+	},
+	models.SarActionSendBack: {
+		from:      []models.SarDeclarationStatus{models.SarStatusInReview},
+		to:        models.SarStatusPending,
+		needsNote: true,
+		event:     models.SarDeclarationSentBack,
+	},
+	models.SarActionCancel: {
+		from:      []models.SarDeclarationStatus{models.SarStatusPending, models.SarStatusInReview},
+		to:        models.SarStatusCancelled,
+		needsNote: true,
+		event:     models.SarDeclarationCancelled,
+	},
+}
+
+// servedActions are the actions this backend performs, in the order
+// allowed_actions lists them. Filing (models.SarActionFile) is not served yet.
+var servedActions = []models.SarDeclarationAction{
+	models.SarActionSendForReview,
+	models.SarActionRecall,
+	models.SarActionSendBack,
+	models.SarActionCancel,
+}
+
+// allowedActions lists the actions the SAR's state allows. Any user with
+// access to the case may make them until the validation permission exists.
+func allowedActions(status models.SarDeclarationStatus) []models.SarDeclarationAction {
+	out := []models.SarDeclarationAction{}
+	for _, a := range servedActions {
+		if slices.Contains(transitionRules[a].from, status) {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+func statusLabel(s models.SarDeclarationStatus) string {
+	return strings.ReplaceAll(string(s), "_", " ")
+}
+
+// requirePending refuses a change of a SAR that is not Pending: once sent for
+// review, filed or cancelled, its content, selection, questions and jobs are
+// read-only.
+func requirePending(d models.SarDeclaration) error {
+	if d.Status == models.SarStatusPending {
+		return nil
+	}
+	return models.NewSarErrorf(models.ConflictError, models.SarCodeLocked,
+		"this SAR is %s: it can no longer be changed", statusLabel(d.Status))
+}
+
+// requireExportable refuses an export of a SAR that is filed or cancelled; a
+// SAR in review can still be exported (exporting does not change it).
+func requireExportable(d models.SarDeclaration) error {
+	if d.Status.IsCurrent() {
+		return nil
+	}
+	return models.NewSarErrorf(models.ConflictError, models.SarCodeLocked,
+		"this SAR is %s: it can no longer be exported", statusLabel(d.Status))
+}
+
+// Transition moves a SAR to a new state: send for review, recall, send back or
+// cancel. Checks, under the row lock: case access, no active job
+// (ErrGenerationInProgress), the version (models.ErrSarVersionConflict) and
+// the current state (sar_transition_not_allowed). A send back needs a comment
+// and a cancel a reason (400). The version does not change; the transition
+// and its case event are recorded with the new state.
+func (uc *Usecase) Transition(ctx context.Context, id uuid.UUID, version int,
+	action models.SarDeclarationAction, note string,
+) (core.DeclarationState, error) {
+	rule, ok := transitionRules[action]
+	if !ok {
+		return core.DeclarationState{}, models.NewSarErrorf(models.BadParameterError, models.SarCodeInvalidRequest,
+			"unknown action: %s", action)
+	}
+	note = strings.TrimSpace(note)
+	if rule.needsNote && note == "" {
+		return core.DeclarationState{}, models.NewSarError(models.BadParameterError, models.SarCodeInvalidRequest,
+			"a comment is required")
+	}
+	if utf8.RuneCountInString(note) > MaxTransitionNoteLength {
+		return core.DeclarationState{}, models.NewSarErrorf(models.BadParameterError, models.SarCodeInvalidRequest,
+			"the comment is longer than %d characters", MaxTransitionNoteLength)
+	}
+
+	exec := uc.executorFactory.NewExecutor()
+	// Fail early (404 / 403) before taking the row lock.
+	if _, err := uc.loadDeclaration(ctx, exec, id); err != nil {
+		return core.DeclarationState{}, err
+	}
+	var state core.DeclarationState
+	err := uc.transactionFactory.Transaction(ctx, func(tx repositories.Transaction) error {
+		d, err := uc.repository.GetSarDeclarationForUpdate(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if err := uc.checkDeclarationAccess(ctx, tx, d); err != nil {
+			return err
+		}
+		if err := uc.requireNoActiveJob(ctx, tx, id); err != nil {
+			return err
+		}
+		if d.Version != version {
+			return models.ErrSarVersionConflict
+		}
+		if !slices.Contains(rule.from, d.Status) {
+			return models.NewSarErrorf(models.ConflictError, models.SarCodeTransitionNotAllowed,
+				"this SAR is %s: this action is not possible", statusLabel(d.Status))
+		}
+
+		now := uc.now().UTC().Truncate(time.Microsecond)
+		actor := actorId(ctx)
+		from := d.Status
+		d.Status = rule.to
+		switch action {
+		case models.SarActionSendForReview:
+			d.SubmittedAt, d.SubmittedBy = &now, actor
+		case models.SarActionCancel:
+			d.CancelledAt, d.CancelledBy, d.CancelReason = &now, actor, &note
+		}
+		t := models.SarDeclarationTransition{
+			Id:            pure_utils.NewId(),
+			DeclarationId: d.Id,
+			Action:        action,
+			FromStatus:    from,
+			ToStatus:      rule.to,
+			ActorId:       actor,
+			Note:          note,
+			CreatedAt:     now,
+		}
+		if err := uc.repository.UpdateSarDeclarationStatus(ctx, tx, d, t); err != nil {
+			return err
+		}
+		if err := uc.recordCaseEvent(ctx, tx, d, rule.event, note); err != nil {
+			return err
+		}
+		// Read back in the transaction: once committed, the call succeeds.
+		saved, err := uc.repository.GetSarDeclaration(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		state, err = uc.buildState(ctx, tx, saved)
+		return err
+	})
+	if err != nil {
+		return core.DeclarationState{}, err
+	}
+	return state, nil
+}
+
+// ListTransitions returns the state changes of a SAR, oldest first.
+func (uc *Usecase) ListTransitions(ctx context.Context, id uuid.UUID) ([]models.SarDeclarationTransition, error) {
+	exec := uc.executorFactory.NewExecutor()
+	if _, err := uc.loadDeclaration(ctx, exec, id); err != nil {
+		return nil, err
+	}
+	return uc.repository.ListSarDeclarationTransitions(ctx, exec, id)
+}
+
+// recordCaseEvent adds a sar_declaration_* event to the SAR's case; value is
+// its new_value (left empty when "").
+func (uc *Usecase) recordCaseEvent(ctx context.Context, tx repositories.Transaction,
+	d models.SarDeclaration, event models.CaseEventType, value string,
+) error {
+	attrs := models.CreateCaseEventAttributes{
+		OrgId:        d.OrganizationId,
+		CaseId:       d.CaseId.String(),
+		EventType:    event,
+		ResourceType: utils.Ptr(models.SarDeclarationResourceType),
+		ResourceId:   utils.Ptr(d.Id.String()),
+	}
+	if actor := actorId(ctx); actor != nil {
+		attrs.UserId = utils.Ptr(actor.String())
+	}
+	if value != "" {
+		attrs.NewValue = &value
+	}
+	_, err := uc.caseEvents.CreateCaseEvent(ctx, tx, attrs)
+	return err
+}

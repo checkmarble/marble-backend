@@ -3,6 +3,7 @@ package integration
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -102,4 +103,48 @@ func TestSarMappingsRepository(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, got, 1)
 	assert.Equal(t, "events", got[0].TableName)
+}
+
+func TestSarDeclaration_StatesAndTransitions(t *testing.T) {
+	ctx := t.Context()
+	orgID, caseID := sarTestFixture(t)
+	repo := repositories.NewMarbleDbRepository(false, 0)
+	exec := testUsecases.NewExecutorFactory().NewExecutor()
+	first := models.SarDeclaration{
+		Id: uuid.New(), OrganizationId: orgID, CaseId: caseID,
+		FormatKey: "tracfin:FR:1.4.0", Document: []byte(`{}`), Version: 1,
+	}
+	require.NoError(t, repo.CreateSarDeclaration(ctx, exec, first))
+
+	created, err := repo.GetSarDeclaration(ctx, exec, first.Id)
+	require.NoError(t, err)
+	require.Equal(t, models.SarStatusPending, created.Status)
+
+	second := first
+	second.Id = uuid.New()
+	err = repo.CreateSarDeclaration(ctx, exec, second)
+	require.ErrorIs(t, err, models.ErrSarCurrentExists, "one current SAR per case")
+
+	reason := "Opened by mistake"
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	created.Status, created.CancelledAt, created.CancelReason = models.SarStatusCancelled, &now, &reason
+	require.NoError(t, repo.UpdateSarDeclarationStatus(ctx, exec, created, models.SarDeclarationTransition{
+		Id: uuid.New(), DeclarationId: created.Id, Action: models.SarActionCancel,
+		FromStatus: models.SarStatusPending, ToStatus: models.SarStatusCancelled, Note: reason, CreatedAt: now,
+	}))
+
+	cancelled, err := repo.GetSarDeclaration(ctx, exec, first.Id)
+	require.NoError(t, err)
+	require.Equal(t, models.SarStatusCancelled, cancelled.Status)
+	require.Equal(t, reason, *cancelled.CancelReason)
+	require.Equal(t, now, cancelled.CancelledAt.UTC())
+	require.Equal(t, created.Version, cancelled.Version, "a state change does not bump the version")
+
+	ts, err := repo.ListSarDeclarationTransitions(ctx, exec, first.Id)
+	require.NoError(t, err)
+	require.Len(t, ts, 1)
+	assert.Equal(t, models.SarActionCancel, ts[0].Action)
+	assert.Equal(t, reason, ts[0].Note)
+
+	require.NoError(t, repo.CreateSarDeclaration(ctx, exec, second), "a new SAR once the current one is cancelled")
 }

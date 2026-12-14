@@ -193,6 +193,9 @@ func (uc *Usecase) UpdateSelection(ctx context.Context, id uuid.UUID, version in
 		if err := uc.checkDeclarationAccess(ctx, tx, locked); err != nil {
 			return err
 		}
+		if err := requirePending(locked); err != nil {
+			return err
+		}
 		jobs, err := uc.listJobsFailingStale(ctx, tx, id)
 		if err != nil {
 			return err

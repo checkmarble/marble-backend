@@ -13,21 +13,34 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// sarOneCurrentPerCaseIndex keeps at most one Pending or In review SAR per case.
+const sarOneCurrentPerCaseIndex = "sar_declarations_one_current_per_case"
+
+// CreateSarDeclaration inserts a Pending declaration. A second current SAR on
+// the case (the unique index) is models.SarCodeCurrentExists.
 func (repo *MarbleDbRepository) CreateSarDeclaration(ctx context.Context, exec Executor, d models.SarDeclaration) error {
 	if err := validateMarbleDbExecutor(exec); err != nil {
 		return err
+	}
+	status := d.Status
+	if status == "" {
+		status = models.SarStatusPending
 	}
 	query := NewQueryBuilder().
 		Insert(dbmodels.TABLE_SAR_DECLARATIONS).
 		Columns(
 			"id", "organization_id", "case_id", "format_key",
-			"document", "analysis", "extra_info", "created_by",
+			"document", "analysis", "extra_info", "created_by", "status",
 		).
 		Values(
 			d.Id, d.OrganizationId, d.CaseId, d.FormatKey,
-			json.RawMessage(d.Document), d.Analysis, d.ExtraInfo, d.CreatedBy,
+			json.RawMessage(d.Document), d.Analysis, d.ExtraInfo, d.CreatedBy, string(status),
 		)
-	return ExecBuilder(ctx, exec, query)
+	err := ExecBuilder(ctx, exec, query)
+	if IsUniqueViolationErrorOf(err, sarOneCurrentPerCaseIndex) {
+		return models.ErrSarCurrentExists
+	}
+	return err
 }
 
 func selectSarDeclaration() squirrel.SelectBuilder {
@@ -96,6 +109,59 @@ func (repo *MarbleDbRepository) UpdateSarDeclarationDocument(
 		return 0, models.ErrSarVersionConflict
 	}
 	return *newVersion, nil
+}
+
+// UpdateSarDeclarationStatus moves a declaration to a new life cycle state and
+// records the transition. It never changes the document version. A second
+// current SAR on the case (the unique index) is
+// models.SarCodeCurrentExists.
+func (repo *MarbleDbRepository) UpdateSarDeclarationStatus(
+	ctx context.Context, exec Executor, d models.SarDeclaration, t models.SarDeclarationTransition,
+) error {
+	if err := validateMarbleDbExecutor(exec); err != nil {
+		return err
+	}
+	err := ExecBuilder(ctx, exec, NewQueryBuilder().
+		Update(dbmodels.TABLE_SAR_DECLARATIONS).
+		Set("status", string(d.Status)).
+		Set("submitted_at", d.SubmittedAt).
+		Set("submitted_by", d.SubmittedBy).
+		Set("cancelled_at", d.CancelledAt).
+		Set("cancelled_by", d.CancelledBy).
+		Set("cancel_reason", d.CancelReason).
+		Set("updated_at", squirrel.Expr("now()")).
+		Where(squirrel.Eq{"id": d.Id}))
+	if err != nil {
+		if IsUniqueViolationErrorOf(err, sarOneCurrentPerCaseIndex) {
+			return models.ErrSarCurrentExists
+		}
+		return err
+	}
+	createdAt := t.CreatedAt
+	if createdAt.IsZero() {
+		createdAt = time.Now().UTC()
+	}
+	return ExecBuilder(ctx, exec, NewQueryBuilder().
+		Insert(dbmodels.TABLE_SAR_TRANSITIONS).
+		Columns("id", "declaration_id", "action", "from_status", "to_status", "actor_id", "note", "export_id", "created_at").
+		Values(t.Id, t.DeclarationId, string(t.Action), string(t.FromStatus), string(t.ToStatus),
+			t.ActorId, t.Note, t.ExportId, createdAt))
+}
+
+// ListSarDeclarationTransitions returns the state changes of a declaration,
+// oldest first.
+func (repo *MarbleDbRepository) ListSarDeclarationTransitions(
+	ctx context.Context, exec Executor, declarationId uuid.UUID,
+) ([]models.SarDeclarationTransition, error) {
+	if err := validateMarbleDbExecutor(exec); err != nil {
+		return nil, err
+	}
+	return SqlToListOfModels(ctx, exec, NewQueryBuilder().
+		Select(dbmodels.SarDeclarationTransitionColumns...).
+		From(dbmodels.TABLE_SAR_TRANSITIONS).
+		Where(squirrel.Eq{"declaration_id": declarationId}).
+		OrderBy("created_at ASC", "id ASC"),
+		dbmodels.AdaptSarDeclarationTransition)
 }
 
 // UpdateSarDeclarationNarrative stores the narrative the Case Agent drafted. It

@@ -16,6 +16,7 @@ const (
 	TABLE_SAR_DECLARATION_EXPORTS = "sar_declaration_exports"
 	TABLE_SAR_TABLE_MAPPINGS      = "sar_table_mappings"
 	TABLE_SAR_FIELD_MAPPINGS      = "sar_field_mappings"
+	TABLE_SAR_TRANSITIONS         = "sar_declaration_transitions"
 )
 
 type DBSarDeclaration struct {
@@ -33,6 +34,12 @@ type DBSarDeclaration struct {
 	CreatedBy          *uuid.UUID `db:"created_by"`
 	CreatedAt          time.Time  `db:"created_at"`
 	UpdatedAt          time.Time  `db:"updated_at"`
+	Status             string     `db:"status"`
+	SubmittedAt        *time.Time `db:"submitted_at"`
+	SubmittedBy        *uuid.UUID `db:"submitted_by"`
+	CancelledAt        *time.Time `db:"cancelled_at"`
+	CancelledBy        *uuid.UUID `db:"cancelled_by"`
+	CancelReason       *string    `db:"cancel_reason"`
 }
 
 var SarDeclarationColumns = utils.ColumnList[DBSarDeclaration]()
@@ -48,9 +55,43 @@ func AdaptSarDeclaration(db DBSarDeclaration) (models.SarDeclaration, error) {
 		Analysis:       db.Analysis,
 		ExtraInfo:      db.ExtraInfo,
 		NarrativeDraft: db.NarrativeDraft, NarrativeDraftedAt: db.NarrativeDraftedAt,
-		CreatedBy: db.CreatedBy,
-		CreatedAt: db.CreatedAt,
-		UpdatedAt: db.UpdatedAt,
+		CreatedBy:    db.CreatedBy,
+		CreatedAt:    db.CreatedAt,
+		UpdatedAt:    db.UpdatedAt,
+		Status:       models.SarDeclarationStatus(db.Status),
+		SubmittedAt:  db.SubmittedAt,
+		SubmittedBy:  db.SubmittedBy,
+		CancelledAt:  db.CancelledAt,
+		CancelledBy:  db.CancelledBy,
+		CancelReason: db.CancelReason,
+	}, nil
+}
+
+type DBSarDeclarationTransition struct {
+	Id            uuid.UUID  `db:"id"`
+	DeclarationId uuid.UUID  `db:"declaration_id"`
+	Action        string     `db:"action"`
+	FromStatus    string     `db:"from_status"`
+	ToStatus      string     `db:"to_status"`
+	ActorId       *uuid.UUID `db:"actor_id"`
+	Note          string     `db:"note"`
+	ExportId      *uuid.UUID `db:"export_id"`
+	CreatedAt     time.Time  `db:"created_at"`
+}
+
+var SarDeclarationTransitionColumns = utils.ColumnList[DBSarDeclarationTransition]()
+
+func AdaptSarDeclarationTransition(db DBSarDeclarationTransition) (models.SarDeclarationTransition, error) {
+	return models.SarDeclarationTransition{
+		Id:            db.Id,
+		DeclarationId: db.DeclarationId,
+		Action:        models.SarDeclarationAction(db.Action),
+		FromStatus:    models.SarDeclarationStatus(db.FromStatus),
+		ToStatus:      models.SarDeclarationStatus(db.ToStatus),
+		ActorId:       db.ActorId,
+		Note:          db.Note,
+		ExportId:      db.ExportId,
+		CreatedAt:     db.CreatedAt,
 	}, nil
 }
 
