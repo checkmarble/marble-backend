@@ -17,11 +17,22 @@ type DBScenarioPublication struct {
 	CreatedAt           time.Time `db:"created_at"`
 }
 
+// DBScenarioPublicationWithAuthor is a publication with the user who made it, read as a row of
+// the users table.
+type DBScenarioPublicationWithAuthor struct {
+	DBScenarioPublication
+	PublishedBy *DBUserResult `db:"published_by"`
+}
+
 const TABLE_SCENARIOS_PUBLICATIONS = "scenario_publications"
 
 var SelectScenarioPublicationColumns = utils.ColumnList[DBScenarioPublication]()
 
-func AdaptScenarioPublication(dto DBScenarioPublication) (models.ScenarioPublication, error) {
+func AdaptScenarioPublication(dto DBScenarioPublicationWithAuthor) (models.ScenarioPublication, error) {
+	publishedBy, err := AdaptUserRef(dto.PublishedBy)
+	if err != nil {
+		return models.ScenarioPublication{}, err
+	}
 	scenarioPublication := models.ScenarioPublication{
 		Id:                  dto.Id,
 		OrganizationId:      dto.OrganizationId,
@@ -29,6 +40,7 @@ func AdaptScenarioPublication(dto DBScenarioPublication) (models.ScenarioPublica
 		ScenarioIterationId: dto.ScenarioIterationId,
 		CreatedAt:           dto.CreatedAt,
 		PublicationAction:   models.PublicationActionFrom(dto.PublicationAction),
+		PublishedBy:         publishedBy,
 	}
 
 	return scenarioPublication, nil

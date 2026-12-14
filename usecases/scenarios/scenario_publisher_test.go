@@ -31,11 +31,13 @@ func TestScenarioPublisher_PublishOrUnpublishIteration_unpublish_nominal(t *test
 		Iteration: Iteration,
 	}
 
+	publishedBy := "user_id"
 	createScenarioInput := models.CreateScenarioPublicationInput{
 		OrganizationId:      scenarioAndIteration.Scenario.OrganizationId,
 		ScenarioId:          scenarioAndIteration.Scenario.Id,
 		ScenarioIterationId: *scenarioAndIteration.Scenario.LiveVersionID,
 		PublicationAction:   models.Unpublish,
+		PublishedBy:         &publishedBy,
 	}
 
 	scenarioPublication := models.ScenarioPublication{
@@ -73,7 +75,7 @@ func TestScenarioPublisher_PublishOrUnpublishIteration_unpublish_nominal(t *test
 	}
 
 	publications, err := publisher.PublishOrUnpublishIteration(
-		ctx, transaction, scenarioAndIteration, models.Unpublish)
+		ctx, transaction, scenarioAndIteration, models.Unpublish, &publishedBy)
 	assert.NoError(t, err)
 	assert.Equal(t, []models.ScenarioPublication{scenarioPublication}, publications)
 
@@ -124,9 +126,73 @@ func TestScenarioPublisher_PublishOrUnpublishIteration_unpublish_CreateScenarioP
 	}
 
 	_, err := publisher.PublishOrUnpublishIteration(context.Background(), transaction,
-		scenarioAndIteration, models.Unpublish)
+		scenarioAndIteration, models.Unpublish, nil)
 	assert.Error(t, err)
 
 	spr.AssertExpectations(t)
 	swr.AssertExpectations(t)
+}
+
+type validScenarioIteration struct{}
+
+func (validScenarioIteration) Validate(context.Context, models.ScenarioAndIteration) models.ScenarioValidation {
+	return models.ScenarioValidation{}
+}
+
+func TestScenarioPublisher_PublishOrUnpublishIteration_publish_records_author(t *testing.T) {
+	version := 2
+	iteration := models.ScenarioIteration{Id: pure_utils.NewId().String(), Version: &version}
+	previousLiveIterationId := pure_utils.NewId().String()
+	scenario := models.Scenario{
+		OrganizationId: pure_utils.NewId(),
+		Id:             pure_utils.NewId().String(),
+		LiveVersionID:  &previousLiveIterationId,
+	}
+	publishedBy := "user_id"
+
+	transaction := new(mocks.Transaction)
+	ctx := context.Background()
+	isUuid := mock.MatchedBy(func(id string) bool {
+		_, err := uuid.Parse(id)
+		return err == nil
+	})
+
+	spr := new(mocks.ScenarioPublicationRepository)
+	// Publishing unpublishes the previous live iteration, and both publications record the author.
+	spr.On("CreateScenarioPublication", ctx, transaction, models.CreateScenarioPublicationInput{
+		OrganizationId:      scenario.OrganizationId,
+		ScenarioId:          scenario.Id,
+		ScenarioIterationId: previousLiveIterationId,
+		PublicationAction:   models.Unpublish,
+		PublishedBy:         &publishedBy,
+	}, isUuid).Return(nil).Once()
+	spr.On("CreateScenarioPublication", ctx, transaction, models.CreateScenarioPublicationInput{
+		OrganizationId:      scenario.OrganizationId,
+		ScenarioId:          scenario.Id,
+		ScenarioIterationId: iteration.Id,
+		PublicationAction:   models.Publish,
+		PublishedBy:         &publishedBy,
+	}, isUuid).Return(nil).Once()
+	spr.On("GetScenarioPublicationById", ctx, transaction, isUuid).Return(models.ScenarioPublication{}, nil)
+
+	repo := new(mocks.ScenarioPublisherRepository)
+	repo.On("UpdateScenarioLiveIterationId", ctx, transaction, scenario.Id, (*string)(nil)).Return(nil)
+	repo.On("UpdateScenarioLiveIterationId", ctx, transaction, scenario.Id, &iteration.Id).Return(nil)
+
+	str := new(mocks.ScenarioTestrunRepository)
+	str.On("GetTestRunByLiveVersionID", ctx, transaction, mock.Anything).Return(nil, nil)
+
+	publisher := ScenarioPublisher{
+		Repository:                     repo,
+		ValidateScenarioIteration:      validScenarioIteration{},
+		ScenarioPublicationsRepository: spr,
+		ScenarioTestRunRepository:      str,
+	}
+
+	_, err := publisher.PublishOrUnpublishIteration(ctx, transaction,
+		models.ScenarioAndIteration{Scenario: scenario, Iteration: iteration}, models.Publish, &publishedBy)
+	assert.NoError(t, err)
+
+	spr.AssertExpectations(t)
+	repo.AssertExpectations(t)
 }

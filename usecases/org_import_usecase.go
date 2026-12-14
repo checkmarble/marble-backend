@@ -1071,7 +1071,8 @@ func (uc *OrgImportUsecase) createScenarios(ctx context.Context, tx repositories
 			}
 		}
 
-		if err = uc.iterationRepository.UpdateScenarioIterationVersion(ctx, tx, iteration.Id, 1); err != nil {
+		if err = uc.iterationRepository.CommitScenarioIterationVersion(ctx, tx, iteration.Id,
+			models.CommitScenarioIterationInput{Version: 1, CommittedBy: uc.security.UserId()}); err != nil {
 			return err
 		}
 		indexes, pending, err := uc.indexEditor.GetIndexesToCreate(ctx, orgId, iteration.Id)

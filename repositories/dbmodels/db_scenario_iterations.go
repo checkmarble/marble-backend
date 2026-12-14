@@ -41,15 +41,42 @@ type DBScenarioIterationMetadata struct {
 	Archived       bool      `db:"archived"`
 }
 
+type DBScenarioIterationMetadataWithCommit struct {
+	DBScenarioIterationMetadata
+	DBScenarioIterationCommit
+}
+
 type DBScenarioIterationWithRules struct {
 	DBScenarioIteration
+	DBScenarioIterationCommit
 	Rules []DBRule `db:"rules"`
+}
+
+// DBScenarioIterationCommit holds the commit columns of a scenario iteration, with the user who
+// committed it read as a row of the users table.
+type DBScenarioIterationCommit struct {
+	VersionNote pgtype.Text        `db:"version_note"`
+	CommittedAt pgtype.Timestamptz `db:"committed_at"`
+	CommittedBy *DBUserResult      `db:"committed_by"`
 }
 
 var (
 	SelectScenarioIterationColumn         = utils.ColumnList[DBScenarioIteration]()
 	SelectScenarioIterationMetadataColumn = utils.ColumnList[DBScenarioIterationMetadata]()
 )
+
+func AdaptScenarioIterationCommit(db DBScenarioIterationCommit) (models.ScenarioIterationCommit, error) {
+	var commit models.ScenarioIterationCommit
+	if db.VersionNote.Valid {
+		commit.VersionNote = &db.VersionNote.String
+	}
+	if db.CommittedAt.Valid {
+		commit.CommittedAt = &db.CommittedAt.Time
+	}
+	var err error
+	commit.CommittedBy, err = AdaptUserRef(db.CommittedBy)
+	return commit, err
+}
 
 func AdaptScenarioIteration(dto DBScenarioIteration) (models.ScenarioIteration, error) {
 	scenarioIteration := models.ScenarioIteration{
@@ -93,6 +120,10 @@ func AdaptScenarioIterationWithRules(dto DBScenarioIterationWithRules) (models.S
 	if err != nil {
 		return models.ScenarioIteration{}, err
 	}
+	scenarioIteration.ScenarioIterationCommit, err = AdaptScenarioIterationCommit(dto.DBScenarioIterationCommit)
+	if err != nil {
+		return models.ScenarioIteration{}, err
+	}
 
 	scenarioIteration.Rules, err = pure_utils.MapErr(dto.Rules, AdaptRule)
 	if err != nil {
@@ -102,7 +133,11 @@ func AdaptScenarioIterationWithRules(dto DBScenarioIterationWithRules) (models.S
 	return scenarioIteration, nil
 }
 
-func AdaptScenarioIterationMetadata(dto DBScenarioIterationMetadata) (models.ScenarioIterationMetadata, error) {
+func AdaptScenarioIterationMetadata(dto DBScenarioIterationMetadataWithCommit) (models.ScenarioIterationMetadata, error) {
+	commit, err := AdaptScenarioIterationCommit(dto.DBScenarioIterationCommit)
+	if err != nil {
+		return models.ScenarioIterationMetadata{}, err
+	}
 	return models.ScenarioIterationMetadata{
 		Id:             dto.Id,
 		OrganizationId: dto.OrganizationId,
@@ -111,6 +146,8 @@ func AdaptScenarioIterationMetadata(dto DBScenarioIterationMetadata) (models.Sce
 		CreatedAt:      dto.CreatedAt,
 		UpdatedAt:      dto.UpdatedAt,
 		Archived:       dto.Archived,
+
+		ScenarioIterationCommit: commit,
 	}, nil
 }
 
