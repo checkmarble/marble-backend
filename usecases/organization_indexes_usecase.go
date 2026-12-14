@@ -34,7 +34,7 @@ func NewOrganizationIndexesUsecase(
 }
 
 func (usecase OrganizationIndexesUsecase) ListIndexes(ctx context.Context, organizationId uuid.UUID) ([]models.ClientDbIndex, error) {
-	if err := usecase.enforceSecurity.ReadOrganization(organizationId); err != nil {
+	if err := usecase.enforceSecurity.ReadOrganizationIndexes(); err != nil {
 		return nil, errors.Wrap(err, "cannot read organization indexes")
 	}
 
