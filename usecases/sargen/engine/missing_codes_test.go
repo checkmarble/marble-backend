@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/checkmarble/marble-backend/models"
@@ -66,6 +67,24 @@ func TestFinish_EmptyRequiredCountryOffersTheUnknownCode(t *testing.T) {
 	assert.Equal(t, core.Path(pmRegistrePay), opts[0].Fills[0].Path)
 	assert.Equal(t, "XX", opts[0].Fills[0].Value)
 	assert.Contains(t, q.Text, "missing value")
+}
+
+// No cap: every empty required coded field gets its question (each blocks the
+// export anyway), here 45 foreign registers without a country.
+func TestFinish_EveryEmptyRequiredCodeGetsAQuestion(t *testing.T) {
+	f := finishJob(t, func(d *core.Document) {
+		for i := 0; i < 45; i++ {
+			pm := d.AddItem("personnes.pm", "pm")
+			d.Values[pm.Child("activiteCoordonnee").Child("numeroIdentification").Child("type")] = core.Value{Value: "RN6", Origin: core.OriginLLM}
+		}
+	})
+	n := 0
+	for _, q := range questionsOf(t, f, models.SarQuestionStatusOpen) {
+		if strings.Contains(q.Text, "missing value") {
+			n++
+		}
+	}
+	assert.Equal(t, 45, n)
 }
 
 func TestFinish_FilledCountryGetsNoQuestion(t *testing.T) {

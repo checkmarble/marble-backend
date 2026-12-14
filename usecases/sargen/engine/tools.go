@@ -67,7 +67,7 @@ func CommonTools(tc core.ToolContext) map[string]core.Tool {
 		},
 		{
 			Name:        "data_model",
-			Description: "Describes a table of the data model: fields, types, descriptions, enumeration values, links and navigation options.",
+			Description: "Describes a table of the data model: fields, types, descriptions, metadata and links.",
 			Params:      paramsOf(&dataModelArgs{}),
 			Call: func(_ context.Context, args json.RawMessage) string {
 				return describeTable(tc.DataModel, args)
@@ -467,9 +467,6 @@ func describeTable(dm models.DataModel, args json.RawMessage) string {
 		if m := metadataValue(f.Metadata); m != nil {
 			d["metadata"] = m
 		}
-		if f.IsEnum && len(f.Values) > 0 {
-			d["enum_values"] = f.Values
-		}
 		fields = append(fields, d)
 	}
 
@@ -509,19 +506,11 @@ func describeTable(dm models.DataModel, args json.RawMessage) string {
 		children = []map[string]any{}
 	}
 
-	navigation := make([]map[string]any, 0, len(table.NavigationOptions))
-	for _, o := range table.NavigationOptions {
-		navigation = append(navigation, map[string]any{
-			"source_field": o.SourceFieldName, "target_table": o.TargetTableName, "filter_field": o.FilterFieldName,
-		})
-	}
-
 	out := map[string]any{
-		"table":              a.Table,
-		"fields":             fields,
-		"links_to_single":    links,
-		"links_to_many":      children,
-		"navigation_options": navigation,
+		"table":           a.Table,
+		"fields":          fields,
+		"links_to_single": links,
+		"links_to_many":   children,
 	}
 	if table.Description != "" {
 		out["description"] = table.Description

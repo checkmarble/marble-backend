@@ -341,9 +341,11 @@ func TestDataModel_DescribesTable(t *testing.T) {
 	raw := toolsCall(t, tools, "data_model", `{"table":"transactions"}`)
 	toolsParseAny(t, raw)
 
-	for _, want := range []string{"amount", "Montant", "account_id", "status", "OK", "KO", "account", "accounts"} {
+	for _, want := range []string{"amount", "Montant", "account_id", "status", "account", "accounts"} {
 		require.Contains(t, raw, want, "%q attendu dans la description de la table", want)
 	}
+	assert.NotContains(t, raw, "enum_values")
+	assert.NotContains(t, raw, "navigation_options")
 
 	raw = toolsCall(t, tools, "data_model", `{"table":"table_inexistante"}`)
 	m := toolsParseObj(t, raw)

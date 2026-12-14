@@ -72,7 +72,7 @@ func TestDataModelSection_ListsSelectionTablesWithSemanticTypesAndMetadata(t *te
 		"table accounts", "table persons", "table transactions : Virements et paiements",
 		"amount (Float) ; semantic type: monetary_amount ; description: Montant ; metadata: {\"display\":\"currency\",\"unit\":\"cents\"}",
 		"counterparty_iban (String) ; semantic type: iban ; nullable",
-		"status (String) ; enum: OK, KO",
+		"status (String)",
 		"country (String) ; semantic type: country",
 		"link account -> accounts (account_id = object_id)",
 		"link holder -> persons (holder_id = object_id)",
@@ -83,6 +83,7 @@ func TestDataModelSection_ListsSelectionTablesWithSemanticTypesAndMetadata(t *te
 	assert.NotContains(t, got, "old (", "archived fields are left out")
 	assert.Less(t, strings.Index(got, "table accounts"), strings.Index(got, "table persons"), "tables are sorted")
 	assert.NotContains(t, got, "truncated")
+	assert.NotContains(t, got, "enum", "enum values are not loaded: none is promised")
 	t.Log("\n" + got)
 }
 

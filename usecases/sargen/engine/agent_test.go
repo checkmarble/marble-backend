@@ -467,7 +467,9 @@ func TestAgent_ValueNotDerivedFromSourceIsCorrectedThenQuestion(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, 2, llm.Calls())
-	assert.Contains(t, agLastIsCorrection(t, llm.Requests[1]), "does not match the cited source value")
+	correction := agLastIsCorrection(t, llm.Requests[1])
+	assert.Contains(t, correction, "does not match the cited source value")
+	assert.NotContains(t, correction, "Dupont", "client data is never echoed outside a <data> block")
 	assert.Empty(t, out.Fills, "an invented value must never land as sourced")
 	require.NotEmpty(t, out.Questions)
 	assert.Contains(t, out.Questions[0].Text, "unverifiable value")
