@@ -103,13 +103,18 @@ services:
     extra_hosts:
       - "marble-backend:host-gateway"
   firebase-emulator:
-    image: europe-west1-docker.pkg.dev/marble-infra/marble/firebase-emulator:latest
+    image: docker.io/andreysenov/firebase-tools:latest
+    user: root  # Cannot write to volume otherwise
+    command: firebase emulators:start --project $FIREBASE_PROJECT_ID --only auth --import /state/firebase --export-on-exit
+    working_dir: /tmp
+    volumes:
+      - firebase:/state
+      - ./firebase.json:/firebase.json
     restart: always
     ports:
       - 9099:9099
       - 4000:4000
-    volumes:
-      - firebase:/app/firebase-local-data
+    stop_grace_period: 600s
 
 volumes:
   postgres-db:
