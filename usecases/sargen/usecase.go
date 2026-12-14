@@ -15,6 +15,7 @@ import (
 	"github.com/checkmarble/marble-backend/models"
 	"github.com/checkmarble/marble-backend/pure_utils"
 	"github.com/checkmarble/marble-backend/repositories"
+	"github.com/checkmarble/marble-backend/usecases/executor_factory"
 	"github.com/checkmarble/marble-backend/usecases/sargen/core"
 	"github.com/checkmarble/marble-backend/usecases/sargen/formats"
 	"github.com/checkmarble/marble-backend/utils"
@@ -61,14 +62,6 @@ type BlobStore interface {
 	DeleteFile(ctx context.Context, bucketUrl, key string) error
 }
 
-type ExecutorFactory interface {
-	NewExecutor() repositories.Executor
-}
-
-type TransactionFactory interface {
-	Transaction(ctx context.Context, fn func(tx repositories.Transaction) error) error
-}
-
 // GenerationMaxAttempts is the number of River attempts of a generation job,
 // given to the River job when it is inserted (River fixes MaxAttempts then).
 // With River's default backoff it covers a provider outage of about a quarter
@@ -76,8 +69,8 @@ type TransactionFactory interface {
 const GenerationMaxAttempts = 5
 
 type Usecase struct {
-	executorFactory     ExecutorFactory
-	transactionFactory  TransactionFactory
+	executorFactory     executor_factory.ExecutorFactory
+	transactionFactory  executor_factory.TransactionFactory
 	enforceCaseSecurity CaseSecurity
 	repository          SarDeclarationRepository
 	caseReader          CaseReader
@@ -105,8 +98,8 @@ type Usecase struct {
 
 // Deps groups the collaborators of Usecase.
 type Deps struct {
-	ExecutorFactory     ExecutorFactory
-	TransactionFactory  TransactionFactory
+	ExecutorFactory     executor_factory.ExecutorFactory
+	TransactionFactory  executor_factory.TransactionFactory
 	EnforceCaseSecurity CaseSecurity
 	Repository          SarDeclarationRepository
 	CaseReader          CaseReader

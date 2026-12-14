@@ -41,17 +41,14 @@ type Format interface {
 	Plan(st PlanState) []TaskSpec
 	// ApplyStructured applies a non-fills task output (e.g. placement): creates
 	// the items with their sources.
-	ApplyStructured(kind string, doc *Document, out json.RawMessage) error
+	ApplyStructured(kind TaskKind, doc *Document, out json.RawMessage) error
 	// Compute derives fields from the document (backend-computed values).
 	Compute(doc *Document) ComputeResult
 	// Tools returns the LLM tools available for a task.
 	Tools(tc ToolContext) map[string]Tool
-}
-
-// SettingsRequirer is an optional capability of a Format: the organization
-// setting paths that must be filled before a generation can start, beyond what
-// the spec's cardinalities already imply (e.g. an optional group the format
-// nonetheless always needs). Formats that do not implement it add nothing.
-type SettingsRequirer interface {
+	// RequiredSettings returns the organization setting paths that must be
+	// filled before a generation can start, beyond what the spec's
+	// cardinalities already imply (e.g. an optional group the format
+	// nonetheless always needs). A format with none returns nil.
 	RequiredSettings() []Path
 }

@@ -21,6 +21,7 @@ import (
 	"github.com/checkmarble/marble-backend/models"
 	"github.com/checkmarble/marble-backend/pure_utils"
 	"github.com/checkmarble/marble-backend/repositories"
+	"github.com/checkmarble/marble-backend/usecases/executor_factory"
 	"github.com/checkmarble/marble-backend/usecases/sargen/core"
 	"github.com/checkmarble/marble-backend/utils"
 )
@@ -34,15 +35,20 @@ const (
 )
 
 // The task cap of a job is maxTasksBase + maxTasksPerObject per selected
-// object: a safety net against a Format that keeps planning, so the job fails
-// instead of calling the LLM without end. A normal plan stays far below it
-// (TRACFIN: about 3 tasks per selected object, a few fixed steps, a review).
+// object, never above maxTasksCeiling: a safety net against a Format that
+// keeps planning, so the job fails instead of calling the LLM without end. The
+// ceiling is absolute because each task is LLM calls, however large the
+// selection. A normal plan stays far below it (TRACFIN: about 3 tasks per
+// selected object, a few fixed steps, a review).
 const (
 	maxTasksBase      = 100
 	maxTasksPerObject = 10
+	maxTasksCeiling   = 300
 )
 
-func maxTasks(selected int) int { return maxTasksBase + maxTasksPerObject*selected }
+func maxTasks(selected int) int {
+	return min(maxTasksBase+maxTasksPerObject*selected, maxTasksCeiling)
+}
 
 // finalWriteTimeout bounds the writes made after the job context is done
 // (task failure, final job status): they must survive a cancelled context.
@@ -128,18 +134,10 @@ type DataModelReader interface {
 		useCache bool) (models.DataModel, error)
 }
 
-type ExecutorFactory interface {
-	NewExecutor() repositories.Executor
-}
-
-type TransactionFactory interface {
-	Transaction(ctx context.Context, fn func(tx repositories.Transaction) error) error
-}
-
 // Deps groups the collaborators of an Orchestrator.
 type Deps struct {
-	ExecutorFactory    ExecutorFactory
-	TransactionFactory TransactionFactory
+	ExecutorFactory    executor_factory.ExecutorFactory
+	TransactionFactory executor_factory.TransactionFactory
 	Declarations       DeclarationRepository
 	Selection          SelectionRepository
 	Generation         GenerationRepository
@@ -159,8 +157,8 @@ type Deps struct {
 // Orchestrator runs generation jobs. All reads use the declaration's
 // organization: the worker context carries no user credentials.
 type Orchestrator struct {
-	executorFactory    ExecutorFactory
-	transactionFactory TransactionFactory
+	executorFactory    executor_factory.ExecutorFactory
+	transactionFactory executor_factory.TransactionFactory
 	declarations       DeclarationRepository
 	selection          SelectionRepository
 	generation         GenerationRepository
@@ -311,7 +309,7 @@ func (r *jobRun) loop(ctx context.Context) error {
 			}
 		}
 		specs := r.format.Plan(core.PlanState{
-			JobKind: string(r.job.Kind), Declaration: decl, Doc: doc,
+			JobKind: r.job.Kind, Declaration: decl, Doc: doc,
 			Selection: r.selection, Done: done, Issues: r.format.Validate(doc),
 		})
 
@@ -396,7 +394,7 @@ func (r *jobRun) loop(ctx context.Context) error {
 				continue
 			}
 			return r.finish(ctx, slices.ContainsFunc(tasks, func(t models.SarGenerationTask) bool {
-				return t.Kind == core.TaskKindCompute
+				return core.TaskKind(t.Kind) == core.TaskKindCompute
 			}))
 		}
 
@@ -450,10 +448,10 @@ func (r *jobRun) failJob(ctx context.Context, msg string, marker error) error {
 // DependsOnKinds, among the tasks of the job) are done, and how many not-done
 // tasks are blocked.
 func (r *jobRun) readyTasks(tasks []models.SarGenerationTask) (ready []readyTask, blocked int, err error) {
-	notDone := map[string]bool{}
+	notDone := map[core.TaskKind]bool{}
 	for _, t := range tasks {
 		if t.Status != models.SarJobStatusDone {
-			notDone[t.Kind] = true
+			notDone[core.TaskKind(t.Kind)] = true
 		}
 	}
 	for _, t := range tasks {
@@ -1014,7 +1012,7 @@ type taskInput struct {
 
 // hashedInput is what input_hash covers.
 type hashedInput struct {
-	Kind         string           `json:"kind"`
+	Kind         core.TaskKind    `json:"kind"`
 	TargetPath   core.Path        `json:"target_path"`
 	AllowedPaths []core.Path      `json:"allowed_paths"`
 	Inputs       []core.ObjectRef `json:"inputs"`
@@ -1045,7 +1043,7 @@ func taskFromSpec(jobId uuid.UUID, s core.TaskSpec, sel []models.SarSelectedObje
 	return models.SarGenerationTask{
 		Id:         pure_utils.NewId(),
 		JobId:      jobId,
-		Kind:       s.Kind,
+		Kind:       string(s.Kind),
 		TargetPath: string(s.TargetPath),
 		Input:      in,
 		InputHash:  hex.EncodeToString(sum[:]),

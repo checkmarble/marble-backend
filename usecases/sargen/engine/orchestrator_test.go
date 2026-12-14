@@ -536,6 +536,30 @@ func TestRunJob_TaskCapFailsJob(t *testing.T) {
 	require.Equal(t, limit, f.Runner.Count("correction", tgtPP1))
 }
 
+// The task cap grows with the selection but never past maxTasksCeiling (each
+// task is LLM calls): a large selection is capped at 300 tasks.
+func TestRunJob_TaskCapCeiling(t *testing.T) {
+	ctx := context.Background()
+	o, f := newTestOrchestrator(t)
+	seedDocument(t, f, withTwoPersons)
+	selected := 50
+	require.Greater(t, maxTasksBase+maxTasksPerObject*selected, 300)
+	f.Repo.selection = make([]models.SarSelectedObject, selected)
+	for i := range f.Repo.selection {
+		f.Repo.selection[i] = models.SarSelectedObject{Id: uuid.New()}
+	}
+	f.Format.PlanFn = runawayPlan
+
+	err := o.RunJob(ctx, f.JobId)
+	require.True(t, errors.Is(err, ErrTooManyTasks), "got %v", err)
+
+	require.Equal(t, 300, maxTasks(selected))
+	tasks, err := f.Repo.ListSarGenerationTasks(ctx, nil, f.JobId)
+	require.NoError(t, err)
+	require.Len(t, tasks, 300, "no task is created past the ceiling")
+	require.Equal(t, 300, f.Runner.Count("correction", tgtPP1))
+}
+
 // A model output never arrives "reviewed": the value is stored to review and a
 // later task can still correct it. Same for the fills of a question option.
 func TestRunJob_ModelCannotMarkValuesReviewed(t *testing.T) {
@@ -780,7 +804,7 @@ func TestRunJob_ComputeTaskRunsWithoutRunner(t *testing.T) {
 		_, ok := st.Doc.Values[pathMontantTotal]
 		planSawComputed = append(planSawComputed, ok)
 	}
-	compute := core.TaskSpec{Kind: core.TaskKindCompute, DependsOnKinds: []string{"fill"}}
+	compute := core.TaskSpec{Kind: core.TaskKindCompute, DependsOnKinds: []core.TaskKind{"fill"}}
 	f.Format.Waves = [][]core.TaskSpec{
 		{Spec("fill", tgtPP1)},
 		{compute},
@@ -823,7 +847,7 @@ func TestResume_ComputeTaskNotRerun(t *testing.T) {
 	}
 	f.Format.Waves = [][]core.TaskSpec{
 		{Spec("fill", tgtPP1)},
-		{{Kind: core.TaskKindCompute, DependsOnKinds: []string{"fill"}}},
+		{{Kind: core.TaskKindCompute, DependsOnKinds: []core.TaskKind{"fill"}}},
 		{Spec("judgment", tgtPP2, core.TaskKindCompute)},
 	}
 	f.Runner.On("judgment", tgtPP2, Step{Err: errProvider}, Step{})

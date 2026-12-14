@@ -530,10 +530,10 @@ func (uc *Usecase) resumeLocked(ctx context.Context, tx repositories.Transaction
 }
 
 // StartReview starts a `review` job (the format plans only the `review` task,
-// PlanState.JobKind == "review"). Same AI access check; 409 sar_not_generated
-// "no finished generation" when the declaration has no done `generate`
-// job; allowed any number of times; never writes the document (the version does
-// not change). Job and enqueue in the same transaction.
+// PlanState.JobKind == models.SarJobKindReview). Same AI access check; 409
+// sar_not_generated "no finished generation" when the declaration has no done
+// `generate` job; allowed any number of times; never writes the document (the
+// version does not change). Job and enqueue in the same transaction.
 func (uc *Usecase) StartReview(ctx context.Context, id uuid.UUID) (models.SarGenerationJob, error) {
 	exec := uc.executorFactory.NewExecutor()
 	d, err := uc.loadDeclaration(ctx, exec, id)
@@ -595,12 +595,11 @@ func (uc *Usecase) requireNoActiveJob(ctx context.Context, exec repositories.Exe
 // non-blank stored setting value lives under it (a filled value shows the
 // organization chose to fill that optional group; then its mandatory leaves are
 // required; a blank value, as a settings form may send, does not).
-// PLUS the paths of core.SettingsRequirer.RequiredSettings() when the format
-// implements it.
+// PLUS the paths of Format.RequiredSettings().
 //
 // A format whose spec leaves a group optional but always needs it lists the
-// paths through SettingsRequirer (the optional group is then not detected by
-// the generic rule above).
+// paths through Format.RequiredSettings (the optional group is then not
+// detected by the generic rule above).
 func requiredSettingPaths(format core.Format, values map[string]string) []core.Path {
 	spec := format.Spec()
 	seen := map[core.Path]bool{}
@@ -630,10 +629,8 @@ func requiredSettingPaths(format core.Format, values map[string]string) []core.P
 		}
 	}
 	walk(spec.Root, true)
-	if r, ok := format.(core.SettingsRequirer); ok {
-		for _, p := range r.RequiredSettings() {
-			seen[p] = true
-		}
+	for _, p := range format.RequiredSettings() {
+		seen[p] = true
 	}
 	out := make([]core.Path, 0, len(seen))
 	for p := range seen {

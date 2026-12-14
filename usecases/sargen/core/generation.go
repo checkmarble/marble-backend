@@ -10,26 +10,25 @@ import (
 	"github.com/checkmarble/marble-backend/models"
 )
 
-// Task tiers (TaskSpec.Tier).
-const (
-	TierLight = "light"
-	TierHeavy = "heavy"
-)
+// TaskKind names a kind of task. It is an open set: each Format declares the
+// kinds it plans; the engine only knows TaskKindReview and TaskKindCompute.
+// It is stored as a plain string (models.SarGenerationTask.Kind).
+type TaskKind string
 
 // TaskKindReview is the task kind that never writes the document: its
 // Findings replace the open review findings of the declaration.
-const TaskKindReview = "review"
+const TaskKindReview TaskKind = "review"
 
 // TaskKindCompute is the engine-known task kind that derives backend-computed
 // fields (Format.Compute). The orchestrator runs it without the TaskRunner. A
 // Format may plan it (DependsOnKinds = the fill kinds it must follow) so that
 // later tasks see the computed values; when the plan never contains one, the
 // orchestrator computes once at the end of a generation job.
-const TaskKindCompute = "compute"
+const TaskKindCompute TaskKind = "compute"
 
 // TaskSpec is one unit of generation work planned by a Format.
 type TaskSpec struct {
-	Kind string `json:"kind"`
+	Kind TaskKind `json:"kind"`
 	// TargetPath is the part of the document the task is in charge of.
 	TargetPath Path `json:"target_path"`
 	// AllowedPaths restricts what the task may write; empty = [TargetPath].
@@ -39,12 +38,12 @@ type TaskSpec struct {
 	// PromptPath is the path of the prompt file in the prompts FS (never
 	// committed to this repository).
 	PromptPath string `json:"prompt_path"`
-	// Tier is TierLight or TierHeavy (model choice).
-	Tier      string   `json:"tier"`
-	ToolNames []string `json:"tool_names"`
+	// Tier is models.AiModelTierLight or models.AiModelTierHeavy (model choice).
+	Tier      models.AiModelTier `json:"tier"`
+	ToolNames []string           `json:"tool_names"`
 	// DependsOnKinds: the task is ready once every task of these kinds
 	// planned in the same job is done.
-	DependsOnKinds []string `json:"depends_on_kinds"`
+	DependsOnKinds []TaskKind `json:"depends_on_kinds"`
 	// OutputSchema nil = the standard fills schema.
 	OutputSchema *jsonschema.Schema `json:"output_schema,omitempty"`
 	Payload      map[string]any     `json:"payload"`
@@ -53,7 +52,7 @@ type TaskSpec struct {
 // PlanState is what Format.Plan sees; it is called again after each wave of
 // finished tasks, until it returns no spec.
 type PlanState struct {
-	JobKind     string
+	JobKind     models.SarJobKind
 	Declaration models.SarDeclaration
 	Doc         *Document
 	Selection   []models.SarSelectedObject
