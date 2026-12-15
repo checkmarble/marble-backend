@@ -60,7 +60,6 @@ func (uc *ContinuousScreeningUsecase) UpdateContinuousScreeningMatchStatus(
 			"invalid status received for screening match, should be 'confirmed_hit' or 'no_hit'")
 	}
 
-	trackClosure := func() {}
 	err = uc.transactionFactory.Transaction(ctx, func(tx repositories.Transaction) error {
 		// Lock the screening before reading it, so concurrent reviews of its matches run one at a time
 		// and the last one sees no other pending match.
@@ -237,20 +236,15 @@ func (uc *ContinuousScreeningUsecase) UpdateContinuousScreeningMatchStatus(
 			return errors.Wrap(err, "creating webhook event")
 		}
 
-		trackClosure = func() {}
 		if refreshedScreening.Status == models.ScreeningStatusNoHit {
-			trackClosure, err = uc.caseEditor.CloseCaseIfScreeningsAllNoHit(
+			return uc.caseEditor.CloseCaseIfScreeningsAllNoHit(
 				ctx, tx, pure_utils.PtrValueOrDefault((*string)(reviewerId), ""), caseData.Id)
-			if err != nil {
-				return err
-			}
 		}
 		return nil
 	})
 	if err != nil {
 		return models.ContinuousScreeningMatch{}, err
 	}
-	trackClosure()
 
 	return updatedMatch, nil
 }
@@ -399,7 +393,6 @@ func (uc *ContinuousScreeningUsecase) DismissContinuousScreening(ctx context.Con
 		reviewerUuid = &tmpUuid
 	}
 	var continuousScreening models.ContinuousScreeningWithMatches
-	var trackClosure func()
 
 	err := uc.transactionFactory.Transaction(ctx, func(tx repositories.Transaction) error {
 		// Lock the screening before reading it, like a review does. A review that commits first is then
@@ -503,14 +496,12 @@ func (uc *ContinuousScreeningUsecase) DismissContinuousScreening(ctx context.Con
 			return err
 		}
 
-		trackClosure, err = uc.caseEditor.CloseCaseIfScreeningsAllNoHit(
+		return uc.caseEditor.CloseCaseIfScreeningsAllNoHit(
 			ctx, tx, pure_utils.PtrValueOrDefault((*string)(reviewerId), ""), continuousScreening.CaseId.String())
-		return err
 	})
 	if err != nil {
 		return models.ContinuousScreeningWithMatches{}, err
 	}
-	trackClosure()
 
 	if err := uc.hydrateContinuousScreening(ctx, &continuousScreening); err != nil {
 		return models.ContinuousScreeningWithMatches{}, err
