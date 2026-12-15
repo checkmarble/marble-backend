@@ -609,3 +609,47 @@ func TestSearchRequest_Explain(t *testing.T) {
 		}
 	}
 }
+
+func TestSearch_RequireAllExcludedEntityIds(t *testing.T) {
+	defer gock.Off()
+
+	tests := []struct {
+		name        string
+		motiva      string
+		expectError bool
+	}{
+		{name: "motiva before body params support refuses", motiva: "v0.6.0", expectError: true},
+		{name: "motiva with body params sends the search", motiva: "v0.13.1", expectError: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Drop mocks left pending by the previous subtest, IsPending below is global
+			gock.Off()
+			repo := getMockedMotivaRepository(tt.motiva)
+			query := models.OpenSanctionsQuery{
+				Config: models.ScreeningConfig{},
+				Queries: []models.OpenSanctionsCheckQuery{
+					{Type: "Thing", Filters: models.OpenSanctionsFilter{"name": []string{"bob"}}},
+				},
+				WhitelistedEntityIds:        []string{"entity_1", "entity_2"},
+				RequireAllExcludedEntityIds: true,
+			}
+
+			gock.New("http://motiva.local").
+				Post("/match/default").
+				Reply(http.StatusOK).
+				BodyString(`{"responses": {}}`)
+
+			_, err := repo.Search(context.TODO(), models.ScreeningProviderOpenSanctions, query)
+
+			if tt.expectError {
+				assert.ErrorIs(t, err, models.UnprocessableEntityError)
+				assert.True(t, gock.IsPending(), "the search must not be sent")
+			} else {
+				assert.NoError(t, err)
+				assert.False(t, gock.IsPending(), "the search must be sent")
+			}
+		})
+	}
+}
