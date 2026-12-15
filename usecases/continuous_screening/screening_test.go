@@ -795,7 +795,7 @@ func (suite *ScreeningTestSuite) TestUpdateContinuousScreeningMatchStatus_NoHit_
 	suite.AssertExpectations()
 }
 
-func (suite *ScreeningTestSuite) TestUpdateContinuousScreeningMatchStatus_NoHit_LastMatch_ChangesScreeningStatus() {
+func (suite *ScreeningTestSuite) TestUpdateContinuousScreeningMatchStatus_NoHit_LastMatch_ClosesCase() {
 	// Setup
 	input := models.ScreeningMatchUpdate{
 		MatchId:    suite.matchId.String(),
@@ -842,7 +842,15 @@ func (suite *ScreeningTestSuite) TestUpdateContinuousScreeningMatchStatus_NoHit_
 	suite.repository.On("GetContinuousScreeningMatch", mock.Anything, mock.Anything,
 		suite.matchId).Return(continuousScreeningMatch, nil)
 	suite.repository.On("GetContinuousScreeningWithMatchesById", mock.Anything, mock.Anything,
-		suite.screeningId).Return(continuousScreeningWithMatches, nil)
+		suite.screeningId).Return(continuousScreeningWithMatches, nil).Once()
+	reviewedScreening := continuousScreeningWithMatches
+	reviewedScreening.Status = models.ScreeningStatusNoHit
+	suite.repository.On("GetContinuousScreeningWithMatchesById", mock.Anything, mock.Anything,
+		suite.screeningId).Return(reviewedScreening, nil).Once()
+	closure := models.CaseClosure{CaseId: suite.caseId.String(), IsFirstCaseClosed: true}
+	suite.caseEditor.On("CloseCaseIfScreeningsAllNoHit", mock.Anything, mock.Anything,
+		string(suite.userId), suite.caseId.String()).Return(&closure, nil).Once()
+	suite.caseEditor.On("TrackCaseClosure", mock.Anything, closure).Once()
 	suite.repository.On("GetCaseById", mock.Anything, mock.Anything, suite.caseId.String()).Return(caseData, nil)
 	suite.enforceSecurity.On("WriteContinuousScreeningHit", suite.orgId).Return(nil)
 	suite.repository.On("ListInboxes", mock.Anything, mock.Anything, suite.orgId, false).Return([]models.Inbox{}, nil)
@@ -1236,8 +1244,10 @@ func (suite *ScreeningTestSuite) TestDismissContinuousScreening_NoHitChangesOthe
 			attrs.PreviousValue != nil && *attrs.PreviousValue ==
 			models.ScreeningStatusInReview.String()
 	})).Return(models.CaseEvent{}, nil)
+	closure := models.CaseClosure{CaseId: suite.caseId.String()}
 	suite.caseEditor.On("CloseCaseIfScreeningsAllNoHit", mock.Anything, mock.Anything,
-		string(suite.userId), suite.caseId.String()).Return(nil)
+		string(suite.userId), suite.caseId.String()).Return(&closure, nil)
+	suite.caseEditor.On("TrackCaseClosure", mock.Anything, closure).Once()
 	suite.repository.On("GetContinuousScreeningWithMatchesById", mock.Anything, mock.Anything,
 		suite.screeningId).Return(expectedResult, nil).Once()
 
@@ -1305,8 +1315,10 @@ func (suite *ScreeningTestSuite) TestDismissContinuousScreening_ConfirmedHit_NoU
 	suite.repository.On("GetContinuousScreeningWithMatchesById", mock.Anything, mock.Anything,
 		suite.screeningId).Return(continuousScreeningWithMatches, nil).Once()
 
+	closure := models.CaseClosure{CaseId: suite.caseId.String()}
 	suite.caseEditor.On("CloseCaseIfScreeningsAllNoHit", mock.Anything, mock.Anything,
-		string(suite.userId), suite.caseId.String()).Return(nil)
+		string(suite.userId), suite.caseId.String()).Return(&closure, nil)
+	suite.caseEditor.On("TrackCaseClosure", mock.Anything, closure).Once()
 
 	// Execute
 	uc := suite.makeUsecase()
@@ -1315,6 +1327,48 @@ func (suite *ScreeningTestSuite) TestDismissContinuousScreening_ConfirmedHit_NoU
 	// Assert
 	suite.NoError(err)
 	suite.Equal(continuousScreeningWithMatches, result)
+	suite.AssertExpectations()
+}
+
+// failingCommitFactory runs the transaction, then fails its commit.
+type failingCommitFactory struct {
+	executor_factory.TransactionFactoryStub
+}
+
+func (f failingCommitFactory) Transaction(ctx context.Context, fn func(tx repositories.Transaction) error) error {
+	if err := f.TransactionFactoryStub.Transaction(ctx, fn); err != nil {
+		return err
+	}
+	return errors.New("commit failed")
+}
+
+func (suite *ScreeningTestSuite) TestDismissContinuousScreening_CommitFails_DoesNotTrackClosure() {
+	screening := models.ContinuousScreeningWithMatches{
+		ContinuousScreening: models.ContinuousScreening{
+			Id:     suite.screeningId,
+			OrgId:  suite.orgId,
+			CaseId: &suite.caseId,
+			Status: models.ScreeningStatusInReview,
+		},
+	}
+
+	suite.repository.On("LockContinuousScreeningById", mock.Anything, mock.Anything, suite.screeningId).Return(nil)
+	suite.enforceSecurity.On("DismissContinuousScreeningHits", suite.orgId).Return(nil)
+	suite.repository.On("GetContinuousScreeningWithMatchesById", mock.Anything, mock.Anything,
+		suite.screeningId).Return(screening, nil)
+	suite.repository.On("UpdateContinuousScreeningStatus", mock.Anything, mock.Anything,
+		suite.screeningId, models.ScreeningStatusNoHit).Return(models.ContinuousScreening{}, nil)
+	suite.repository.On("CreateCaseEvent", mock.Anything, mock.Anything, mock.Anything).Return(models.CaseEvent{}, nil)
+	suite.caseEditor.On("CloseCaseIfScreeningsAllNoHit", mock.Anything, mock.Anything,
+		string(suite.userId), suite.caseId.String()).Return(&models.CaseClosure{CaseId: suite.caseId.String()}, nil)
+	suite.caseEditor.On("TrackCaseClosure", mock.Anything, mock.Anything).Maybe()
+
+	uc := suite.makeUsecase()
+	uc.transactionFactory = failingCommitFactory{suite.transactionFactory}
+	_, err := uc.DismissContinuousScreening(suite.ctx, suite.screeningId, &suite.userId)
+
+	suite.ErrorContains(err, "commit failed")
+	suite.caseEditor.AssertNotCalled(suite.T(), "TrackCaseClosure", mock.Anything, mock.Anything)
 	suite.AssertExpectations()
 }
 
