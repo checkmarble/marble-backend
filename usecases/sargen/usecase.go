@@ -446,7 +446,8 @@ type declarationEdit struct {
 // models.ErrSarVersionConflict), then lets fn change the document and/or the
 // texts. fn returns an error to abort: nothing is written. A change is saved
 // with version+1; an edit that changes nothing writes nothing and keeps the
-// version. AfterSave runs in both cases.
+// version. AfterSave runs in both cases, then the questions of the format that
+// the edit left without object are closed (resolveMootQuestions).
 func (uc *Usecase) editDeclaration(ctx context.Context, id uuid.UUID, version int,
 	fn func(e *declarationEdit) error,
 ) (core.DeclarationState, error) {
@@ -482,6 +483,7 @@ func (uc *Usecase) editDeclaration(ctx context.Context, id uuid.UUID, version in
 		if err != nil {
 			return errors.Wrap(err, "cannot encode declaration document")
 		}
+		raised := documentQuestions(format, doc)
 		e := declarationEdit{Format: format, Doc: doc, Analysis: d.Analysis}
 		if err := fn(&e); err != nil {
 			return err
@@ -503,6 +505,9 @@ func (uc *Usecase) editDeclaration(ctx context.Context, id uuid.UUID, version in
 			if err := e.AfterSave(tx); err != nil {
 				return err
 			}
+		}
+		if err := uc.resolveMootQuestions(ctx, tx, id, raised, documentQuestions(format, e.Doc)); err != nil {
+			return err
 		}
 		// Read back in the transaction: once committed, the call succeeds.
 		state, err = uc.buildState(ctx, tx, d)
