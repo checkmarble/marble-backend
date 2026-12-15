@@ -72,7 +72,10 @@ type OpenSanctionsQuery struct {
 	Partition          bool
 	// cf: `exclude_entity_ids` in the OpenSanctions query
 	WhitelistedEntityIds []string
-	UseScopedIndex       bool
+	// Set when every entity in WhitelistedEntityIds must be excluded: the search fails
+	// instead of sending a truncated list.
+	RequireAllExcludedEntityIds bool
+	UseScopedIndex              bool
 	// Restrict matches to org-dataset entities from these source tables.
 	// Map to the `programId` property
 	// Empty = no restriction. Set only for dataset-update (direction B) queries.

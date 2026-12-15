@@ -13,9 +13,6 @@ import (
 	"github.com/google/uuid"
 )
 
-// cf: https://api.opensanctions.org/#tag/Matching/operation/match_match__dataset__post
-const MaxScreeningCandidates = 500
-
 // UpdateContinuousScreeningMatchStatus updates the status of a continuous screening match
 // (e.g., marking it as confirmed_hit or no_hit) and triggers related actions.
 //
@@ -530,7 +527,8 @@ func (uc *ContinuousScreeningUsecase) DismissContinuousScreening(ctx context.Con
 // 2. Verifies permissions: requires WriteContinuousScreeningHit permission
 // 3. Fetches the screening configuration and data model mapping for the object type
 // 4. Retrieves the ingested data for the monitored object
-// 5. Re-runs the screening with MatchLimit set to MaxScreeningCandidates (500)
+// 5. Re-runs the screening excluding the entities already stored and the whitelisted ones.
+//    The search fails if the screening API cannot take the full exclude list
 // 6. Locks the screening, reads it again and checks it is still in review, then filters out matches
 // that already exist in the screening to avoid duplicates
 // 7. Inserts only the new matches into the database
@@ -582,9 +580,6 @@ func (uc *ContinuousScreeningUsecase) LoadMoreContinuousScreeningMatches(
 		if err != nil {
 			return err
 		}
-
-		// Override configuration max candidates to MAX_SCREENING_CANDIDATES
-		config.MatchLimit = MaxScreeningCandidates
 
 		var screeningWithMatches models.ScreeningWithMatches
 
@@ -1067,7 +1062,7 @@ func (uc *ContinuousScreeningUsecase) loadMoreObjectTrigger(
 	}
 
 	// Do the screening
-	return uc.DoScreening(
+	return uc.doScreening(
 		ctx,
 		exec,
 		ingestedObject,
@@ -1075,6 +1070,8 @@ func (uc *ContinuousScreeningUsecase) loadMoreObjectTrigger(
 		config,
 		*continuousScreening.ObjectType,
 		*continuousScreening.ObjectId,
+		loadMoreExcludedEntityIds(continuousScreening),
+		true,
 	)
 }
 
@@ -1105,5 +1102,13 @@ func (uc *ContinuousScreeningUsecase) loadMoreDatasetUpdate(
 	}
 
 	// Perform the screening using the dedicated method for entity screening
-	return uc.DoScreeningForEntity(ctx, exec, entity, config, continuousScreening.OrgId)
+	return uc.doScreeningForEntity(
+		ctx,
+		exec,
+		entity,
+		config,
+		continuousScreening.OrgId,
+		loadMoreExcludedEntityIds(continuousScreening),
+		true,
+	)
 }

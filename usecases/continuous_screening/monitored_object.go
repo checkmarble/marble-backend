@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"time"
@@ -315,6 +316,25 @@ func prepareOpenSanctionsQuery(
 	}, nil
 }
 
+// uniqueEntityIds returns the sorted, deduplicated union of the given entity ID lists.
+func uniqueEntityIds(lists ...[]string) []string {
+	set := make(map[string]struct{})
+	for _, list := range lists {
+		for _, id := range list {
+			set[id] = struct{}{}
+		}
+	}
+	return slices.Sorted(maps.Keys(set))
+}
+
+// loadMoreExcludedEntityIds returns the OpenSanctions entity IDs of the matches already stored for the screening,
+// so that a load more only returns matches not already stored.
+func loadMoreExcludedEntityIds(continuousScreening models.ContinuousScreeningWithMatches) []string {
+	return pure_utils.Map(continuousScreening.Matches, func(m models.ContinuousScreeningMatch) string {
+		return m.OpenSanctionEntityId
+	})
+}
+
 func getIngestedObjectInternalId(ingestedObject models.DataModelObject) (uuid.UUID, error) {
 	if _, ok := ingestedObject.Metadata["id"]; !ok {
 		return uuid.UUID{}, errors.New(
@@ -443,6 +463,22 @@ func (uc *ContinuousScreeningUsecase) DoScreening(
 	objectType string,
 	objectId string,
 ) (models.ScreeningWithMatches, error) {
+	return uc.doScreening(ctx, exec, ingestedObject, mapping, config, objectType, objectId, nil, false)
+}
+
+// doScreening excludes the whitelisted entities plus extraExcludedIds. With requireAllExcluded, the search
+// fails instead of sending a truncated exclude list.
+func (uc *ContinuousScreeningUsecase) doScreening(
+	ctx context.Context,
+	exec repositories.Executor,
+	ingestedObject models.DataModelObject,
+	mapping models.ContinuousScreeningDataModelMapping,
+	config models.ContinuousScreeningConfig,
+	objectType string,
+	objectId string,
+	extraExcludedIds []string,
+	requireAllExcluded bool,
+) (models.ScreeningWithMatches, error) {
 	// Get Whitelist element from DB and add it to the screening parameters
 	whitelists, err := uc.repository.SearchScreeningMatchWhitelist(
 		ctx,
@@ -463,17 +499,25 @@ func (uc *ContinuousScreeningUsecase) DoScreening(
 		return models.ScreeningWithMatches{}, err
 	}
 
+	if len(extraExcludedIds) > 0 {
+		query.WhitelistedEntityIds = uniqueEntityIds(whitelistEntityIds, extraExcludedIds)
+	}
+	query.RequireAllExcludedEntityIds = requireAllExcluded
+
 	return uc.executeScreeningWithRetry(ctx, config.Provider, query)
 }
 
-// DoScreeningForEntity performs screening for OpenSanction entities against Marble data (OpenSanction → Marble direction)
-// Used for dataset-triggered screenings (OpenSanction entity added/modified)
-func (uc *ContinuousScreeningUsecase) DoScreeningForEntity(
+// doScreeningForEntity performs screening for OpenSanction entities against Marble data (OpenSanction → Marble direction).
+// Used for dataset-triggered screenings (OpenSanction entity added/modified).
+// It excludes the whitelisted entities plus extraExcludedIds. With requireAllExcluded, the search fails instead of sending a truncated exclude list.
+func (uc *ContinuousScreeningUsecase) doScreeningForEntity(
 	ctx context.Context,
 	exec repositories.Executor,
 	entity models.OpenSanctionsDeltaFileEntity,
 	config models.ContinuousScreeningConfig,
 	orgId uuid.UUID,
+	extraExcludedIds []string,
+	requireAllExcluded bool,
 ) (models.ScreeningWithMatches, error) {
 	// Fetch whitelist entries for the entity and all its referent (previous) IDs
 	whitelists, err := uc.repository.SearchScreeningMatchWhitelistByIds(
@@ -503,9 +547,14 @@ func (uc *ContinuousScreeningUsecase) DoScreeningForEntity(
 				Filters: entity.Properties,
 			},
 		},
-		WhitelistedEntityIds: whitelistedEntityIds,
-		Scope:                orgCustomDatasetName(orgId),
-		Explain:              true,
+		WhitelistedEntityIds:        whitelistedEntityIds,
+		RequireAllExcludedEntityIds: requireAllExcluded,
+		Scope:                       orgCustomDatasetName(orgId),
+		Explain:                     true,
+	}
+
+	if len(extraExcludedIds) > 0 {
+		query.WhitelistedEntityIds = uniqueEntityIds(whitelistedEntityIds, extraExcludedIds)
 	}
 
 	org, err := uc.repository.GetOrganizationById(ctx, exec, orgId)
