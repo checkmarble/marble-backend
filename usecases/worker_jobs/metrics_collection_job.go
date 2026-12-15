@@ -134,9 +134,9 @@ func (w MetricCollectionWorker) Work(ctx context.Context, job *river.Job[models.
 			logger.WarnContext(ctx, "metrics collector did not complete",
 				"collector", p.CollectorName,
 				"from", p.From,
-				"completed_until", p.CompletedUntil,
+				"completed_until", p.CompletedUntil(),
 				"error", p.Err.Error())
-			if !p.CompletedUntil.After(p.From) {
+			if !p.CompletedUntil().After(p.From) {
 				// Stuck: no progress this run. errors.Handled hides the context.DeadlineExceeded/Canceled cause,
 				// which LogAndReportSentryError would otherwise drop at Debug level.
 				utils.LogAndReportSentryError(ctx, errors.Wrapf(errors.Handled(p.Err),
@@ -147,7 +147,7 @@ func (w MetricCollectionWorker) Work(ctx context.Context, job *river.Job[models.
 		logger.InfoContext(ctx, "metrics collector progress",
 			"collector", p.CollectorName,
 			"from", p.From,
-			"completed_until", p.CompletedUntil)
+			"completed_until", p.CompletedUntil())
 	}
 
 	return w.sendBatches(ctx, result.Collection, buildMetricsBatches(result, counterFrom, now))
@@ -162,21 +162,27 @@ func (w MetricCollectionWorker) Work(ctx context.Context, job *river.Job[models.
 //
 // There is always at least one batch. The first one also carries the starting point of every requested counter, so that
 // a counter without progress still gets a watermark, instead of a fallback that moves forward at each run.
-func buildMetricsBatches(result models.MetricsCollectionResult, counterFrom map[string]time.Time, now time.Time) []metricsBatch {
-	batches := []metricsBatch{{watermarks: make(map[models.WatermarkType]time.Time)}}
+func buildMetricsBatches(result models.MetricsCollectionResult, counterFrom map[string]time.Time, now time.Time) []*metricsBatch {
+	var batches []*metricsBatch
+	var current *metricsBatch
+	startBatch := func() {
+		current = &metricsBatch{watermarks: make(map[models.WatermarkType]time.Time)}
+		batches = append(batches, current)
+	}
+
+	startBatch()
 	for name, from := range counterFrom {
-		batches[0].watermarks[models.SpecializedWatermark(models.WatermarkTypeMetrics, name)] = from
+		current.watermarks[models.SpecializedWatermark(models.WatermarkTypeMetrics, name)] = from
 	}
 
 	add := func(metrics []models.MetricData, watermarkType models.WatermarkType, until time.Time) {
 		for chunk := range slices.Chunk(metrics, METRICS_MAX_PER_REQUEST) {
-			if len(batches[len(batches)-1].metrics)+len(chunk) > METRICS_MAX_PER_REQUEST {
-				batches = append(batches, metricsBatch{watermarks: make(map[models.WatermarkType]time.Time)})
+			if len(current.metrics)+len(chunk) > METRICS_MAX_PER_REQUEST {
+				startBatch()
 			}
-			last := &batches[len(batches)-1]
-			last.metrics = append(last.metrics, chunk...)
+			current.metrics = append(current.metrics, chunk...)
 		}
-		batches[len(batches)-1].watermarks[watermarkType] = until
+		current.watermarks[watermarkType] = until
 	}
 
 	add(result.Collection.Metrics, models.WatermarkTypeMetrics, now)
@@ -192,7 +198,7 @@ func buildMetricsBatches(result models.MetricsCollectionResult, counterFrom map[
 // sendBatches sends the batches in order and saves the watermarks of each one as soon as it is accepted. It stops at the
 // first failure: what was accepted until then is not sent again by the next run, except the beginning of a period that
 // was split over several batches.
-func (w MetricCollectionWorker) sendBatches(ctx context.Context, collection models.MetricsCollection, batches []metricsBatch) error {
+func (w MetricCollectionWorker) sendBatches(ctx context.Context, collection models.MetricsCollection, batches []*metricsBatch) error {
 	logger := utils.LoggerFromContext(ctx)
 
 	// Sending and saving must survive a cancellation of the job context: the collected data would otherwise be lost, or

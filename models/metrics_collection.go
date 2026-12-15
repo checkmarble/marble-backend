@@ -72,14 +72,23 @@ type MetricsCounterPeriod struct {
 
 // Progress of one counter collector during a run, used to advance its watermark.
 type MetricsCounterProgress struct {
-	CollectorName  string
-	From           time.Time
-	CompletedUntil time.Time              // end of the last period, == From when no period completed
-	Periods        []MetricsCounterPeriod // completed periods, oldest first
-	Err            error                  // nil if caught up
+	CollectorName string
+	From          time.Time
+	Periods       []MetricsCounterPeriod // completed periods, oldest first
+	Err           error                  // nil if caught up
+}
+
+// CompletedUntil is the end of the last completed period, or From when no period completed.
+func (p MetricsCounterProgress) CompletedUntil() time.Time {
+	if len(p.Periods) == 0 {
+		return p.From
+	}
+	return p.Periods[len(p.Periods)-1].To
 }
 
 type MetricsCollectionResult struct {
-	Collection MetricsCollection        // global and snapshot metrics only, the counter metrics are in Progress
+	// Global and snapshot metrics only, the counter metrics are in Progress. CollectionID is left to the sender, which
+	// sets one per payload.
+	Collection MetricsCollection
 	Progress   []MetricsCounterProgress // one per counter collector in request, execution order
 }

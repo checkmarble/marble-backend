@@ -79,7 +79,7 @@ type Collectors struct {
 //
 // Two distinct timeouts are at play:
 //   - the parent ctx carries the global budget of the run: once ctx.Err() != nil, nothing else is started and the
-//     remaining counters are reported as skipped (CompletedUntil == From);
+//     remaining counters are reported as skipped (no completed period);
 //   - req.CollectorTimeout bounds each collector on its own: when it expires, only that collector stops.
 //
 // Counters are run sequentially, oldest watermark first, so a collector starved by the budget goes first next run.
@@ -121,10 +121,9 @@ func (c Collectors) CollectMetrics(ctx context.Context, req models.MetricsCollec
 		// The parent (budget) context is exhausted: do not start this collector.
 		if err := ctx.Err(); err != nil {
 			progress = append(progress, models.MetricsCounterProgress{
-				CollectorName:  cc.Name(),
-				From:           from,
-				CompletedUntil: from,
-				Err:            errors.Wrap(err, "metrics collection budget exhausted"),
+				CollectorName: cc.Name(),
+				From:          from,
+				Err:           errors.Wrap(err, "metrics collection budget exhausted"),
 			})
 			continue
 		}
@@ -134,7 +133,6 @@ func (c Collectors) CollectMetrics(ctx context.Context, req models.MetricsCollec
 
 	return models.MetricsCollectionResult{
 		Collection: models.MetricsCollection{
-			CollectionID: pure_utils.NewId(),
 			Timestamp:    time.Now(),
 			Metrics:      metrics,
 			Version:      c.version,
@@ -197,15 +195,14 @@ func (c Collectors) collectSnapshotMetrics(ctx context.Context, orgs []models.Or
 
 // collectCounter walks one counter collector through its backlog, one day at a time, under a single
 // per-collector timeout (which is also capped by the parent budget since cctx derives from ctx).
-// It stops at the first failing period and discards that period: CompletedUntil is the end of the last
-// fully collected period, so the watermark can safely advance to it once its metrics are ingested.
+// It stops at the first failing period and discards that period: only fully collected periods are returned, so
+// the watermark can safely advance to the end of each one once its metrics are ingested.
 func (c Collectors) collectCounter(ctx context.Context, collector CounterCollector, orgs []models.Organization,
 	from, now time.Time, timeout time.Duration,
 ) models.MetricsCounterProgress {
 	progress := models.MetricsCounterProgress{
-		CollectorName:  collector.Name(),
-		From:           from,
-		CompletedUntil: from,
+		CollectorName: collector.Name(),
+		From:          from,
 	}
 	if !from.Before(now) {
 		return progress
@@ -235,13 +232,12 @@ func (c Collectors) collectCounter(ctx context.Context, collector CounterCollect
 		}
 
 		progress.Periods = append(progress.Periods, models.MetricsCounterPeriod{To: period.To, Metrics: value})
-		progress.CompletedUntil = period.To
 	}
 
 	utils.LoggerFromContext(ctx).DebugContext(ctx, "counter collector finished",
 		"collector", collector.Name(),
 		"from", from,
-		"completed_until", progress.CompletedUntil,
+		"completed_until", progress.CompletedUntil(),
 		"error", progress.Err,
 	)
 
