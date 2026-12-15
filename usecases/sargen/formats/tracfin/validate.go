@@ -18,6 +18,7 @@ const (
 	ruleSousCategorieAutre     = "sous_categorie_relation_autre"
 	codeMontantHorsEuro        = "montant_hors_euro"
 	codeTransactionNonComptee  = "transaction_non_comptee"
+	codeTransactionsSansSens   = "transactions_sans_sens"
 	maxReferencesFinancieres   = 20
 	relationsCodeList          = "liste_ref_relations.csv"
 	sousCategorieAutreSuffix   = ".typeRelation[].sousCategorieRelationAutre"
@@ -57,6 +58,7 @@ func Validate(spec *core.Spec, doc *core.Document) []core.Issue {
 	issues = append(issues, periodeOperationsOrdonnee(doc)...)
 	issues = append(issues, montantHorsEuro(doc)...)
 	issues = append(issues, uncountedTransactions(doc, issues)...)
+	issues = append(issues, incompleteTotal(doc)...)
 	tooManyOperationsIssue(issues, doc)
 	core.SortIssues(issues)
 	return issues
@@ -232,6 +234,27 @@ func uncountedTransactions(doc *core.Document, existing []core.Issue) []core.Iss
 			Params: core.Params("missing", missing)})
 	}
 	return out
+}
+
+// incompleteTotal blocks a computed total amount that leaves out transactions
+// whose direction is not known (mostly between two declared persons) until the
+// analyst confirms it, corrects it, or sets the directions. Nothing is asked of a
+// total the analyst typed.
+func incompleteTotal(doc *core.Document) []core.Issue {
+	total := doc.Values[operationsTotal]
+	if total.Value == "" || total.Origin != core.OriginComputed || total.Reviewed {
+		return nil
+	}
+	left := docStake(doc).unknown
+	if len(left.txs) == 0 {
+		return nil
+	}
+	return []core.Issue{{
+		Path: operationsTotal, Code: codeTransactionsSansSens, Severity: core.SeverityBlocking,
+		Message: fmt.Sprintf("The total amount leaves out %d %s (%s) whose direction is not known: set their direction, or confirm or correct the total amount.",
+			len(left.txs), plural(len(left.txs), "transaction", "transactions"), frenchMoney(left.value(), left.frac)),
+		Params: core.Params("count", fmt.Sprint(len(left.txs)), "amount", formatDecimal(left.value(), left.frac)),
+	}}
 }
 
 func montantHorsEuro(doc *core.Document) []core.Issue {

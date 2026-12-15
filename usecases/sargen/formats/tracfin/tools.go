@@ -149,7 +149,10 @@ func (f *format) operationPreview(doc *core.Document, args json.RawMessage) stri
 		}
 		lines = append(lines, line{Attributes: attrs, Transactions: txs, TotalAmount: formatDecimal(g.sum, g.maxFrac), Count: g.count})
 	}
-	out := map[string]any{"lines": lines, "line_count": len(order), "max_lines": maxOperationLines}
+	out := map[string]any{
+		"type": core.ClientDataType, "client_data_warning": core.ClientDataWarning,
+		"lines": lines, "line_count": len(order), "max_lines": maxOperationLines,
+	}
 	if len(order) > 0 {
 		out["period_start"], out["period_end"] = minDate, maxDate
 		if total != nil {
@@ -161,7 +164,7 @@ func (f *format) operationPreview(doc *core.Document, args json.RawMessage) stri
 		out["total_amount_basis"] = basis
 		out["total_credits"] = formatDecimal(st.credits.value(), st.credits.frac)
 		out["total_debits"] = formatDecimal(st.debits.value(), st.debits.frac)
-		out["transactions_without_direction"] = st.unknown
+		out["transactions_without_direction"] = len(st.unknown.txs)
 	}
 	if len(order) > maxOperationLines {
 		out["warning"] = fmt.Sprintf("more than %d lines (%d): group operations by changing the line attributes of the transactions; only the first %d are listed", maxOperationLines, len(order), maxOperationLines)

@@ -876,7 +876,7 @@
      "min": 0,
      "code_list": "sens_transaction",
      "label": "Sens du montant en jeu",
-     "description": "Sens des flux suspects retenu pour le montant total de la déclaration (étape de jugement). Vide : le backend retient le sens dont le total est le plus élevé."
+     "description": "Sens des flux suspects retenu pour le montant total de la déclaration (étape de jugement). Vide : si la déclaration a des crédits et des débits, la question est posée à l'analyste."
     }
    ]
   },

@@ -71,8 +71,7 @@ var formCodes = []string{
 // the case, then placement, then the
 // person and transaction fills with the computation that follows them, then
 // the judgment, then at most two waves of corrections, then the review (once).
-// A review job only plans the review. A computed operation line whose group
-// attributes change gets a new path: questions on the old line path go stale. The specs depend only on the state (no
+// A review job only plans the review. The specs depend only on the state (no
 // clock, no random value), so a resumed job finds its tasks again.
 func (f *format) Plan(st core.PlanState) []core.TaskSpec {
 	done := newDoneSet(st.Done)
