@@ -294,25 +294,11 @@ func prepareOpenSanctionsQuery(
 		return models.OpenSanctionsQuery{}, err
 	}
 
-	return models.OpenSanctionsQuery{
-		OrgConfig: models.OrganizationOpenSanctionsConfig{
-			MatchThreshold: config.MatchThreshold,
-			MatchLimit:     config.MatchLimit,
-		},
-		Config: models.ScreeningConfig{
-			Datasets: config.Datasets,
-			Filters:  config.Filters,
-			Weights:  config.Weights,
-		},
-		Queries: []models.OpenSanctionsCheckQuery{
-			{
-				Type:    dataModelEntityType,
-				Filters: screeningFilters,
-			},
-		},
-		WhitelistedEntityIds: whitelistedEntityIds,
-		Explain:              true,
-	}, nil
+	return buildObjectQuery(
+		[]models.OpenSanctionsCheckQuery{{Type: dataModelEntityType, Filters: screeningFilters}},
+		config,
+		whitelistedEntityIds,
+	), nil
 }
 
 func getIngestedObjectInternalId(ingestedObject models.DataModelObject) (uuid.UUID, error) {
@@ -443,20 +429,10 @@ func (uc *ContinuousScreeningUsecase) DoScreening(
 	objectType string,
 	objectId string,
 ) (models.ScreeningWithMatches, error) {
-	// Get Whitelist element from DB and add it to the screening parameters
-	whitelists, err := uc.repository.SearchScreeningMatchWhitelist(
-		ctx,
-		exec,
-		config.OrgId,
-		utils.Ptr(pure_utils.MarbleEntityIdBuilder(objectType, objectId)),
-		nil,
-	)
+	whitelistEntityIds, err := uc.whitelistedEntityIdsForObject(ctx, exec, config.OrgId, objectType, objectId)
 	if err != nil {
 		return models.ScreeningWithMatches{}, err
 	}
-	whitelistEntityIds := pure_utils.Map(whitelists, func(whitelist models.ScreeningWhitelist) string {
-		return whitelist.EntityId
-	})
 
 	query, err := prepareOpenSanctionsQuery(ingestedObject, mapping.Entity, mapping.Properties, config, whitelistEntityIds)
 	if err != nil {

@@ -511,9 +511,10 @@ func (uc *ContinuousScreeningUsecase) DismissContinuousScreening(ctx context.Con
 //
 // 1. Validates that the continuous screening exists, is in "in_review" status and has partial results
 // 2. Verifies permissions: requires WriteContinuousScreeningHit permission
-// 3. Fetches the screening configuration and data model mapping for the object type
-// 4. Retrieves the ingested data for the monitored object
-// 5. Re-runs the screening with MatchLimit set to MaxScreeningCandidates (500)
+// 3. Fetches the screening configuration
+// 4. Reads the schema and properties searched by the screening from its stored search input, so that all its
+// matches come from the same search even if the object or the entity changed since
+// 5. Re-runs that search with MatchLimit set to MaxScreeningCandidates (500) and the current whitelist
 // 6. Locks the screening, reads it again and checks it is still in review, then filters out matches
 // that already exist in the screening to avoid duplicates
 // 7. Inserts only the new matches into the database
@@ -1032,33 +1033,19 @@ func (uc *ContinuousScreeningUsecase) loadMoreObjectTrigger(
 		)
 	}
 
-	clientDbExec, err := uc.executorFactory.NewClientDbExecutor(ctx, continuousScreening.OrgId)
+	queries, err := checkQueriesFromSearchInput(continuousScreening.SearchInput)
 	if err != nil {
 		return models.ScreeningWithMatches{}, err
 	}
 
-	// Have the data model table and mapping
-	table, mapping, err := uc.GetDataModelTableAndMapping(ctx, exec, config, *continuousScreening.ObjectType)
+	whitelistedEntityIds, err := uc.whitelistedEntityIdsForObject(ctx, exec, continuousScreening.OrgId,
+		*continuousScreening.ObjectType, *continuousScreening.ObjectId)
 	if err != nil {
 		return models.ScreeningWithMatches{}, err
 	}
 
-	// Fetch the ingested Data
-	ingestedObject, _, err := uc.GetIngestedObject(ctx, clientDbExec, table, *continuousScreening.ObjectId)
-	if err != nil {
-		return models.ScreeningWithMatches{}, err
-	}
-
-	// Do the screening
-	return uc.DoScreening(
-		ctx,
-		exec,
-		ingestedObject,
-		mapping,
-		config,
-		*continuousScreening.ObjectType,
-		*continuousScreening.ObjectId,
-	)
+	return uc.executeScreeningWithRetry(ctx, config.Provider,
+		buildObjectQuery(queries, config, whitelistedEntityIds))
 }
 
 // loadMoreDatasetUpdate handles load more for dataset update trigger screenings (OpenSanction to Marble direction)

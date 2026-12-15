@@ -7,7 +7,9 @@ import (
 	"slices"
 
 	"github.com/checkmarble/marble-backend/models"
+	"github.com/checkmarble/marble-backend/pure_utils"
 	"github.com/checkmarble/marble-backend/repositories"
+	"github.com/checkmarble/marble-backend/utils"
 	"github.com/cockroachdb/errors"
 	"github.com/google/uuid"
 )
@@ -49,6 +51,52 @@ func checkQueriesFromSearchInput(searchInput json.RawMessage) ([]models.OpenSanc
 	}
 
 	return queries, nil
+}
+
+// buildObjectQuery builds the search of an organization's object among the lists (Marble → OpenSanctions
+// direction). The initial screening and load more both use it, so they run the same search.
+func buildObjectQuery(
+	queries []models.OpenSanctionsCheckQuery,
+	config models.ContinuousScreeningConfig,
+	whitelistedEntityIds []string,
+) models.OpenSanctionsQuery {
+	return models.OpenSanctionsQuery{
+		OrgConfig: models.OrganizationOpenSanctionsConfig{
+			MatchThreshold: config.MatchThreshold,
+			MatchLimit:     config.MatchLimit,
+		},
+		Config: models.ScreeningConfig{
+			Datasets: config.Datasets,
+			Filters:  config.Filters,
+			Weights:  config.Weights,
+		},
+		Queries:              queries,
+		WhitelistedEntityIds: whitelistedEntityIds,
+		Explain:              true,
+	}
+}
+
+// whitelistedEntityIdsForObject returns the list entities whitelisted for an organization's object.
+func (uc *ContinuousScreeningUsecase) whitelistedEntityIdsForObject(
+	ctx context.Context,
+	exec repositories.Executor,
+	orgId uuid.UUID,
+	objectType, objectId string,
+) ([]string, error) {
+	whitelists, err := uc.repository.SearchScreeningMatchWhitelist(
+		ctx,
+		exec,
+		orgId,
+		utils.Ptr(pure_utils.MarbleEntityIdBuilder(objectType, objectId)),
+		nil,
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	return pure_utils.Map(whitelists, func(whitelist models.ScreeningWhitelist) string {
+		return whitelist.EntityId
+	}), nil
 }
 
 type whitelistByIdsRepository interface {

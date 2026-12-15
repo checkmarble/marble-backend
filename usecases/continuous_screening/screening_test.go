@@ -1369,37 +1369,13 @@ func (suite *ScreeningTestSuite) TestDismissContinuousScreening_NotInReview() {
 	suite.AssertExpectations()
 }
 
+// The object may have changed since the screening: load more must search with the values stored in the search
+// input, not with the current ones, so that all the matches of a screening come from the same search. Reading
+// the data model or the ingested object again would fail here, as they are not mocked.
 func (suite *ScreeningTestSuite) TestLoadMoreContinuousScreeningMatches() {
 	// Setup
 	configId := pure_utils.NewId()
 	stableId := pure_utils.NewId()
-
-	ftmEntityValue := models.FollowTheMoneyEntityPerson
-	ftmPropertyValue := models.FollowTheMoneyPropertyName
-
-	table := models.Table{
-		Name:      "person",
-		FTMEntity: &ftmEntityValue,
-		Fields: map[string]models.Field{
-			"id":   {Name: "id"},
-			"name": {Name: "name", FTMProperty: &ftmPropertyValue},
-		},
-	}
-
-	dataModel := models.DataModel{
-		Tables: map[string]models.Table{
-			"person": table,
-		},
-	}
-
-	ingestedObject := models.DataModelObject{
-		Data: map[string]any{
-			"name": "test person",
-		},
-		Metadata: map[string]any{
-			"id": [16]byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16},
-		},
-	}
 
 	screening := models.ContinuousScreeningWithMatches{
 		ContinuousScreening: models.ContinuousScreening{
@@ -1410,10 +1386,14 @@ func (suite *ScreeningTestSuite) TestLoadMoreContinuousScreeningMatches() {
 			Status:                            models.ScreeningStatusInReview,
 			IsPartial:                         true,
 			NumberOfMatches:                   3,
-			SearchInput:                       []byte(`{"name": ["test"]}`),
-			ObjectType:                        utils.Ptr("person"),
-			ObjectId:                          utils.Ptr("test-object-id"),
-			TriggerType:                       models.ContinuousScreeningTriggerTypeObjectAdded,
+			// LexisNexis sends the same search once per topic.
+			SearchInput: []byte(`{"queries": {
+				"a": {"schema": "Person", "properties": {"name": ["Name When Screened"]}, "filters": {"topics": [["sanctions"]]}},
+				"b": {"schema": "Person", "properties": {"name": ["Name When Screened"]}, "filters": {"topics": [["pep"]]}}
+			}}`),
+			ObjectType:  utils.Ptr("person"),
+			ObjectId:    utils.Ptr("test-object-id"),
+			TriggerType: models.ContinuousScreeningTriggerTypeObjectAdded,
 		},
 		Matches: []models.ContinuousScreeningMatch{
 			{OpenSanctionEntityId: "existing_1"},
@@ -1427,7 +1407,10 @@ func (suite *ScreeningTestSuite) TestLoadMoreContinuousScreeningMatches() {
 		StableId:       stableId,
 		OrgId:          suite.orgId,
 		Name:           "Test Config",
+		Provider:       models.ScreeningProviderLexisNexis,
 		Datasets:       []string{"dataset1"},
+		Filters:        models.ScreeningConfigFilters{Sanctions: &models.ScreeningConfigFilter{Enabled: true}},
+		Weights:        map[string]float64{"name_literal_match": 0.5},
 		MatchThreshold: 80,
 		MatchLimit:     10,
 	}
@@ -1461,19 +1444,24 @@ func (suite *ScreeningTestSuite) TestLoadMoreContinuousScreeningMatches() {
 	suite.repository.On("GetContinuousScreeningConfigByStableId", mock.Anything, mock.Anything, stableId).
 		Return(config, nil)
 
-	suite.repository.On("GetDataModel", mock.Anything, mock.Anything, suite.orgId, false, false).
-		Return(dataModel, nil)
-
 	suite.repository.On("SearchScreeningMatchWhitelist", mock.Anything, mock.Anything,
-		suite.orgId, mock.Anything, mock.Anything).
-		Return([]models.ScreeningWhitelist{}, nil)
+		suite.orgId, utils.Ptr(pure_utils.MarbleEntityIdBuilder("person", "test-object-id")), (*string)(nil)).
+		Return([]models.ScreeningWhitelist{{EntityId: "whitelisted_entity"}}, nil)
 
-	suite.ingestedDataReader.On("QueryIngestedObject", mock.Anything, mock.Anything, table, "test-object-id", mock.Anything).
-		Return([]models.DataModelObject{ingestedObject}, nil)
-
-	suite.screeningProvider.On("Search", mock.Anything, mock.Anything, mock.MatchedBy(func(q models.OpenSanctionsQuery) bool {
-		return q.OrgConfig.MatchLimit == 500 && q.Config.Datasets[0] == "dataset1"
-	})).Return(searchResponse, nil)
+	suite.screeningProvider.On("Search", mock.Anything, models.ScreeningProviderLexisNexis, models.OpenSanctionsQuery{
+		OrgConfig: models.OrganizationOpenSanctionsConfig{MatchThreshold: 80, MatchLimit: MaxScreeningCandidates},
+		Config: models.ScreeningConfig{
+			Datasets: config.Datasets,
+			Filters:  config.Filters,
+			Weights:  config.Weights,
+		},
+		Queries: []models.OpenSanctionsCheckQuery{{
+			Type:    "Person",
+			Filters: models.OpenSanctionsFilter{"name": {"Name When Screened"}},
+		}},
+		WhitelistedEntityIds: []string{"whitelisted_entity"},
+		Explain:              true,
+	}).Return(searchResponse, nil)
 
 	insertedMatches := []models.ContinuousScreeningMatch{
 		{OpenSanctionEntityId: "new_1"},
@@ -1574,33 +1562,6 @@ func (suite *ScreeningTestSuite) TestLoadMoreContinuousScreeningMatches_NoNewMat
 	configId := pure_utils.NewId()
 	stableId := pure_utils.NewId()
 
-	ftmEntityValue := models.FollowTheMoneyEntityPerson
-	ftmPropertyValue := models.FollowTheMoneyPropertyName
-
-	table := models.Table{
-		Name:      "person",
-		FTMEntity: &ftmEntityValue,
-		Fields: map[string]models.Field{
-			"id":   {Name: "id"},
-			"name": {Name: "name", FTMProperty: &ftmPropertyValue},
-		},
-	}
-
-	dataModel := models.DataModel{
-		Tables: map[string]models.Table{
-			"person": table,
-		},
-	}
-
-	ingestedObject := models.DataModelObject{
-		Data: map[string]any{
-			"name": "test person",
-		},
-		Metadata: map[string]any{
-			"id": [16]byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16},
-		},
-	}
-
 	screening := models.ContinuousScreeningWithMatches{
 		ContinuousScreening: models.ContinuousScreening{
 			Id:                                suite.screeningId,
@@ -1610,7 +1571,7 @@ func (suite *ScreeningTestSuite) TestLoadMoreContinuousScreeningMatches_NoNewMat
 			Status:                            models.ScreeningStatusInReview,
 			IsPartial:                         true,
 			NumberOfMatches:                   3,
-			SearchInput:                       []byte(`{"name": ["test"]}`),
+			SearchInput:                       []byte(`{"queries": {"a": {"schema": "Person", "properties": {"name": ["test"]}}}}`),
 			ObjectType:                        utils.Ptr("person"),
 			ObjectId:                          utils.Ptr("test-object-id"),
 			TriggerType:                       models.ContinuousScreeningTriggerTypeObjectAdded,
@@ -1658,15 +1619,9 @@ func (suite *ScreeningTestSuite) TestLoadMoreContinuousScreeningMatches_NoNewMat
 	suite.repository.On("GetContinuousScreeningConfigByStableId", mock.Anything, mock.Anything, stableId).
 		Return(config, nil)
 
-	suite.repository.On("GetDataModel", mock.Anything, mock.Anything, suite.orgId, false, false).
-		Return(dataModel, nil)
-
 	suite.repository.On("SearchScreeningMatchWhitelist", mock.Anything, mock.Anything,
 		suite.orgId, mock.Anything, mock.Anything).
 		Return([]models.ScreeningWhitelist{}, nil)
-
-	suite.ingestedDataReader.On("QueryIngestedObject", mock.Anything, mock.Anything, table, "test-object-id", mock.Anything).
-		Return([]models.DataModelObject{ingestedObject}, nil)
 
 	suite.screeningProvider.On("Search", mock.Anything, mock.Anything, mock.MatchedBy(func(q models.OpenSanctionsQuery) bool {
 		return q.OrgConfig.MatchLimit == 500 && q.Config.Datasets[0] == "dataset1"
@@ -1795,24 +1750,6 @@ func (suite *ScreeningTestSuite) TestLoadMoreContinuousScreeningMatches_Finished
 	configId := pure_utils.NewId()
 	stableId := pure_utils.NewId()
 
-	ftmEntityValue := models.FollowTheMoneyEntityPerson
-	ftmPropertyValue := models.FollowTheMoneyPropertyName
-	table := models.Table{
-		Name:      "person",
-		FTMEntity: &ftmEntityValue,
-		Fields: map[string]models.Field{
-			"id":   {Name: "id"},
-			"name": {Name: "name", FTMProperty: &ftmPropertyValue},
-		},
-	}
-	dataModel := models.DataModel{Tables: map[string]models.Table{"person": table}}
-	ingestedObject := models.DataModelObject{
-		Data: map[string]any{"name": "test person"},
-		Metadata: map[string]any{
-			"id": [16]byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16},
-		},
-	}
-
 	inReview := models.ContinuousScreeningWithMatches{
 		ContinuousScreening: models.ContinuousScreening{
 			Id:                                suite.screeningId,
@@ -1822,6 +1759,7 @@ func (suite *ScreeningTestSuite) TestLoadMoreContinuousScreeningMatches_Finished
 			Status:                            models.ScreeningStatusInReview,
 			IsPartial:                         true,
 			NumberOfMatches:                   1,
+			SearchInput:                       []byte(`{"queries": {"a": {"schema": "Person", "properties": {"name": ["test"]}}}}`),
 			ObjectType:                        utils.Ptr("person"),
 			ObjectId:                          utils.Ptr("test-object-id"),
 			TriggerType:                       models.ContinuousScreeningTriggerTypeObjectAdded,
@@ -1843,13 +1781,9 @@ func (suite *ScreeningTestSuite) TestLoadMoreContinuousScreeningMatches_Finished
 	suite.enforceSecurity.On("WriteContinuousScreeningHit", suite.orgId).Return(nil)
 	suite.repository.On("GetContinuousScreeningConfigByStableId", mock.Anything, mock.Anything, stableId).
 		Return(config, nil)
-	suite.repository.On("GetDataModel", mock.Anything, mock.Anything, suite.orgId, false, false).
-		Return(dataModel, nil)
 	suite.repository.On("SearchScreeningMatchWhitelist", mock.Anything, mock.Anything,
 		suite.orgId, mock.Anything, mock.Anything).
 		Return([]models.ScreeningWhitelist{}, nil)
-	suite.ingestedDataReader.On("QueryIngestedObject", mock.Anything, mock.Anything, table, "test-object-id", mock.Anything).
-		Return([]models.DataModelObject{ingestedObject}, nil)
 	suite.screeningProvider.On("Search", mock.Anything, mock.Anything, mock.Anything).
 		Return(models.ScreeningRawSearchResponseWithMatches{
 			Matches: []models.ScreeningMatch{{EntityId: "existing_1"}, {EntityId: "new_1"}},
