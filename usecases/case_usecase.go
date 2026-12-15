@@ -962,44 +962,49 @@ func (usecase *CaseUseCase) applyCaseUpdate(
 // CloseCaseIfScreeningsAllNoHit closes a continuous screening case as a false positive when all its screenings ended at
 // no_hit. Call it in the transaction that ends a screening at no_hit, once the caller may act on the case, and not when
 // reading a case: a case that was reopened on purpose also has all its screenings at no_hit.
+// It returns nil when the case was not closed. Otherwise, pass the closure to TrackCaseClosure after the commit.
 func (usecase *CaseUseCase) CloseCaseIfScreeningsAllNoHit(
 	ctx context.Context,
 	tx repositories.Transaction,
 	userId string,
 	caseId string,
-) error {
+) (*models.CaseClosure, error) {
 	// The last screenings of a case can end concurrently: the lock makes the second transaction see the first one's.
 	if err := usecase.repository.LockCaseById(ctx, tx, caseId); err != nil {
-		return errors.Wrap(err, "could not lock case")
+		return nil, errors.Wrap(err, "could not lock case")
 	}
 	c, err := usecase.repository.GetCaseById(ctx, tx, caseId)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if c.Status == models.CaseClosed {
-		return nil
+		return nil, nil
 	}
 
 	allNoHit, err := usecase.repository.AreContinuousScreeningsOfCaseAllNoHit(ctx, tx, c.OrganizationId, caseId)
 	if err != nil {
-		return errors.Wrap(err, "could not read the screening statuses of the case")
+		return nil, errors.Wrap(err, "could not read the screening statuses of the case")
 	}
 	if !allNoHit {
-		return nil
+		return nil, nil
 	}
 
-	closure := models.UpdateCaseAttributes{
+	update := models.UpdateCaseAttributes{
 		Id:      caseId,
 		Status:  models.CaseClosed,
 		Outcome: models.CaseFalsePositive,
 	}
-	isFirstCaseClosed, err := usecase.applyCaseUpdate(ctx, tx, userId, closure, c)
+	isFirstCaseClosed, err := usecase.applyCaseUpdate(ctx, tx, userId, update, c)
 	if err != nil {
-		return errors.Wrap(err, "could not close case as false positive")
+		return nil, errors.Wrap(err, "could not close case as false positive")
 	}
-	// Sent before the commit, to keep the callers simple: at worst an event is sent for a closure that was rolled back.
-	trackCaseUpdatedEvents(ctx, caseId, closure, isFirstCaseClosed)
-	return nil
+	return &models.CaseClosure{CaseId: caseId, IsFirstCaseClosed: isFirstCaseClosed}, nil
+}
+
+// TrackCaseClosure sends the analytics of a closure, which must be committed: they cannot be rolled back.
+func (usecase *CaseUseCase) TrackCaseClosure(ctx context.Context, closure models.CaseClosure) {
+	trackCaseUpdatedEvents(ctx, closure.CaseId,
+		models.UpdateCaseAttributes{Status: models.CaseClosed}, closure.IsFirstCaseClosed)
 }
 
 func (usecase *CaseUseCase) Snooze(ctx context.Context, req models.CaseSnoozeRequest) error {
