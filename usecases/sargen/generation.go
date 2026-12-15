@@ -96,7 +96,7 @@ type AiAccessChecker interface {
 type caseReviewAiAccess interface {
 	HasAiCaseReviewEnabled(ctx context.Context, orgId uuid.UUID) (bool, error)
 	// CheckSarGenerationConfigured refuses (ForbiddenError, code sar_ai_unavailable) when
-	// the server AI configuration (provider, models) cannot run a generation.
+	// the server AI configuration (provider, models, prompts) cannot run a generation.
 	CheckSarGenerationConfigured() error
 }
 

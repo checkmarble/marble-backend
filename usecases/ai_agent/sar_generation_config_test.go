@@ -72,8 +72,10 @@ func TestCheckSarGenerationConfigured_MissingPrompts(t *testing.T) {
 			uc := &AiAgentUsecase{aiAgentModelConfig: cfg, promptsFS: fsys}
 			uc.config.MainAgentProviderType = infra.AIAgentProviderTypeOpenAI
 			err := uc.CheckSarGenerationConfigured()
-			require.ErrorIs(t, err, models.BadParameterError)
-			require.Contains(t, err.Error(), "declaration generation prompts missing")
+			require.ErrorIs(t, err, models.ForbiddenError)
+			var sarErr *models.SarError
+			require.ErrorAs(t, err, &sarErr)
+			require.Equal(t, models.SarCodeAiUnavailable, sarErr.Code)
 		})
 	}
 }
