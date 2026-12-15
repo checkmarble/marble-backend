@@ -282,6 +282,21 @@ func (repo *MarbleDbRepository) GetCaseByIdForUpdate(ctx context.Context, exec E
 	return c.GetMetadata(), err
 }
 
+// LockCaseById locks the case until the transaction ends. Unlike GetCaseByIdForUpdate, it does not conflict with
+// the foreign key locks that inserts of case events take, so concurrent transactions that already wrote events on the
+// case wait for each other here instead of deadlocking.
+func (repo *MarbleDbRepository) LockCaseById(ctx context.Context, exec Executor, caseId string) error {
+	if err := validateMarbleDbExecutor(exec); err != nil {
+		return err
+	}
+
+	return ExecBuilder(ctx, exec, NewQueryBuilder().
+		Select("id").
+		From(dbmodels.TABLE_CASES).
+		Where(squirrel.Eq{"id": caseId}).
+		Suffix("FOR NO KEY UPDATE"))
+}
+
 func (repo *MarbleDbRepository) GetCaseReferents(ctx context.Context, exec Executor, caseIds []string) ([]models.CaseReferents, error) {
 	if err := validateMarbleDbExecutor(exec); err != nil {
 		return nil, err

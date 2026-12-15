@@ -40,6 +40,7 @@ type CaseUseCaseRepository interface {
 		caseIds []uuid.UUID) ([]models.ContinuousScreeningWithMatches, error)
 	GetCaseById(ctx context.Context, exec repositories.Executor, caseId string) (models.Case, error)
 	GetCaseByIdForUpdate(ctx context.Context, exec repositories.Executor, caseId string) (models.CaseMetadata, error)
+	LockCaseById(ctx context.Context, exec repositories.Executor, caseId string) error
 	GetCaseMetadataById(ctx context.Context, exec repositories.Executor, caseId string) (models.CaseMetadata, error)
 	CreateCase(ctx context.Context, exec repositories.Executor,
 		createCaseAttributes models.CreateCaseAttributes, newCaseId string) error
@@ -110,6 +111,7 @@ type CaseUseCaseRepository interface {
 		orgId uuid.UUID,
 		caseId string,
 	) ([]models.ContinuousScreeningWithMatches, error)
+	AreContinuousScreeningsOfCaseAllNoHit(ctx context.Context, exec repositories.Executor, orgId uuid.UUID, caseId string) (bool, error)
 	ListContinuousScreeningsByIds(ctx context.Context, exec repositories.Executor, ids []uuid.UUID) ([]models.ContinuousScreening, error)
 	ListContinuousScreeningMatchCommentsByMatchIds(
 		ctx context.Context,
@@ -798,8 +800,7 @@ func (usecase *CaseUseCase) UpdateCase(
 	userId string,
 	updateCaseAttributes models.UpdateCaseAttributes,
 ) (models.Case, error) {
-	updateDone := false
-	isFirstCaseClosed := false
+	trackUpdate := func() {}
 
 	updatedCase, err := executor_factory.TransactionReturnValue(ctx, usecase.transactionFactory, func(
 		tx repositories.Transaction,
@@ -844,103 +845,157 @@ func (usecase *CaseUseCase) UpdateCase(
 				fmt.Sprintf("invalid case status transition from %s to %s", c.Status, updateCaseAttributes.Status))
 		}
 
-		if updateCaseAttributes.Outcome != "" {
-			if !slices.Contains(models.ValidCaseOutcomes, updateCaseAttributes.Outcome) {
-				return c, errors.Wrap(models.BadParameterError,
-					fmt.Sprintf("invalid case outcome '%s'", updateCaseAttributes.Outcome))
-			}
-
-			featureAccess, err := usecase.featureAccessReader.GetOrganizationFeatureAccess(ctx, c.OrganizationId, nil)
-			if err != nil {
-				return models.Case{}, err
-			}
-
-			if featureAccess.UserScoring.IsAllowed() {
-				decisions, err := usecase.decisionRepository.DecisionsByCaseId(ctx, tx, c.OrganizationId, c.Id)
-				if err != nil {
-					return models.Case{}, err
-				}
-
-				if err := usecase.scoringScoreUsecase.EnqueueComputationForDecisions(ctx, tx, c.OrganizationId, decisions); err != nil {
-					utils.LoggerFromContext(ctx).ErrorContext(ctx,
-						"could not trigger score computation job",
-						"error", err.Error())
-				}
-
-				entities, err := usecase.repository.ListCaseManualEntities(ctx, tx, c.OrganizationId, c.Id)
-				if err != nil {
-					return models.Case{}, err
-				}
-				refs := pure_utils.Map(entities, func(entity models.CaseManualEntity) models.CaseEntityRef {
-					return entity.CaseEntityRef
-				})
-				if err := usecase.scoringScoreUsecase.EnqueueComputationForCaseEntities(ctx, tx, c.OrganizationId, refs); err != nil {
-					utils.LoggerFromContext(ctx).ErrorContext(ctx,
-						"could not trigger score computation job",
-						"error", err.Error(),
-					)
-				}
-			}
-		}
-
-		err = usecase.repository.UpdateCase(ctx, tx, updateCaseAttributes)
+		trackUpdate, err = usecase.applyCaseUpdate(ctx, tx, userId, updateCaseAttributes, c)
 		if err != nil {
 			return models.Case{}, err
 		}
-
-		switch updateCaseAttributes.Status {
-		case "":
-			if err := usecase.PerformCaseActionSideEffects(ctx, tx, c); err != nil {
-				return models.Case{}, err
-			}
-		default:
-			if err := usecase.performCaseActionSideEffectsWithoutStatusChange(ctx, tx, c); err != nil {
-				return models.Case{}, err
-			}
-
-			if updateCaseAttributes.Status == models.CaseClosed {
-				if err := usecase.triggerAutoAssignment(ctx, tx,
-					c.OrganizationId, c.InboxId); err != nil {
-					return models.Case{}, errors.Wrap(err, "could not trigger auto-assignment")
-				}
-			}
-		}
-
-		if err := usecase.updateCaseCreateEvents(ctx, tx, updateCaseAttributes, c, userId); err != nil {
-			return models.Case{}, err
-		}
-
-		updatedCase, err := usecase.getCaseWithDetails(ctx, tx, updateCaseAttributes.Id)
-		if err != nil {
-			return models.Case{}, err
-		}
-
-		err = usecase.webhookEventsUsecase.CreateWebhookEvent(ctx, tx, models.WebhookEventCreate{
-			OrganizationId: updatedCase.OrganizationId,
-			EventContent:   models.NewWebhookEventCaseUpdated(updatedCase),
-		})
-		if err != nil {
-			return models.Case{}, err
-		}
-
-		updateDone = true
-		if updateCaseAttributes.Status == models.CaseClosed && c.Status != models.CaseClosed {
-			isFirstCaseClosed, err = usecase.recordFirstCaseClosed(ctx, tx, c.OrganizationId)
-			if err != nil {
-				return models.Case{}, err
-			}
-		}
-		return updatedCase, nil
+		return usecase.getCaseWithDetails(ctx, tx, updateCaseAttributes.Id)
 	})
 	if err != nil {
 		return models.Case{}, err
 	}
 
-	if updateDone {
-		trackCaseUpdatedEvents(ctx, updatedCase.Id, updateCaseAttributes, isFirstCaseClosed)
-	}
+	trackUpdate()
 
 	return updatedCase, nil
+}
+
+// applyCaseUpdate writes an update of c and everything that follows from it. The caller has checked that the update is
+// allowed. The returned function sends the analytics events of the update, call it once the transaction is committed.
+func (usecase *CaseUseCase) applyCaseUpdate(
+	ctx context.Context,
+	tx repositories.Transaction,
+	userId string,
+	updateCaseAttributes models.UpdateCaseAttributes,
+	c models.Case,
+) (func(), error) {
+	if updateCaseAttributes.Outcome != "" {
+		if !slices.Contains(models.ValidCaseOutcomes, updateCaseAttributes.Outcome) {
+			return nil, errors.Wrap(models.BadParameterError,
+				fmt.Sprintf("invalid case outcome '%s'", updateCaseAttributes.Outcome))
+		}
+
+		featureAccess, err := usecase.featureAccessReader.GetOrganizationFeatureAccess(ctx, c.OrganizationId, nil)
+		if err != nil {
+			return nil, err
+		}
+
+		if featureAccess.UserScoring.IsAllowed() {
+			decisions, err := usecase.decisionRepository.DecisionsByCaseId(ctx, tx, c.OrganizationId, c.Id)
+			if err != nil {
+				return nil, err
+			}
+
+			if err := usecase.scoringScoreUsecase.EnqueueComputationForDecisions(ctx, tx, c.OrganizationId, decisions); err != nil {
+				utils.LoggerFromContext(ctx).ErrorContext(ctx,
+					"could not trigger score computation job",
+					"error", err.Error())
+			}
+
+			entities, err := usecase.repository.ListCaseManualEntities(ctx, tx, c.OrganizationId, c.Id)
+			if err != nil {
+				return nil, err
+			}
+			refs := pure_utils.Map(entities, func(entity models.CaseManualEntity) models.CaseEntityRef {
+				return entity.CaseEntityRef
+			})
+			if err := usecase.scoringScoreUsecase.EnqueueComputationForCaseEntities(ctx, tx, c.OrganizationId, refs); err != nil {
+				utils.LoggerFromContext(ctx).ErrorContext(ctx,
+					"could not trigger score computation job",
+					"error", err.Error(),
+				)
+			}
+		}
+	}
+
+	if err := usecase.repository.UpdateCase(ctx, tx, updateCaseAttributes); err != nil {
+		return nil, err
+	}
+
+	switch updateCaseAttributes.Status {
+	case "":
+		if err := usecase.PerformCaseActionSideEffects(ctx, tx, c); err != nil {
+			return nil, err
+		}
+	default:
+		if err := usecase.performCaseActionSideEffectsWithoutStatusChange(ctx, tx, c); err != nil {
+			return nil, err
+		}
+
+		if updateCaseAttributes.Status == models.CaseClosed {
+			if err := usecase.triggerAutoAssignment(ctx, tx,
+				c.OrganizationId, c.InboxId); err != nil {
+				return nil, errors.Wrap(err, "could not trigger auto-assignment")
+			}
+		}
+	}
+
+	if err := usecase.updateCaseCreateEvents(ctx, tx, updateCaseAttributes, c, userId); err != nil {
+		return nil, err
+	}
+
+	// The webhook only holds the case itself, not its screenings, decisions, events or files.
+	updatedCase, err := usecase.repository.GetCaseById(ctx, tx, updateCaseAttributes.Id)
+	if err != nil {
+		return nil, err
+	}
+
+	err = usecase.webhookEventsUsecase.CreateWebhookEvent(ctx, tx, models.WebhookEventCreate{
+		OrganizationId: updatedCase.OrganizationId,
+		EventContent:   models.NewWebhookEventCaseUpdated(updatedCase),
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	isFirstCaseClosed := false
+	if updateCaseAttributes.Status == models.CaseClosed && c.Status != models.CaseClosed {
+		isFirstCaseClosed, err = usecase.recordFirstCaseClosed(ctx, tx, c.OrganizationId)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	return func() { trackCaseUpdatedEvents(ctx, c.Id, updateCaseAttributes, isFirstCaseClosed) }, nil
+}
+
+// CloseCaseIfScreeningsAllNoHit closes a continuous screening case as a false positive when all its screenings ended at
+// no_hit. Call it in the transaction that ends a screening at no_hit, once the caller may act on the case, and not when
+// reading a case: a case that was reopened on purpose also has all its screenings at no_hit.
+//
+// The returned function sends the analytics events of the closure, call it once the transaction is committed.
+func (usecase *CaseUseCase) CloseCaseIfScreeningsAllNoHit(
+	ctx context.Context,
+	tx repositories.Transaction,
+	userId string,
+	caseId string,
+) (func(), error) {
+	// The last screenings of a case can end concurrently: the lock makes the second transaction see the first one's.
+	if err := usecase.repository.LockCaseById(ctx, tx, caseId); err != nil {
+		return nil, errors.Wrap(err, "could not lock case")
+	}
+	c, err := usecase.repository.GetCaseById(ctx, tx, caseId)
+	if err != nil {
+		return nil, err
+	}
+	if c.Status == models.CaseClosed {
+		return func() {}, nil
+	}
+
+	allNoHit, err := usecase.repository.AreContinuousScreeningsOfCaseAllNoHit(ctx, tx, c.OrganizationId, caseId)
+	if err != nil {
+		return nil, errors.Wrap(err, "could not read the screening statuses of the case")
+	}
+	if !allNoHit {
+		return func() {}, nil
+	}
+
+	trackUpdate, err := usecase.applyCaseUpdate(ctx, tx, userId, models.UpdateCaseAttributes{
+		Id:      caseId,
+		Status:  models.CaseClosed,
+		Outcome: models.CaseFalsePositive,
+	}, c)
+	return trackUpdate, errors.Wrap(err, "could not close case as false positive")
 }
 
 func (usecase *CaseUseCase) Snooze(ctx context.Context, req models.CaseSnoozeRequest) error {
