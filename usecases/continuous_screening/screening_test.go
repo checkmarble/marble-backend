@@ -1236,6 +1236,8 @@ func (suite *ScreeningTestSuite) TestDismissContinuousScreening_NoHitChangesOthe
 			attrs.PreviousValue != nil && *attrs.PreviousValue ==
 			models.ScreeningStatusInReview.String()
 	})).Return(models.CaseEvent{}, nil)
+	suite.caseEditor.On("CloseCaseIfScreeningsAllNoHit", mock.Anything, mock.Anything,
+		string(suite.userId), suite.caseId.String()).Return(func() {}, nil)
 	suite.repository.On("GetContinuousScreeningWithMatchesById", mock.Anything, mock.Anything,
 		suite.screeningId).Return(expectedResult, nil).Once()
 
@@ -1302,6 +1304,9 @@ func (suite *ScreeningTestSuite) TestDismissContinuousScreening_ConfirmedHit_NoU
 	})).Return(models.CaseEvent{}, nil)
 	suite.repository.On("GetContinuousScreeningWithMatchesById", mock.Anything, mock.Anything,
 		suite.screeningId).Return(continuousScreeningWithMatches, nil).Once()
+
+	suite.caseEditor.On("CloseCaseIfScreeningsAllNoHit", mock.Anything, mock.Anything,
+		string(suite.userId), suite.caseId.String()).Return(func() {}, nil)
 
 	// Execute
 	uc := suite.makeUsecase()

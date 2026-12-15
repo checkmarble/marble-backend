@@ -419,6 +419,28 @@ func (repo *MarbleDbRepository) ListContinuousScreeningsWithMatchesByCaseId(
 	return SqlToListOfModels(ctx, exec, query, dbmodels.AdaptContinuousScreeningWithMatches)
 }
 
+// AreContinuousScreeningsOfCaseAllNoHit tells whether no screening of the case is in another status than no_hit.
+func (repo *MarbleDbRepository) AreContinuousScreeningsOfCaseAllNoHit(
+	ctx context.Context,
+	exec Executor,
+	orgId uuid.UUID,
+	caseId string,
+) (bool, error) {
+	if err := validateMarbleDbExecutor(exec); err != nil {
+		return false, err
+	}
+
+	query := NewQueryBuilder().
+		Select("1").
+		Prefix("SELECT NOT EXISTS (").
+		From(dbmodels.TABLE_CONTINUOUS_SCREENINGS).
+		Where(squirrel.Eq{"org_id": orgId, "case_id": caseId}).
+		Where(squirrel.NotEq{"status": models.ScreeningStatusNoHit.String()}).
+		Suffix(")")
+
+	return SqlToRow(ctx, exec, query, pgx.RowTo[bool])
+}
+
 func (repo *MarbleDbRepository) ListContinuousScreeningsByIds(ctx context.Context, exec Executor, ids []uuid.UUID) ([]models.ContinuousScreening, error) {
 	if err := validateMarbleDbExecutor(exec); err != nil {
 		return nil, err
