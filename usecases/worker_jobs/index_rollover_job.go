@@ -24,8 +24,7 @@ const (
 )
 
 func NewIndexDeletionPeriodicJob(orgId uuid.UUID) *river.PeriodicJob {
-	return NewPeriodicJob(
-		river.PeriodicInterval(INDEX_DELETION_WORKER_INTERVAL),
+	return NewOrgPeriodicJob(orgId, models.IndexDeletionArgs{}.Kind(), INDEX_DELETION_WORKER_INTERVAL,
 		func() (river.JobArgs, *river.InsertOpts) {
 			return models.IndexDeletionArgs{
 				OrgId: orgId,

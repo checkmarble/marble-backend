@@ -21,8 +21,7 @@ type initialScoringRepository interface {
 }
 
 func NewInitialInsertionJob(orgId uuid.UUID, interval time.Duration) *river.PeriodicJob {
-	return worker_jobs.NewPeriodicJob(
-		river.PeriodicInterval(interval),
+	return worker_jobs.NewOrgPeriodicJob(orgId, models.ScoringInitialInsertionArgs{}.Kind(), interval,
 		func() (river.JobArgs, *river.InsertOpts) {
 			return models.ScoringInitialInsertionArgs{
 					OrgId: orgId,

@@ -68,8 +68,7 @@ type RulesRepository interface {
 }
 
 func NewTestRunSummaryPeriodicJob(orgId uuid.UUID) *river.PeriodicJob {
-	return NewPeriodicJob(
-		river.PeriodicInterval(TEST_RUN_SUMMARY_WORKER_INTERVAL),
+	return NewOrgPeriodicJob(orgId, models.TestRunSummaryArgs{}.Kind(), TEST_RUN_SUMMARY_WORKER_INTERVAL,
 		func() (river.JobArgs, *river.InsertOpts) {
 			return models.TestRunSummaryArgs{
 				OrgId: orgId,

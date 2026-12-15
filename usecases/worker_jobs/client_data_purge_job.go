@@ -18,8 +18,7 @@ const (
 )
 
 func NewClientDataPurgeJob(orgId uuid.UUID) *river.PeriodicJob {
-	return NewPeriodicJob(
-		river.PeriodicInterval(CLIENT_DATA_PURGE_INTERVAL),
+	return NewOrgPeriodicJob(orgId, models.ClientDataPurgeArgs{}.Kind(), CLIENT_DATA_PURGE_INTERVAL,
 		func() (river.JobArgs, *river.InsertOpts) {
 			return models.ClientDataPurgeArgs{OrgId: orgId},
 				&river.InsertOpts{
