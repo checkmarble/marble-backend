@@ -285,7 +285,7 @@ type caseEditor interface {
 		fromEndUser bool,
 	) (models.Case, error)
 	PerformCaseActionSideEffects(ctx context.Context, tx repositories.Transaction, caseModel models.Case) error
-	CloseCaseIfScreeningsAllNoHit(ctx context.Context, tx repositories.Transaction, userId, caseId string) (func(), error)
+	CloseCaseIfScreeningsAllNoHit(ctx context.Context, tx repositories.Transaction, userId, caseId string) error
 }
 
 type webhookEventsUsecase interface {
