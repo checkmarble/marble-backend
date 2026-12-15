@@ -11,6 +11,8 @@ import (
 )
 
 // BigQuery rejects streaming inserts over 10 MB or 50,000 rows per request, and recommends batches of about 500 rows.
+// The metrics collection job also sizes its requests from it, so that one request is one insert: raising it makes these
+// requests larger, while the ingestion endpoint has a short timeout.
 const METRICS_INSERT_BATCH_SIZE = 500
 
 type MetricsIngestionRepository struct {

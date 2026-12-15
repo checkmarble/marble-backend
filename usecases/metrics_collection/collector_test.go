@@ -322,9 +322,8 @@ func TestCollectors_CollectMetrics_CaughtUp(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, res.Progress, 1)
 	assert.Equal(t, models.MetricsCounterProgress{
-		CollectorName:  "decisions",
-		From:           from,
-		CompletedUntil: metricsTestNow,
+		CollectorName: "decisions",
+		From:          from,
 		Periods: []models.MetricsCounterPeriod{
 			{To: metricsTestAt(9, 0), Metrics: metricsTestValue},
 			{To: metricsTestAt(10, 0), Metrics: metricsTestValue},
@@ -361,7 +360,7 @@ func TestCollectors_CollectMetrics_CounterTimeoutMidBacklog(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, res.Progress, 1)
 	progress := res.Progress[0]
-	assert.Equal(t, p2To, progress.CompletedUntil)
+	assert.Equal(t, p2To, progress.CompletedUntil())
 	assert.ErrorIs(t, progress.Err, context.DeadlineExceeded)
 	require.Len(t, progress.Periods, 2, "the interrupted period is discarded")
 	assert.Equal(t, p2To, progress.Periods[1].To)
@@ -395,10 +394,10 @@ func TestCollectors_CollectMetrics_CounterErrorStopsOnlyThatCollector(t *testing
 	require.Len(t, res.Progress, 2)
 	a, b := res.Progress[0], res.Progress[1]
 	assert.Equal(t, "a", a.CollectorName)
-	assert.Equal(t, p1To, a.CompletedUntil)
+	assert.Equal(t, p1To, a.CompletedUntil())
 	assert.ErrorIs(t, a.Err, metricsTestBoom)
 	assert.Equal(t, "b", b.CollectorName)
-	assert.Equal(t, metricsTestNow, b.CompletedUntil)
+	assert.Equal(t, metricsTestNow, b.CompletedUntil())
 	assert.NoError(t, b.Err)
 	failing.AssertNumberOfCalls(t, "Collect", 2)
 	healthy.AssertNumberOfCalls(t, "Collect", 3)
@@ -424,7 +423,7 @@ func TestCollectors_CollectMetrics_BudgetAlreadyExhausted(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, res.Progress, 1)
 	progress := res.Progress[0]
-	assert.Equal(t, from, progress.CompletedUntil)
+	assert.Equal(t, from, progress.CompletedUntil())
 	assert.ErrorIs(t, progress.Err, context.DeadlineExceeded)
 	counter.AssertNotCalled(t, "Collect", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 }
@@ -455,9 +454,9 @@ func TestCollectors_CollectMetrics_BudgetCapsCounters(t *testing.T) {
 	assert.Less(t, elapsed, time.Second)
 	require.Len(t, res.Progress, 2)
 	assert.ErrorIs(t, res.Progress[0].Err, context.DeadlineExceeded)
-	assert.Equal(t, from, res.Progress[0].CompletedUntil)
+	assert.Equal(t, from, res.Progress[0].CompletedUntil())
 	assert.ErrorContains(t, res.Progress[1].Err, "metrics collection budget exhausted")
-	assert.Equal(t, from, res.Progress[1].CompletedUntil)
+	assert.Equal(t, from, res.Progress[1].CompletedUntil())
 	second.AssertNotCalled(t, "Collect", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 }
 
@@ -532,7 +531,7 @@ func TestCollectors_CollectMetrics_GaugeFailureDoesNotStopCounters(t *testing.T)
 
 			require.NoError(t, err)
 			require.Len(t, res.Progress, 1)
-			assert.Equal(t, metricsTestNow, res.Progress[0].CompletedUntil)
+			assert.Equal(t, metricsTestNow, res.Progress[0].CompletedUntil())
 			assert.NoError(t, res.Progress[0].Err)
 			counter.AssertNumberOfCalls(t, "Collect", 2)
 		})
@@ -563,7 +562,7 @@ func TestCollectors_CollectMetrics_BacklogOfNDaysFullyProcessedInOneRun(t *testi
 	require.NoError(t, err)
 	require.Len(t, res.Progress, 1)
 	progress := res.Progress[0]
-	assert.Equal(t, now, progress.CompletedUntil)
+	assert.Equal(t, now, progress.CompletedUntil())
 	assert.NoError(t, progress.Err)
 	counter.AssertNumberOfCalls(t, "Collect", days)
 }
@@ -593,7 +592,7 @@ func TestCollectors_CollectMetrics_NoWorkWhenFromNotBeforeNow(t *testing.T) {
 
 			require.NoError(t, err)
 			require.Len(t, res.Progress, 1)
-			assert.Equal(t, tt.from, res.Progress[0].CompletedUntil)
+			assert.Equal(t, tt.from, res.Progress[0].CompletedUntil())
 			assert.NoError(t, res.Progress[0].Err)
 			counter.AssertNotCalled(t, "Collect", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 		})
@@ -627,8 +626,8 @@ func TestCollectors_CollectMetrics_RunsOldestWatermarkFirst(t *testing.T) {
 	require.Len(t, res.Progress, 2)
 	assert.Equal(t, "b", res.Progress[0].CollectorName)
 	assert.Equal(t, "a", res.Progress[1].CollectorName)
-	assert.Equal(t, metricsTestNow, res.Progress[0].CompletedUntil)
-	assert.Equal(t, metricsTestNow, res.Progress[1].CompletedUntil)
+	assert.Equal(t, metricsTestNow, res.Progress[0].CompletedUntil())
+	assert.Equal(t, metricsTestNow, res.Progress[1].CompletedUntil())
 }
 
 func TestCollectors_CollectMetrics_SkipsCounterMissingFromRequest(t *testing.T) {
@@ -748,10 +747,10 @@ func TestCollectors_CollectMetrics_CollectorTimeoutDoesNotStopLaterCollectors(t 
 	require.Len(t, res.Progress, 2)
 	pa, pb := res.Progress[0], res.Progress[1]
 	assert.Equal(t, "a", pa.CollectorName)
-	assert.Equal(t, aP1To, pa.CompletedUntil)
+	assert.Equal(t, aP1To, pa.CompletedUntil())
 	assert.ErrorIs(t, pa.Err, context.DeadlineExceeded)
 	assert.Equal(t, "b", pb.CollectorName)
-	assert.Equal(t, metricsTestNow, pb.CompletedUntil)
+	assert.Equal(t, metricsTestNow, pb.CompletedUntil())
 	assert.NoError(t, pb.Err)
 	a.AssertNumberOfCalls(t, "Collect", 2)
 	b.AssertNumberOfCalls(t, "Collect", 2)

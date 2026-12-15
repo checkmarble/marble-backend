@@ -56,15 +56,23 @@ type metricsWorkerHarness struct {
 	requests *atomic.Int32
 }
 
-// newMetricsWorkerHarness builds a worker whose ingestion endpoint is a local test server answering
-// with the given status, and whose clock is pinned to metricsTestNow.
+// newMetricsWorkerHarness builds a worker whose ingestion endpoint always answers with the given status.
 func newMetricsWorkerHarness(t *testing.T, ingestionStatus int) metricsWorkerHarness {
+	t.Helper()
+	return newMetricsWorkerHarnessWithHandler(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(ingestionStatus)
+	})
+}
+
+// newMetricsWorkerHarnessWithHandler builds a worker whose ingestion endpoint is a local test server using the given
+// handler, and whose clock is pinned to metricsTestNow.
+func newMetricsWorkerHarnessWithHandler(t *testing.T, ingestion http.HandlerFunc) metricsWorkerHarness {
 	t.Helper()
 
 	requests := &atomic.Int32{}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
-		w.WriteHeader(ingestionStatus)
+		ingestion(w, r)
 	}))
 	t.Cleanup(server.Close)
 
@@ -152,10 +160,9 @@ func metricsTestPeriod(to time.Time, n int) models.MetricsCounterPeriod {
 
 func metricsTestProgress(name string, from time.Time, periods ...models.MetricsCounterPeriod) models.MetricsCounterProgress {
 	return models.MetricsCounterProgress{
-		CollectorName:  name,
-		From:           from,
-		CompletedUntil: periods[len(periods)-1].To,
-		Periods:        periods,
+		CollectorName: name,
+		From:          from,
+		Periods:       periods,
 	}
 }
 
@@ -176,7 +183,6 @@ func newMetricsBacklogHarness(t *testing.T) *metricsBacklogHarness {
 	t.Helper()
 
 	h := &metricsBacklogHarness{
-		metricsWorkerHarness: newMetricsWorkerHarness(t, http.StatusOK),
 		watermarks: map[models.WatermarkType]*models.Watermark{
 			models.WatermarkTypeMetrics: watermarkAt(metricsTestLegacy),
 			metricsTestWatermarkA:       watermarkAt(metricsTestLegacy),
@@ -185,22 +191,19 @@ func newMetricsBacklogHarness(t *testing.T) *metricsBacklogHarness {
 		refuse: func([]string) bool { return false },
 	}
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	h.metricsWorkerHarness = newMetricsWorkerHarnessWithHandler(t, func(w http.ResponseWriter, r *http.Request) {
 		var body dto.MetricsCollectionDto
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		h.requests.Add(1)
-		names := pure_utils.Map(body.Metrics, func(m dto.MetricDataDto) string { return m.Name })
+		names := metricNames(dto.AdaptMetricsCollection(body).Metrics)
 		if h.refuse(names) {
 			w.WriteHeader(http.StatusRequestTimeout)
 			return
 		}
 		h.accepted = append(h.accepted, names)
-	}))
-	t.Cleanup(server.Close)
-	h.worker.config.MetricsIngestionURL = server.URL
+	})
 
 	for wmType, watermark := range h.watermarks {
 		h.repo.On("GetWatermark", mock.Anything, mock.Anything, mock.Anything, wmType).Return(watermark, nil)
@@ -490,7 +493,7 @@ func TestMetricCollectionWorker_NoProgressSavesFallbackValue(t *testing.T) {
 	h.expectGetWatermark(metricsTestWatermarkA, nil, nil)
 	h.expectGetWatermark(metricsTestWatermarkB, nil, nil)
 
-	// Collector A completed no period: its CompletedUntil stays at its fallback value.
+	// Collector A completed no period: it stays at its fallback value.
 	// Collector B has no progress at all: it also keeps its fallback value.
 	h.expectSave(metricsTestWatermarkA, metricsTestFallback, nil)
 	h.expectSave(metricsTestWatermarkB, metricsTestFallback, nil)
@@ -499,7 +502,7 @@ func TestMetricCollectionWorker_NoProgressSavesFallbackValue(t *testing.T) {
 	var req models.MetricsCollectionRequest
 	h.captureRequest(models.MetricsCollectionResult{
 		Progress: []models.MetricsCounterProgress{
-			{CollectorName: "A", From: metricsTestFallback, CompletedUntil: metricsTestFallback},
+			{CollectorName: "A", From: metricsTestFallback},
 		},
 	}, &req)
 
