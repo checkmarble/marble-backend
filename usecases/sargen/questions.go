@@ -358,7 +358,8 @@ func (uc *Usecase) chooseRemoval(ctx context.Context, q core.Question, opt core.
 }
 
 // dismissQuestionsOfItem settles the open questions and findings (every kind,
-// blocking ones included) that have a path inside the removed item. One whose
+// blocking ones included) that have a path inside the removed item, or an option
+// that writes a reference to it. One whose
 // paths are all inside it has nothing left to answer: it is closed (dismissed).
 // One with only some of its paths inside keeps the others: the old row is closed
 // (replaced) and a new open one carries the paths that are left and the options
@@ -384,16 +385,16 @@ func (uc *Usecase) dismissQuestionsOfItem(ctx context.Context, tx repositories.T
 				kept = append(kept, p)
 			}
 		}
-		if !inside {
-			continue
-		}
-		if len(kept) == 0 {
+		if inside && len(kept) == 0 {
 			dismissed = append(dismissed, oq.Id)
 			continue
 		}
 		q, err := questionFromModel(oq)
 		if err != nil {
 			return err
+		}
+		if !inside && !slices.ContainsFunc(q.Options, func(o core.QuestionOption) bool { return optionRefersTo(o, item) }) {
+			continue
 		}
 		var keptPaths []core.Path
 		for _, p := range kept {
@@ -428,14 +429,14 @@ func (uc *Usecase) dismissQuestionsOfItem(ctx context.Context, tx repositories.T
 
 // optionsWithoutItem prunes the options of a question once an item is gone: the
 // fills and clears inside the item are dropped, an option that wrote only there
-// (or removed that item) disappears, and the options that write nothing (leave
-// as it is) stay only when a writing option stays.
+// (or removed that item, or writes a reference to it) disappears, and the options
+// that write nothing (leave as it is) stay only when a writing option stays.
 func optionsWithoutItem(opts []core.QuestionOption, item core.Path) []core.QuestionOption {
 	var out []core.QuestionOption
 	writes := false
 	for _, o := range opts {
 		wrote := len(o.Fills) > 0 || len(o.Clear) > 0 || o.RemoveItem != ""
-		if o.RemoveItem != "" && o.RemoveItem.HasPrefix(item) {
+		if (o.RemoveItem != "" && o.RemoveItem.HasPrefix(item)) || optionRefersTo(o, item) {
 			continue
 		}
 		var fills []core.Fill
@@ -461,6 +462,14 @@ func optionsWithoutItem(opts []core.QuestionOption, item core.Path) []core.Quest
 		return nil
 	}
 	return out
+}
+
+// optionRefersTo reports whether an option writes, outside item, a reference to
+// item or to something inside it (the value of a reference is a path).
+func optionRefersTo(o core.QuestionOption, item core.Path) bool {
+	return slices.ContainsFunc(o.Fills, func(f core.Fill) bool {
+		return !f.Path.HasPrefix(item) && core.Path(f.Value).HasPrefix(item)
+	})
 }
 
 // questionRemovesItem reports whether an option of q removes an item.
@@ -619,6 +628,61 @@ func (uc *Usecase) resolveAnsweredQuestions(ctx context.Context, tx repositories
 			}
 		}
 		if fields > 0 && touched && all {
+			ids = append(ids, q.Id)
+		}
+	}
+	return uc.generation.CloseSarQuestions(ctx, tx, ids, models.SarQuestionStatusResolved, actorId(ctx))
+}
+
+// documentQuestions lists what the format asks about the document as it is
+// (core.DocumentQuestioner); nil for a format that asks nothing.
+func documentQuestions(format core.Format, doc *core.Document) []core.QuestionDraft {
+	if dq, ok := format.(core.DocumentQuestioner); ok {
+		return dq.DocumentQuestions(doc)
+	}
+	return nil
+}
+
+// resolveMootQuestions closes (resolved) the open questions of the format that
+// an edit left without object: the document raised them before the edit (before)
+// and no longer does (after), whatever the analyst changed to get there. A
+// blocking one would otherwise keep the export closed with nothing left to
+// answer. A question is matched by its paths, which must cover those of the
+// draft; it stays while a draft still raised is about one of its paths. Only the
+// questions of the backend are concerned (no task), and the blocking findings,
+// which stand for a question the review replaced.
+func (uc *Usecase) resolveMootQuestions(ctx context.Context, tx repositories.Transaction,
+	declarationId uuid.UUID, before, after []core.QuestionDraft,
+) error {
+	raised := map[string]bool{}
+	for _, d := range after {
+		for _, p := range d.Paths {
+			raised[string(p)] = true
+		}
+	}
+	gone := slices.DeleteFunc(slices.Clone(before), func(d core.QuestionDraft) bool {
+		return slices.ContainsFunc(d.Paths, func(p core.Path) bool { return raised[string(p)] })
+	})
+	if len(gone) == 0 {
+		return nil
+	}
+	open, err := uc.generation.ListSarQuestions(ctx, tx, declarationId, models.SarQuestionStatusOpen)
+	if err != nil {
+		return err
+	}
+	var ids []uuid.UUID
+	for _, q := range open {
+		fromBackend := q.Kind == models.SarQuestionKindQuestion && q.TaskId == nil
+		standsForOne := q.Kind == models.SarQuestionKindReviewFinding && q.Severity == models.SarQuestionSeverityBlocking
+		if !fromBackend && !standsForOne {
+			continue
+		}
+		if slices.ContainsFunc(q.Paths, func(p string) bool { return raised[p] }) {
+			continue
+		}
+		if slices.ContainsFunc(gone, func(d core.QuestionDraft) bool {
+			return !slices.ContainsFunc(d.Paths, func(p core.Path) bool { return !slices.Contains(q.Paths, string(p)) })
+		}) {
 			ids = append(ids, q.Id)
 		}
 	}
