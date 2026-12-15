@@ -110,6 +110,8 @@ func (w MetricCollectionWorker) Work(ctx context.Context, job *river.Job[models.
 	logger := utils.LoggerFromContext(ctx)
 	logger.DebugContext(ctx, "Starting metrics collection job")
 
+	// Sending can use all the time left by the collection, except what is reserved for the last save
+	sendDeadline := time.Now().Add(w.config.JobTimeout - infra.METRICS_SAVE_TIMEOUT)
 	now := w.now().UTC()
 
 	snapshotFrom, counterFrom, err := w.resolveWatermarks(ctx, now)
@@ -150,7 +152,7 @@ func (w MetricCollectionWorker) Work(ctx context.Context, job *river.Job[models.
 			"completed_until", p.CompletedUntil())
 	}
 
-	return w.sendBatches(ctx, result.Collection, buildMetricsBatches(result, counterFrom, now))
+	return w.sendBatches(ctx, sendDeadline, result.Collection, buildMetricsBatches(result, counterFrom, now))
 }
 
 // buildMetricsBatches splits the result of a collection into batches, to be sent in order and stopping at the first
@@ -198,13 +200,18 @@ func buildMetricsBatches(result models.MetricsCollectionResult, counterFrom map[
 // sendBatches sends the batches in order and saves the watermarks of each one as soon as it is accepted. It stops at the
 // first failure: what was accepted until then is not sent again by the next run, except the beginning of a period that
 // was split over several batches.
-func (w MetricCollectionWorker) sendBatches(ctx context.Context, collection models.MetricsCollection, batches []*metricsBatch) error {
-	logger := utils.LoggerFromContext(ctx)
+//
+// When the job is cancelled (the worker is stopping), the current batch is still sent and saved, and the next ones are
+// left to the next run.
+func (w MetricCollectionWorker) sendBatches(jobCtx context.Context, deadline time.Time,
+	collection models.MetricsCollection, batches []*metricsBatch,
+) error {
+	logger := utils.LoggerFromContext(jobCtx)
 
-	// Sending and saving must survive a cancellation of the job context: the collected data would otherwise be lost, or
-	// sent without its watermark being saved.
-	ctx = context.WithoutCancel(ctx)
-	sendCtx, cancel := context.WithTimeout(ctx, infra.METRICS_SEND_TIMEOUT)
+	// Sending a batch and saving its watermarks must survive a cancellation of the job context: the batch would
+	// otherwise be sent without its watermarks being saved.
+	ctx := context.WithoutCancel(jobCtx)
+	sendCtx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 
 	total := 0
@@ -215,6 +222,13 @@ func (w MetricCollectionWorker) sendBatches(ctx context.Context, collection mode
 
 	sent := 0
 	for i, batch := range batches {
+		// The first batch is always sent, so that a cancellation during the collection does not lose all of it
+		if err := jobCtx.Err(); err != nil && i > 0 {
+			logger.InfoContext(ctx, "metrics sending interrupted, the next run will resume from there",
+				"sent", sent, "metrics", total)
+			return errors.Wrap(err, "metrics sending interrupted")
+		}
+
 		if len(batch.metrics) > 0 {
 			collection.CollectionID = pure_utils.NewId()
 			collection.Metrics = batch.metrics

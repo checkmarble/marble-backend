@@ -55,7 +55,7 @@ func TestMetricCollectionConfig_ValidateAndFix(t *testing.T) {
 			},
 			expected: MetricCollectionConfig{
 				JobInterval:      time.Hour,
-				JobTimeout:       3 * time.Minute,
+				JobTimeout:       2 * time.Minute,
 				CollectorTimeout: METRICS_MIN_COLLECTION_BUDGET,
 			},
 		},
@@ -63,12 +63,12 @@ func TestMetricCollectionConfig_ValidateAndFix(t *testing.T) {
 			name: "collector timeout above the collection budget is clamped to the budget",
 			in: MetricCollectionConfig{
 				JobInterval:      time.Hour,
-				JobTimeout:       4 * time.Minute,
+				JobTimeout:       3 * time.Minute,
 				CollectorTimeout: 2 * time.Minute,
 			},
 			expected: MetricCollectionConfig{
 				JobInterval:      time.Hour,
-				JobTimeout:       4 * time.Minute,
+				JobTimeout:       3 * time.Minute,
 				CollectorTimeout: 90 * time.Second,
 			},
 		},
@@ -115,9 +115,9 @@ func TestMetricCollectionConfig_CollectionBudget(t *testing.T) {
 		jobTimeout time.Duration
 		expected   time.Duration
 	}{
-		{name: "default job timeout", jobTimeout: 10 * time.Minute, expected: 7*time.Minute + 30*time.Second},
+		{name: "default job timeout", jobTimeout: 10 * time.Minute, expected: 8*time.Minute + 30*time.Second},
 		{name: "job timeout equal to send plus save timeout leaves no budget", jobTimeout: METRICS_SEND_TIMEOUT + METRICS_SAVE_TIMEOUT, expected: 0},
-		{name: "job timeout below send timeout gives negative budget", jobTimeout: 30 * time.Second, expected: -2 * time.Minute},
+		{name: "job timeout below send timeout gives negative budget", jobTimeout: 30 * time.Second, expected: -time.Minute},
 	}
 
 	for _, tt := range tests {
