@@ -34,7 +34,8 @@ type HTTPOpenSanctionResultResult struct {
 }
 
 // AdaptOpenSanctionsResult merges all subquery responses into a single deduplicated,
-// score-ordered match list, then truncates it to the provider-echoed limit.
+// score-ordered match list, then truncates it to the provider-echoed limit. The result is
+// partial when a subquery or this truncation left matches out.
 //
 // In Marble, all subqueries within the same match request serve a single screening
 // purpose — they are linked variants of the same lookup (e.g. Lexis Nexis topic
@@ -101,6 +102,7 @@ func AdaptOpenSanctionsResult(query json.RawMessage, result HTTPOpenSanctionsRes
 
 	if result.Limit > 0 && len(sortedMatches) > result.Limit {
 		sortedMatches = sortedMatches[:result.Limit]
+		partial = true
 	}
 
 	output := models.ScreeningRawSearchResponseWithMatches{

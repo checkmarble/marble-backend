@@ -14,9 +14,11 @@ import (
 
 	"github.com/checkmarble/marble-backend/infra"
 	"github.com/checkmarble/marble-backend/models"
+	"github.com/checkmarble/marble-backend/pure_utils"
 	"github.com/checkmarble/marble-backend/utils"
 	"github.com/h2non/gock"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func getMockedOpenSanctionsRepository(host, authMethod, apiKey string) OpenSanctionsRepository {
@@ -332,11 +334,11 @@ func TestOpenSanctionsSuccessfulFullResponseWithThresholdOverride(t *testing.T) 
 }
 
 func TestOpenSanctionsMultiQueryResponseTruncatedToLimit(t *testing.T) {
-	defer gock.Off()
+	// The fixture has 2 complete subqueries with 3 results each, ENTITY2 being in both: 5 distinct entities.
+	// By score desc: ENTITY1 (0.95), ENTITY2 (0.85), ENTITY3 (0.75), ENTITY4 (0.70), ENTITY5 (0.65).
+	body, err := os.ReadFile("../fixtures/opensanctions/response_multi_query.json")
+	require.NoError(t, err)
 
-	repo := getMockedOpenSanctionsRepository("", "", "")
-	// Two subqueries mirror the two-subquery fixture: each produces its own response
-	// key, resulting in 5 unique entities (ENTITY2 duplicated) before truncation.
 	query := models.OpenSanctionsQuery{
 		Config: models.ScreeningConfig{},
 		Queries: []models.OpenSanctionsCheckQuery{
@@ -352,29 +354,48 @@ func TestOpenSanctionsMultiQueryResponseTruncatedToLimit(t *testing.T) {
 		OrgConfig: models.OrganizationOpenSanctionsConfig{MatchThreshold: 50},
 	}
 
-	body, _ := os.ReadFile("../fixtures/opensanctions/response_multi_query.json")
+	tests := []struct {
+		name            string
+		limit           int
+		expectedIds     []string
+		expectedPartial bool
+	}{
+		{
+			name:            "partial when the limit drops distinct matches",
+			limit:           3,
+			expectedIds:     []string{"ENTITY1", "ENTITY2", "ENTITY3"},
+			expectedPartial: true,
+		},
+		{
+			name:            "not partial when the matches fit in the limit once deduplicated",
+			limit:           5,
+			expectedIds:     []string{"ENTITY1", "ENTITY2", "ENTITY3", "ENTITY4", "ENTITY5"},
+			expectedPartial: false,
+		},
+	}
 
-	gock.New(infra.OPEN_SANCTIONS_API_HOST).
-		Post("/match/default").
-		Reply(http.StatusOK).
-		BodyString(string(body))
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			defer gock.Off()
 
-	matches, err := repo.Search(context.TODO(), models.ScreeningProviderOpenSanctions, query)
+			repo := getMockedOpenSanctionsRepository("", "", "")
 
-	assert.False(t, gock.HasUnmatchedRequest())
-	assert.NoError(t, err)
+			gock.New(infra.OPEN_SANCTIONS_API_HOST).
+				Post("/match/default").
+				Reply(http.StatusOK).
+				BodyString(strings.Replace(string(body), `"limit": 3`, fmt.Sprintf(`"limit": %d`, tt.limit), 1))
 
-	// The fixture has 2 subqueries with 3 results each, ENTITY2 duplicated → 5 unique entities.
-	// The fixture sets "limit": 3, so the merged list is truncated to the top 3 by score.
-	fixtureLimit := 3
-	assert.Len(t, matches.Matches, fixtureLimit)
-	assert.Equal(t, fixtureLimit, matches.Count)
-	// Neither subquery has total > returned count, so partial stays false
-	assert.Equal(t, false, matches.Partial)
-	// Top 3 by score desc: ENTITY1 (0.95), ENTITY2 (0.85), ENTITY3 (0.75); ENTITY4 and ENTITY5 dropped
-	assert.Equal(t, "ENTITY1", matches.Matches[0].EntityId)
-	assert.Equal(t, "ENTITY2", matches.Matches[1].EntityId)
-	assert.Equal(t, "ENTITY3", matches.Matches[2].EntityId)
+			matches, err := repo.Search(context.TODO(), models.ScreeningProviderOpenSanctions, query)
+
+			assert.False(t, gock.HasUnmatchedRequest())
+			require.NoError(t, err)
+
+			ids := pure_utils.Map(matches.Matches, func(m models.ScreeningMatch) string { return m.EntityId })
+			assert.Equal(t, tt.expectedIds, ids)
+			assert.Equal(t, len(tt.expectedIds), matches.Count)
+			assert.Equal(t, tt.expectedPartial, matches.Partial)
+		})
+	}
 }
 
 func TestOpenSanctionsSearchRequest_ObjectTypesFilter(t *testing.T) {
