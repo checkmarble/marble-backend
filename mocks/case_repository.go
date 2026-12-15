@@ -253,6 +253,13 @@ func (r *CaseRepository) ListContinuousScreeningsWithMatchesByCaseId(ctx context
 	return args.Get(0).([]models.ContinuousScreeningWithMatches), args.Error(1)
 }
 
+func (r *CaseRepository) AreContinuousScreeningsOfCaseAllNoHit(ctx context.Context,
+	exec repositories.Executor, orgId uuid.UUID, caseId string,
+) (bool, error) {
+	args := r.Called(ctx, exec, orgId, caseId)
+	return args.Bool(0), args.Error(1)
+}
+
 func (r *CaseRepository) ListContinuousScreeningsByIds(ctx context.Context,
 	exec repositories.Executor, ids []uuid.UUID,
 ) ([]models.ContinuousScreening, error) {
@@ -318,6 +325,11 @@ func (r *CaseRepository) DeleteCaseManualEntity(arg0 context.Context, arg1 repos
 func (r *CaseRepository) GetCaseByIdForUpdate(ctx context.Context, exec repositories.Executor, caseId string) (models.CaseMetadata, error) {
 	args := r.Called(ctx, exec, caseId)
 	return args.Get(0).(models.CaseMetadata), args.Error(1)
+}
+
+func (r *CaseRepository) LockCaseById(ctx context.Context, exec repositories.Executor, caseId string) error {
+	args := r.Called(ctx, exec, caseId)
+	return args.Error(0)
 }
 
 func (r *CaseRepository) DecisionsById(ctx context.Context, exec repositories.Executor, decisionIds []string) ([]models.Decision, error) {

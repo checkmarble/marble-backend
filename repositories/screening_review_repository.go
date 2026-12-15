@@ -115,13 +115,10 @@ func buildScreeningReviewCasesBranch(
 	if openOnly {
 		query = query.Where("((c.status = 'closed')::int) = 0")
 		if params.Filter == models.ScreeningReviewFilterToReview {
-			// Include open cases with at least one in_review screening, or whose screenings all ended
-			// at no_hit (so a failed false-positive closure can still be retried).
 			query = query.Where(`EXISTS (
 				SELECT 1
 				FROM ` + dbmodels.TABLE_CONTINUOUS_SCREENINGS + ` cs
-				WHERE cs.org_id = c.org_id AND cs.case_id = c.id
-				HAVING COALESCE(bool_or(cs.status = 'in_review') OR bool_and(cs.status = 'no_hit'), false)
+				WHERE cs.org_id = c.org_id AND cs.case_id = c.id AND cs.status = 'in_review'
 			)`)
 		}
 	} else {
