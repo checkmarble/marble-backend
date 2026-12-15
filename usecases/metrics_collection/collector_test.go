@@ -325,8 +325,13 @@ func TestCollectors_CollectMetrics_CaughtUp(t *testing.T) {
 		CollectorName:  "decisions",
 		From:           from,
 		CompletedUntil: metricsTestNow,
+		Periods: []models.MetricsCounterPeriod{
+			{To: metricsTestAt(9, 0), Metrics: metricsTestValue},
+			{To: metricsTestAt(10, 0), Metrics: metricsTestValue},
+			{To: metricsTestNow, Metrics: metricsTestValue},
+		},
 	}, res.Progress[0])
-	assert.Len(t, res.Collection.Metrics, 3)
+	assert.Empty(t, res.Collection.Metrics, "the counter metrics are only returned with their period")
 	assert.Equal(t, metricsTestDeploymentID, res.Collection.DeploymentID)
 	counter.AssertExpectations(t)
 	repo.AssertExpectations(t)
@@ -358,7 +363,8 @@ func TestCollectors_CollectMetrics_CounterTimeoutMidBacklog(t *testing.T) {
 	progress := res.Progress[0]
 	assert.Equal(t, p2To, progress.CompletedUntil)
 	assert.ErrorIs(t, progress.Err, context.DeadlineExceeded)
-	assert.Len(t, res.Collection.Metrics, 2)
+	require.Len(t, progress.Periods, 2, "the interrupted period is discarded")
+	assert.Equal(t, p2To, progress.Periods[1].To)
 	counter.AssertNumberOfCalls(t, "Collect", 3)
 }
 

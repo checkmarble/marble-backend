@@ -2,20 +2,25 @@ package worker_jobs
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
+	"github.com/checkmarble/marble-backend/dto"
 	"github.com/checkmarble/marble-backend/infra"
 	"github.com/checkmarble/marble-backend/mocks"
 	"github.com/checkmarble/marble-backend/models"
+	"github.com/checkmarble/marble-backend/pure_utils"
 	"github.com/checkmarble/marble-backend/usecases/executor_factory"
 )
 
@@ -130,6 +135,184 @@ func (h metricsWorkerHarness) captureRequest(result models.MetricsCollectionResu
 			*captured = args.Get(1).(models.MetricsCollectionRequest)
 		}).
 		Return(result, nil)
+}
+
+// metricsTestMetrics returns n metrics with unique names, so that lost or duplicated ones can be detected.
+func metricsTestMetrics(n int) []models.MetricData {
+	metrics := make([]models.MetricData, n)
+	for i := range metrics {
+		metrics[i] = models.NewGlobalMetric(uuid.NewString(), nil, nil, metricsTestFallback, metricsTestNow)
+	}
+	return metrics
+}
+
+func metricsTestPeriod(to time.Time, n int) models.MetricsCounterPeriod {
+	return models.MetricsCounterPeriod{To: to, Metrics: metricsTestMetrics(n)}
+}
+
+func metricsTestProgress(name string, from time.Time, periods ...models.MetricsCounterPeriod) models.MetricsCounterProgress {
+	return models.MetricsCounterProgress{
+		CollectorName:  name,
+		From:           from,
+		CompletedUntil: periods[len(periods)-1].To,
+		Periods:        periods,
+	}
+}
+
+func metricNames(metrics []models.MetricData) []string {
+	return pure_utils.Map(metrics, func(m models.MetricData) string { return m.Name })
+}
+
+// metricsBacklogHarness runs the worker against an ingestion endpoint that records what it accepts, and stores the
+// watermarks between runs.
+type metricsBacklogHarness struct {
+	metricsWorkerHarness
+	watermarks map[models.WatermarkType]*models.Watermark
+	accepted   [][]string // names of the metrics of each accepted request
+	refuse     func(metrics []string) bool
+}
+
+func newMetricsBacklogHarness(t *testing.T) *metricsBacklogHarness {
+	t.Helper()
+
+	h := &metricsBacklogHarness{
+		metricsWorkerHarness: newMetricsWorkerHarness(t, http.StatusOK),
+		watermarks: map[models.WatermarkType]*models.Watermark{
+			models.WatermarkTypeMetrics: watermarkAt(metricsTestLegacy),
+			metricsTestWatermarkA:       watermarkAt(metricsTestLegacy),
+			metricsTestWatermarkB:       watermarkAt(metricsTestLegacy),
+		},
+		refuse: func([]string) bool { return false },
+	}
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body dto.MetricsCollectionDto
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		h.requests.Add(1)
+		names := pure_utils.Map(body.Metrics, func(m dto.MetricDataDto) string { return m.Name })
+		if h.refuse(names) {
+			w.WriteHeader(http.StatusRequestTimeout)
+			return
+		}
+		h.accepted = append(h.accepted, names)
+	}))
+	t.Cleanup(server.Close)
+	h.worker.config.MetricsIngestionURL = server.URL
+
+	for wmType, watermark := range h.watermarks {
+		h.repo.On("GetWatermark", mock.Anything, mock.Anything, mock.Anything, wmType).Return(watermark, nil)
+	}
+	h.repo.On("SaveWatermark", mock.Anything, mock.Anything, mock.Anything, mock.Anything,
+		mock.Anything, mock.Anything, mock.Anything).
+		Run(func(args mock.Arguments) {
+			h.watermarks[args.Get(3).(models.WatermarkType)].WatermarkTime = args.Get(5).(time.Time)
+		}).Return(nil)
+
+	return h
+}
+
+func TestMetricCollectionWorker_BacklogIsSplitIntoSeveralRequests(t *testing.T) {
+	h := newMetricsBacklogHarness(t)
+
+	gauges := metricsTestMetrics(3)
+	sent := metricNames(gauges)
+	var periods []models.MetricsCounterPeriod
+	for day := 32; day >= 0; day-- {
+		period := metricsTestPeriod(metricsTestNow.AddDate(0, 0, -day), 120)
+		periods = append(periods, period)
+		sent = append(sent, metricNames(period.Metrics)...)
+	}
+	var req models.MetricsCollectionRequest
+	h.captureRequest(models.MetricsCollectionResult{
+		Collection: models.MetricsCollection{Metrics: gauges},
+		Progress:   []models.MetricsCounterProgress{metricsTestProgress("A", metricsTestLegacy, periods...)},
+	}, &req)
+
+	require.NoError(t, h.worker.Work(context.Background(), nil))
+
+	for _, request := range h.accepted {
+		assert.LessOrEqual(t, len(request), METRICS_MAX_PER_REQUEST)
+	}
+	assert.Len(t, h.accepted, 9, "the periods are grouped, not sent one by one")
+	assert.Equal(t, sent, slices.Concat(h.accepted...), "every metric is sent exactly once")
+	assertSameInstant(t, metricsTestNow, h.watermarks[metricsTestWatermarkA].WatermarkTime)
+	assertSameInstant(t, metricsTestLegacy, h.watermarks[metricsTestWatermarkB].WatermarkTime)
+	assertSameInstant(t, metricsTestNow, h.watermarks[models.WatermarkTypeMetrics].WatermarkTime)
+}
+
+func TestMetricCollectionWorker_FailureMidwayKeepsProgressAndNextRunResumes(t *testing.T) {
+	h := newMetricsBacklogHarness(t)
+
+	dayOne := metricsTestNow.AddDate(0, 0, -2)
+	dayTwo := metricsTestNow.AddDate(0, 0, -1)
+	refused := metricsTestPeriod(metricsTestNow, 300)
+	h.refuse = func(metrics []string) bool { return slices.Contains(metrics, refused.Metrics[0].Name) }
+
+	var req models.MetricsCollectionRequest
+	h.captureRequest(models.MetricsCollectionResult{
+		Collection: models.MetricsCollection{Metrics: metricsTestMetrics(2)},
+		Progress: []models.MetricsCounterProgress{
+			metricsTestProgress("A", metricsTestLegacy,
+				metricsTestPeriod(dayOne, 300), metricsTestPeriod(dayTwo, 300), refused),
+			metricsTestProgress("B", metricsTestLegacy, metricsTestPeriod(metricsTestNow, 1)),
+		},
+	}, &req)
+
+	err := h.worker.Work(context.Background(), nil)
+
+	require.ErrorContains(t, err, metricsTestSendFailedPrefix)
+	assert.Len(t, h.accepted, 2)
+	assert.Equal(t, int32(5), h.requests.Load(), "2 accepted requests, then 3 attempts of the refused one")
+	assertSameInstant(t, dayTwo, h.watermarks[metricsTestWatermarkA].WatermarkTime)
+	assertSameInstant(t, metricsTestLegacy, h.watermarks[metricsTestWatermarkB].WatermarkTime, "nothing is sent after the failure")
+	assertSameInstant(t, metricsTestNow, h.watermarks[models.WatermarkTypeMetrics].WatermarkTime,
+		"the global and snapshot metrics were accepted: they must not be sent again")
+
+	// The next run starts where the accepted requests stopped
+	_ = h.worker.Work(context.Background(), nil)
+	assertSameInstant(t, dayTwo, req.CounterFrom["A"])
+	assertSameInstant(t, metricsTestLegacy, req.CounterFrom["B"])
+	assertSameInstant(t, metricsTestNow, req.SnapshotFrom)
+}
+
+func TestMetricCollectionWorker_PeriodSplitOverSeveralRequests(t *testing.T) {
+	dayOne := metricsTestNow.AddDate(0, 0, -1)
+
+	tests := []struct {
+		name         string
+		refuseLast   bool
+		wantAccepted int
+		wantA        time.Time
+	}{
+		{name: "all requests accepted", wantAccepted: 4, wantA: metricsTestNow},
+		{name: "last request refused", refuseLast: true, wantAccepted: 3, wantA: dayOne},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newMetricsBacklogHarness(t)
+			big := metricsTestPeriod(metricsTestNow, 2*METRICS_MAX_PER_REQUEST+1)
+			h.refuse = func(metrics []string) bool {
+				return tt.refuseLast && slices.Contains(metrics, big.Metrics[len(big.Metrics)-1].Name)
+			}
+
+			var req models.MetricsCollectionRequest
+			h.captureRequest(models.MetricsCollectionResult{
+				Progress: []models.MetricsCounterProgress{
+					metricsTestProgress("A", metricsTestLegacy, metricsTestPeriod(dayOne, 1), big),
+				},
+			}, &req)
+
+			err := h.worker.Work(context.Background(), nil)
+
+			assert.Equal(t, tt.refuseLast, err != nil)
+			assert.Len(t, h.accepted, tt.wantAccepted)
+			assertSameInstant(t, tt.wantA, h.watermarks[metricsTestWatermarkA].WatermarkTime)
+		})
+	}
 }
 
 func TestMetricCollectionWorker_CounterWithoutOwnWatermarkFallsBackEvenWithLegacy(t *testing.T) {
@@ -258,7 +441,7 @@ func TestMetricCollectionWorker_SendFailureSkipsWatermarkSave(t *testing.T) {
 	var req models.MetricsCollectionRequest
 	h.captureRequest(models.MetricsCollectionResult{
 		Progress: []models.MetricsCounterProgress{
-			{CollectorName: "A", From: metricsTestFallback, CompletedUntil: metricsTestNow},
+			metricsTestProgress("A", metricsTestFallback, metricsTestPeriod(metricsTestNow, 1)),
 		},
 	}, &req)
 
@@ -282,11 +465,14 @@ func TestMetricCollectionWorker_PartialProgressSavesEachCollector(t *testing.T) 
 	h.expectSave(models.WatermarkTypeMetrics, metricsTestNow, nil)
 
 	var req models.MetricsCollectionRequest
+	progressA := metricsTestProgress("A", metricsTestFallback, metricsTestPeriod(completedA, 1))
+	progressA.Err = errors.New("collector timed out")
 	h.captureRequest(models.MetricsCollectionResult{
 		Progress: []models.MetricsCounterProgress{
-			{CollectorName: "A", From: metricsTestFallback, CompletedUntil: completedA,
-				Err: errors.New("collector timed out")},
-			{CollectorName: "B", From: metricsTestFallback, CompletedUntil: metricsTestNow},
+			progressA,
+			// Nothing was counted over the last period: the watermark still covers it
+			metricsTestProgress("B", metricsTestFallback,
+				metricsTestPeriod(metricsTestNow.Add(-time.Hour), 1), metricsTestPeriod(metricsTestNow, 0)),
 		},
 	}, &req)
 
@@ -360,7 +546,7 @@ func TestMetricCollectionWorker_SendAndSaveSurviveJobCancellation(t *testing.T) 
 		}).
 		Return(models.MetricsCollectionResult{
 			Progress: []models.MetricsCounterProgress{
-				{CollectorName: "A", From: metricsTestFallback, CompletedUntil: completedA},
+				metricsTestProgress("A", metricsTestFallback, metricsTestPeriod(completedA, 1)),
 			},
 		}, nil)
 
@@ -470,21 +656,24 @@ func TestMetricCollectionWorker_WatermarkSaveFailureFailsJob(t *testing.T) {
 
 	saveErr := errors.New("transaction failed")
 	completedA := metricsTestNow.Add(-time.Hour)
+	h.expectSave(models.WatermarkTypeMetrics, metricsTestNow, nil)
 	h.expectSave(metricsTestWatermarkA, completedA, saveErr)
 
+	// Two requests are needed: the second one must not be sent
 	var req models.MetricsCollectionRequest
 	h.captureRequest(models.MetricsCollectionResult{
 		Progress: []models.MetricsCounterProgress{
-			{CollectorName: "A", From: metricsTestFallback, CompletedUntil: completedA},
+			metricsTestProgress("A", metricsTestFallback,
+				metricsTestPeriod(completedA, METRICS_MAX_PER_REQUEST), metricsTestPeriod(metricsTestNow, 1)),
 		},
 	}, &req)
 
 	err := h.worker.Work(context.Background(), nil)
 
 	require.ErrorIs(t, err, saveErr)
-	assert.Equal(t, int32(1), h.requests.Load(), "the metrics were sent before the save failed")
-	// The failing save aborts the transaction: the global watermark is never attempted
-	h.repo.AssertNumberOfCalls(t, "SaveWatermark", 1)
+	assert.Equal(t, int32(1), h.requests.Load(), "nothing more is sent once the progress cannot be saved")
+	// The failing save aborts the transaction: the watermark of B is never attempted
+	h.repo.AssertNumberOfCalls(t, "SaveWatermark", 2)
 }
 
 func TestMetricCollectionWorker_CounterMissingFromProgressIsSavedAtItsFallback(t *testing.T) {
@@ -506,7 +695,7 @@ func TestMetricCollectionWorker_CounterMissingFromProgressIsSavedAtItsFallback(t
 		}).
 		Return(models.MetricsCollectionResult{
 			Progress: []models.MetricsCounterProgress{
-				{CollectorName: "A", From: metricsTestNow.Add(-2 * 24 * time.Hour), CompletedUntil: completedA},
+				metricsTestProgress("A", metricsTestNow.Add(-2*24*time.Hour), metricsTestPeriod(completedA, 1)),
 			},
 		}, nil)
 

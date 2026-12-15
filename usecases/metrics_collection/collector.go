@@ -129,9 +129,7 @@ func (c Collectors) CollectMetrics(ctx context.Context, req models.MetricsCollec
 			continue
 		}
 
-		counterMetrics, p := c.collectCounter(ctx, cc, orgs, from, req.Now, req.CollectorTimeout)
-		metrics = append(metrics, counterMetrics...)
-		progress = append(progress, p)
+		progress = append(progress, c.collectCounter(ctx, cc, orgs, from, req.Now, req.CollectorTimeout))
 	}
 
 	return models.MetricsCollectionResult{
@@ -200,29 +198,28 @@ func (c Collectors) collectSnapshotMetrics(ctx context.Context, orgs []models.Or
 // collectCounter walks one counter collector through its backlog, one day at a time, under a single
 // per-collector timeout (which is also capped by the parent budget since cctx derives from ctx).
 // It stops at the first failing period and discards that period: CompletedUntil is the end of the last
-// fully collected period, so the watermark can safely advance to it.
+// fully collected period, so the watermark can safely advance to it once its metrics are ingested.
 func (c Collectors) collectCounter(ctx context.Context, collector CounterCollector, orgs []models.Organization,
 	from, now time.Time, timeout time.Duration,
-) ([]models.MetricData, models.MetricsCounterProgress) {
+) models.MetricsCounterProgress {
 	progress := models.MetricsCounterProgress{
 		CollectorName:  collector.Name(),
 		From:           from,
 		CompletedUntil: from,
 	}
 	if !from.Before(now) {
-		return nil, progress
+		return progress
 	}
 
 	periods, err := pure_utils.SplitTimeRangeByFrequency(from, now, pure_utils.FrequencyDaily)
 	if err != nil {
 		progress.Err = errors.Wrap(err, "failed to split time range for "+collector.Name())
-		return nil, progress
+		return progress
 	}
 
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	metrics := []models.MetricData{}
 	for _, period := range periods {
 		if err := cctx.Err(); err != nil {
 			progress.Err = errors.Wrapf(err, "collector %s stopped before period %s - %s",
@@ -237,7 +234,7 @@ func (c Collectors) collectCounter(ctx context.Context, collector CounterCollect
 			break
 		}
 
-		metrics = append(metrics, value...)
+		progress.Periods = append(progress.Periods, models.MetricsCounterPeriod{To: period.To, Metrics: value})
 		progress.CompletedUntil = period.To
 	}
 
@@ -248,7 +245,7 @@ func (c Collectors) collectCounter(ctx context.Context, collector CounterCollect
 		"error", progress.Err,
 	)
 
-	return metrics, progress
+	return progress
 }
 
 // CounterCollectorNames returns the names of the counter collectors, in list order.

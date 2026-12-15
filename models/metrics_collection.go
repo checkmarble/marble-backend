@@ -17,7 +17,7 @@ type MetricData struct {
 }
 
 type MetricsCollection struct {
-	CollectionID uuid.UUID // Unique ID for this collection run, could be use as idempotency key
+	CollectionID uuid.UUID // Unique ID of this payload (a run sends several), kept across its retries: could be used as idempotency key
 	Timestamp    time.Time
 	Metrics      []MetricData
 	Version      string
@@ -63,15 +63,23 @@ type MetricsCollectionRequest struct {
 	CollectorTimeout time.Duration
 }
 
+// Metrics of one fully collected period of a counter collector. Its watermark can only advance to To once all of
+// them have been ingested.
+type MetricsCounterPeriod struct {
+	To      time.Time
+	Metrics []MetricData // empty if there was nothing to count
+}
+
 // Progress of one counter collector during a run, used to advance its watermark.
 type MetricsCounterProgress struct {
 	CollectorName  string
 	From           time.Time
-	CompletedUntil time.Time // == From when no period completed
-	Err            error     // nil if caught up
+	CompletedUntil time.Time              // end of the last period, == From when no period completed
+	Periods        []MetricsCounterPeriod // completed periods, oldest first
+	Err            error                  // nil if caught up
 }
 
 type MetricsCollectionResult struct {
-	Collection MetricsCollection        // unchanged payload type
+	Collection MetricsCollection        // global and snapshot metrics only, the counter metrics are in Progress
 	Progress   []MetricsCounterProgress // one per counter collector in request, execution order
 }
