@@ -24,13 +24,12 @@ const (
 	METRICS_MIN_COLLECTION_BUDGET     = 30 * time.Second
 )
 
-// Time reserved for sending the metrics, outside of the collection budget. It covers all the requests of a run and the
-// watermark saves between them. A backlog of 100,000 metrics is about 200 to 400 requests of 100 to 200 ms each.
-// What could not be sent in time is collected again by the next run.
-const METRICS_SEND_TIMEOUT = 2 * time.Minute
+// Time reserved for sending the metrics, outside of the collection budget. This is a minimum: sending can also use the
+// time that the collection left unused.
+const METRICS_SEND_TIMEOUT = 1 * time.Minute
 
-// Time allowed for each save of the watermarks, after a request was accepted. Only the last one can run past
-// METRICS_SEND_TIMEOUT, so it is reserved once.
+// Time allowed for each save of the watermarks, after a request was accepted. It is reserved once, at the end of the job:
+// only the last save can run past the time allowed for sending.
 const METRICS_SAVE_TIMEOUT = 30 * time.Second
 
 // Time available to the collectors within a job run: the job timeout minus what is reserved for
@@ -41,7 +40,7 @@ func (cfg MetricCollectionConfig) CollectionBudget() time.Duration {
 
 // ValidateAndFix applies defaults and clamps the timeouts, in this order:
 //   - JobTimeout and CollectorTimeout default to 10m and 2m when unset or not positive.
-//   - JobTimeout is raised to at least SEND + SAVE + METRICS_MIN_COLLECTION_BUDGET (3m), so that the collectors
+//   - JobTimeout is raised to at least SEND + SAVE + METRICS_MIN_COLLECTION_BUDGET (2m), so that the collectors
 //     always get some time.
 //   - CollectorTimeout is capped at the collection budget (JobTimeout - SEND - SAVE), since a single collector
 //     cannot run longer than the whole collection.

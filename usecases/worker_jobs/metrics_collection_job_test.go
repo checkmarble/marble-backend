@@ -281,6 +281,52 @@ func TestMetricCollectionWorker_FailureMidwayKeepsProgressAndNextRunResumes(t *t
 	assertSameInstant(t, metricsTestNow, req.SnapshotFrom)
 }
 
+func TestMetricCollectionWorker_CancellationStopsBetweenRequests(t *testing.T) {
+	h := newMetricsBacklogHarness(t)
+	dayOne := metricsTestNow.AddDate(0, 0, -1)
+
+	// The worker is stopped while the first request is being processed
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	h.refuse = func([]string) bool {
+		cancel()
+		return false
+	}
+
+	var req models.MetricsCollectionRequest
+	h.captureRequest(models.MetricsCollectionResult{
+		Progress: []models.MetricsCounterProgress{
+			metricsTestProgress("A", metricsTestLegacy,
+				metricsTestPeriod(dayOne, METRICS_MAX_PER_REQUEST), metricsTestPeriod(metricsTestNow, 1)),
+		},
+	}, &req)
+
+	err := h.worker.Work(ctx, nil)
+
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Len(t, h.accepted, 1, "the current request is completed, the next one is not sent")
+	assertSameInstant(t, dayOne, h.watermarks[metricsTestWatermarkA].WatermarkTime)
+}
+
+func TestMetricCollectionWorker_SendIsBoundByTheJobTimeout(t *testing.T) {
+	h := newMetricsBacklogHarness(t)
+	// Only the time reserved for saving is left
+	h.worker.config.JobTimeout = infra.METRICS_SAVE_TIMEOUT
+
+	var req models.MetricsCollectionRequest
+	h.captureRequest(models.MetricsCollectionResult{
+		Progress: []models.MetricsCounterProgress{
+			metricsTestProgress("A", metricsTestLegacy, metricsTestPeriod(metricsTestNow, 1)),
+		},
+	}, &req)
+
+	err := h.worker.Work(context.Background(), nil)
+
+	require.ErrorContains(t, err, metricsTestSendFailedPrefix)
+	assert.Empty(t, h.accepted)
+	assertSameInstant(t, metricsTestLegacy, h.watermarks[metricsTestWatermarkA].WatermarkTime)
+}
+
 func TestMetricCollectionWorker_PeriodSplitOverSeveralRequests(t *testing.T) {
 	dayOne := metricsTestNow.AddDate(0, 0, -1)
 
