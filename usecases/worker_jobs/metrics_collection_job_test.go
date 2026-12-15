@@ -26,7 +26,7 @@ import (
 
 var (
 	metricsTestNow              = time.Date(2026, 10, 28, 12, 0, 0, 0, time.UTC)
-	metricsTestLegacy           = metricsTestNow.Add(-33 * 24 * time.Hour)
+	metricsTestOldWatermark     = metricsTestNow.Add(-33 * 24 * time.Hour)
 	metricsTestFallback         = metricsTestNow.Add(-30 * 24 * time.Hour)
 	metricsTestWatermarkA       = models.SpecializedWatermark(models.WatermarkTypeMetrics, "A")
 	metricsTestWatermarkB       = models.SpecializedWatermark(models.WatermarkTypeMetrics, "B")
@@ -184,9 +184,9 @@ func newMetricsBacklogHarness(t *testing.T) *metricsBacklogHarness {
 
 	h := &metricsBacklogHarness{
 		watermarks: map[models.WatermarkType]*models.Watermark{
-			models.WatermarkTypeMetrics: watermarkAt(metricsTestLegacy),
-			metricsTestWatermarkA:       watermarkAt(metricsTestLegacy),
-			metricsTestWatermarkB:       watermarkAt(metricsTestLegacy),
+			models.WatermarkTypeMetrics: watermarkAt(metricsTestOldWatermark),
+			metricsTestWatermarkA:       watermarkAt(metricsTestOldWatermark),
+			metricsTestWatermarkB:       watermarkAt(metricsTestOldWatermark),
 		},
 		refuse: func([]string) bool { return false },
 	}
@@ -231,7 +231,7 @@ func TestMetricCollectionWorker_BacklogIsSplitIntoSeveralRequests(t *testing.T) 
 	var req models.MetricsCollectionRequest
 	h.captureRequest(models.MetricsCollectionResult{
 		Collection: models.MetricsCollection{Metrics: gauges},
-		Progress:   []models.MetricsCounterProgress{metricsTestProgress("A", metricsTestLegacy, periods...)},
+		Progress:   []models.MetricsCounterProgress{metricsTestProgress("A", metricsTestOldWatermark, periods...)},
 	}, &req)
 
 	require.NoError(t, h.worker.Work(context.Background(), nil))
@@ -242,7 +242,7 @@ func TestMetricCollectionWorker_BacklogIsSplitIntoSeveralRequests(t *testing.T) 
 	assert.Len(t, h.accepted, 9, "the periods are grouped, not sent one by one")
 	assert.Equal(t, sent, slices.Concat(h.accepted...), "every metric is sent exactly once")
 	assertSameInstant(t, metricsTestNow, h.watermarks[metricsTestWatermarkA].WatermarkTime)
-	assertSameInstant(t, metricsTestLegacy, h.watermarks[metricsTestWatermarkB].WatermarkTime)
+	assertSameInstant(t, metricsTestOldWatermark, h.watermarks[metricsTestWatermarkB].WatermarkTime)
 	assertSameInstant(t, metricsTestNow, h.watermarks[models.WatermarkTypeMetrics].WatermarkTime)
 }
 
@@ -258,9 +258,9 @@ func TestMetricCollectionWorker_FailureMidwayKeepsProgressAndNextRunResumes(t *t
 	h.captureRequest(models.MetricsCollectionResult{
 		Collection: models.MetricsCollection{Metrics: metricsTestMetrics(2)},
 		Progress: []models.MetricsCounterProgress{
-			metricsTestProgress("A", metricsTestLegacy,
+			metricsTestProgress("A", metricsTestOldWatermark,
 				metricsTestPeriod(dayOne, 300), metricsTestPeriod(dayTwo, 300), refused),
-			metricsTestProgress("B", metricsTestLegacy, metricsTestPeriod(metricsTestNow, 1)),
+			metricsTestProgress("B", metricsTestOldWatermark, metricsTestPeriod(metricsTestNow, 1)),
 		},
 	}, &req)
 
@@ -270,14 +270,14 @@ func TestMetricCollectionWorker_FailureMidwayKeepsProgressAndNextRunResumes(t *t
 	assert.Len(t, h.accepted, 2)
 	assert.Equal(t, int32(5), h.requests.Load(), "2 accepted requests, then 3 attempts of the refused one")
 	assertSameInstant(t, dayTwo, h.watermarks[metricsTestWatermarkA].WatermarkTime)
-	assertSameInstant(t, metricsTestLegacy, h.watermarks[metricsTestWatermarkB].WatermarkTime, "nothing is sent after the failure")
+	assertSameInstant(t, metricsTestOldWatermark, h.watermarks[metricsTestWatermarkB].WatermarkTime, "nothing is sent after the failure")
 	assertSameInstant(t, metricsTestNow, h.watermarks[models.WatermarkTypeMetrics].WatermarkTime,
 		"the global and snapshot metrics were accepted: they must not be sent again")
 
 	// The next run starts where the accepted requests stopped
 	_ = h.worker.Work(context.Background(), nil)
 	assertSameInstant(t, dayTwo, req.CounterFrom["A"])
-	assertSameInstant(t, metricsTestLegacy, req.CounterFrom["B"])
+	assertSameInstant(t, metricsTestOldWatermark, req.CounterFrom["B"])
 	assertSameInstant(t, metricsTestNow, req.SnapshotFrom)
 }
 
@@ -296,7 +296,7 @@ func TestMetricCollectionWorker_CancellationStopsBetweenRequests(t *testing.T) {
 	var req models.MetricsCollectionRequest
 	h.captureRequest(models.MetricsCollectionResult{
 		Progress: []models.MetricsCounterProgress{
-			metricsTestProgress("A", metricsTestLegacy,
+			metricsTestProgress("A", metricsTestOldWatermark,
 				metricsTestPeriod(dayOne, METRICS_MAX_PER_REQUEST), metricsTestPeriod(metricsTestNow, 1)),
 		},
 	}, &req)
@@ -316,7 +316,7 @@ func TestMetricCollectionWorker_SendIsBoundByTheJobTimeout(t *testing.T) {
 	var req models.MetricsCollectionRequest
 	h.captureRequest(models.MetricsCollectionResult{
 		Progress: []models.MetricsCounterProgress{
-			metricsTestProgress("A", metricsTestLegacy, metricsTestPeriod(metricsTestNow, 1)),
+			metricsTestProgress("A", metricsTestOldWatermark, metricsTestPeriod(metricsTestNow, 1)),
 		},
 	}, &req)
 
@@ -324,7 +324,7 @@ func TestMetricCollectionWorker_SendIsBoundByTheJobTimeout(t *testing.T) {
 
 	require.ErrorContains(t, err, metricsTestSendFailedPrefix)
 	assert.Empty(t, h.accepted)
-	assertSameInstant(t, metricsTestLegacy, h.watermarks[metricsTestWatermarkA].WatermarkTime)
+	assertSameInstant(t, metricsTestOldWatermark, h.watermarks[metricsTestWatermarkA].WatermarkTime)
 }
 
 func TestMetricCollectionWorker_PeriodSplitOverSeveralRequests(t *testing.T) {
@@ -351,7 +351,7 @@ func TestMetricCollectionWorker_PeriodSplitOverSeveralRequests(t *testing.T) {
 			var req models.MetricsCollectionRequest
 			h.captureRequest(models.MetricsCollectionResult{
 				Progress: []models.MetricsCounterProgress{
-					metricsTestProgress("A", metricsTestLegacy, metricsTestPeriod(dayOne, 1), big),
+					metricsTestProgress("A", metricsTestOldWatermark, metricsTestPeriod(dayOne, 1), big),
 				},
 			}, &req)
 
@@ -364,9 +364,9 @@ func TestMetricCollectionWorker_PeriodSplitOverSeveralRequests(t *testing.T) {
 	}
 }
 
-func TestMetricCollectionWorker_CounterWithoutOwnWatermarkFallsBackEvenWithLegacy(t *testing.T) {
+func TestMetricCollectionWorker_CounterWithoutOwnWatermarkFallsBackEvenWithSnapshot(t *testing.T) {
 	h := newMetricsWorkerHarness(t, http.StatusOK)
-	h.expectGetWatermark(models.WatermarkTypeMetrics, watermarkAt(metricsTestLegacy), nil)
+	h.expectGetWatermark(models.WatermarkTypeMetrics, watermarkAt(metricsTestOldWatermark), nil)
 	h.expectGetWatermark(metricsTestWatermarkA, nil, nil)
 	h.expectGetWatermark(metricsTestWatermarkB, nil, nil)
 	// Without progress, each counter keeps its fallback value
@@ -380,19 +380,19 @@ func TestMetricCollectionWorker_CounterWithoutOwnWatermarkFallsBackEvenWithLegac
 	err := h.worker.Work(context.Background(), nil)
 	require.NoError(t, err)
 
-	// The legacy watermark (now - 33d) is ignored for counters: without their own watermark they start
+	// The snapshot watermark (now - 33d) is ignored for counters: without their own watermark they start
 	// at the fallback (now - 30d)
 	assertSameInstant(t, metricsTestFallback, req.CounterFrom["A"])
 	assertSameInstant(t, metricsTestFallback, req.CounterFrom["B"])
-	// The snapshot collectors still use the legacy watermark
-	assertSameInstant(t, metricsTestLegacy, req.SnapshotFrom)
+	// The snapshot collectors do use it
+	assertSameInstant(t, metricsTestOldWatermark, req.SnapshotFrom)
 	h.repo.AssertExpectations(t)
 }
 
-func TestMetricCollectionWorker_CounterIgnoresNewerLegacyWatermark(t *testing.T) {
-	recentLegacy := metricsTestNow.Add(-2 * 24 * time.Hour)
+func TestMetricCollectionWorker_CounterIgnoresNewerSnapshotWatermark(t *testing.T) {
+	recentSnapshot := metricsTestNow.Add(-2 * 24 * time.Hour)
 	h := newMetricsWorkerHarness(t, http.StatusOK)
-	h.expectGetWatermark(models.WatermarkTypeMetrics, watermarkAt(recentLegacy), nil)
+	h.expectGetWatermark(models.WatermarkTypeMetrics, watermarkAt(recentSnapshot), nil)
 	h.expectGetWatermark(metricsTestWatermarkA, nil, nil)
 	h.expectGetWatermark(metricsTestWatermarkB, nil, nil)
 	h.expectSave(metricsTestWatermarkA, metricsTestFallback, nil)
@@ -405,10 +405,10 @@ func TestMetricCollectionWorker_CounterIgnoresNewerLegacyWatermark(t *testing.T)
 	err := h.worker.Work(context.Background(), nil)
 	require.NoError(t, err)
 
-	// Even a legacy watermark more recent than the fallback is not used for counters
+	// Even a snapshot watermark more recent than the fallback is not used for counters
 	assertSameInstant(t, metricsTestFallback, req.CounterFrom["A"])
 	assertSameInstant(t, metricsTestFallback, req.CounterFrom["B"])
-	assertSameInstant(t, recentLegacy, req.SnapshotFrom)
+	assertSameInstant(t, recentSnapshot, req.SnapshotFrom)
 	h.repo.AssertExpectations(t)
 }
 
@@ -432,10 +432,10 @@ func TestMetricCollectionWorker_FallsBackWhenNoWatermarkExists(t *testing.T) {
 	assertSameInstant(t, metricsTestFallback, req.CounterFrom["B"])
 }
 
-func TestMetricCollectionWorker_SpecializedWatermarkWinsOverLegacy(t *testing.T) {
+func TestMetricCollectionWorker_SpecializedWatermarkWinsOverSnapshot(t *testing.T) {
 	h := newMetricsWorkerHarness(t, http.StatusOK)
 	watermarkA := metricsTestNow.Add(-2 * 24 * time.Hour)
-	h.expectGetWatermark(models.WatermarkTypeMetrics, watermarkAt(metricsTestLegacy), nil)
+	h.expectGetWatermark(models.WatermarkTypeMetrics, watermarkAt(metricsTestOldWatermark), nil)
 	h.expectGetWatermark(metricsTestWatermarkA, watermarkAt(watermarkA), nil)
 	h.expectGetWatermark(metricsTestWatermarkB, nil, nil)
 	h.expectSave(metricsTestWatermarkA, watermarkA, nil)
@@ -448,16 +448,16 @@ func TestMetricCollectionWorker_SpecializedWatermarkWinsOverLegacy(t *testing.T)
 	err := h.worker.Work(context.Background(), nil)
 	require.NoError(t, err)
 
-	// A keeps its own watermark, B has none and falls back to now - FallbackDuration, not to the legacy one
+	// A keeps its own watermark, B has none and falls back to now - FallbackDuration, not to the snapshot one
 	assertSameInstant(t, watermarkA, req.CounterFrom["A"])
 	assertSameInstant(t, metricsTestFallback, req.CounterFrom["B"])
-	assertSameInstant(t, metricsTestLegacy, req.SnapshotFrom)
+	assertSameInstant(t, metricsTestOldWatermark, req.SnapshotFrom)
 }
 
 func TestMetricCollectionWorker_WatermarkReadErrorFailsJob(t *testing.T) {
 	readErr := errors.New("database unavailable")
 
-	t.Run("legacy watermark", func(t *testing.T) {
+	t.Run("snapshot watermark", func(t *testing.T) {
 		h := newMetricsWorkerHarness(t, http.StatusOK)
 		h.expectGetWatermark(models.WatermarkTypeMetrics, nil, readErr)
 
@@ -470,7 +470,7 @@ func TestMetricCollectionWorker_WatermarkReadErrorFailsJob(t *testing.T) {
 
 	t.Run("specialized watermark", func(t *testing.T) {
 		h := newMetricsWorkerHarness(t, http.StatusOK)
-		h.expectGetWatermark(models.WatermarkTypeMetrics, watermarkAt(metricsTestLegacy), nil)
+		h.expectGetWatermark(models.WatermarkTypeMetrics, watermarkAt(metricsTestOldWatermark), nil)
 		h.expectGetWatermark(metricsTestWatermarkA, nil, readErr)
 
 		err := h.worker.Work(context.Background(), nil)
@@ -483,7 +483,7 @@ func TestMetricCollectionWorker_WatermarkReadErrorFailsJob(t *testing.T) {
 
 func TestMetricCollectionWorker_SendFailureSkipsWatermarkSave(t *testing.T) {
 	h := newMetricsWorkerHarness(t, http.StatusInternalServerError)
-	h.expectGetWatermark(models.WatermarkTypeMetrics, watermarkAt(metricsTestLegacy), nil)
+	h.expectGetWatermark(models.WatermarkTypeMetrics, watermarkAt(metricsTestOldWatermark), nil)
 	h.expectGetWatermark(metricsTestWatermarkA, nil, nil)
 	h.expectGetWatermark(metricsTestWatermarkB, nil, nil)
 
@@ -504,7 +504,7 @@ func TestMetricCollectionWorker_SendFailureSkipsWatermarkSave(t *testing.T) {
 
 func TestMetricCollectionWorker_PartialProgressSavesEachCollector(t *testing.T) {
 	h := newMetricsWorkerHarness(t, http.StatusOK)
-	h.expectGetWatermark(models.WatermarkTypeMetrics, watermarkAt(metricsTestLegacy), nil)
+	h.expectGetWatermark(models.WatermarkTypeMetrics, watermarkAt(metricsTestOldWatermark), nil)
 	h.expectGetWatermark(metricsTestWatermarkA, nil, nil)
 	h.expectGetWatermark(metricsTestWatermarkB, nil, nil)
 
@@ -535,7 +535,7 @@ func TestMetricCollectionWorker_PartialProgressSavesEachCollector(t *testing.T) 
 
 func TestMetricCollectionWorker_NoProgressSavesFallbackValue(t *testing.T) {
 	h := newMetricsWorkerHarness(t, http.StatusOK)
-	h.expectGetWatermark(models.WatermarkTypeMetrics, watermarkAt(metricsTestLegacy), nil)
+	h.expectGetWatermark(models.WatermarkTypeMetrics, watermarkAt(metricsTestOldWatermark), nil)
 	h.expectGetWatermark(metricsTestWatermarkA, nil, nil)
 	h.expectGetWatermark(metricsTestWatermarkB, nil, nil)
 
@@ -560,7 +560,7 @@ func TestMetricCollectionWorker_NoProgressSavesFallbackValue(t *testing.T) {
 
 func TestMetricCollectionWorker_SendAndSaveSurviveJobCancellation(t *testing.T) {
 	h := newMetricsWorkerHarness(t, http.StatusOK)
-	h.expectGetWatermark(models.WatermarkTypeMetrics, watermarkAt(metricsTestLegacy), nil)
+	h.expectGetWatermark(models.WatermarkTypeMetrics, watermarkAt(metricsTestOldWatermark), nil)
 	h.expectGetWatermark(metricsTestWatermarkA, nil, nil)
 	h.expectGetWatermark(metricsTestWatermarkB, nil, nil)
 
@@ -617,7 +617,7 @@ func TestMetricCollectionWorker_SendAndSaveSurviveJobCancellation(t *testing.T) 
 
 func TestMetricCollectionWorker_FutureWatermarkIsClampedToNow(t *testing.T) {
 	h := newMetricsWorkerHarness(t, http.StatusOK)
-	h.expectGetWatermark(models.WatermarkTypeMetrics, watermarkAt(metricsTestLegacy), nil)
+	h.expectGetWatermark(models.WatermarkTypeMetrics, watermarkAt(metricsTestOldWatermark), nil)
 	h.expectGetWatermark(metricsTestWatermarkA, watermarkAt(metricsTestNow.Add(time.Hour)), nil)
 	h.expectGetWatermark(metricsTestWatermarkB, nil, nil)
 	h.expectSave(metricsTestWatermarkA, metricsTestNow, nil)
@@ -635,7 +635,7 @@ func TestMetricCollectionWorker_FutureWatermarkIsClampedToNow(t *testing.T) {
 
 func TestMetricCollectionWorker_ZeroWatermarkTimeFallsBack(t *testing.T) {
 	h := newMetricsWorkerHarness(t, http.StatusOK)
-	h.expectGetWatermark(models.WatermarkTypeMetrics, watermarkAt(metricsTestLegacy), nil)
+	h.expectGetWatermark(models.WatermarkTypeMetrics, watermarkAt(metricsTestOldWatermark), nil)
 	h.expectGetWatermark(metricsTestWatermarkA, watermarkAt(time.Time{}), nil)
 	h.expectGetWatermark(metricsTestWatermarkB, nil, nil)
 	h.expectSave(metricsTestWatermarkA, metricsTestFallback, nil)
@@ -647,7 +647,7 @@ func TestMetricCollectionWorker_ZeroWatermarkTimeFallsBack(t *testing.T) {
 
 	require.NoError(t, h.worker.Work(context.Background(), nil))
 
-	// A zero watermark time is treated like a missing row: the counter falls back, the legacy watermark is not used
+	// A zero watermark time is treated like a missing row: the counter falls back, the snapshot watermark is not used
 	assertSameInstant(t, metricsTestFallback, req.CounterFrom["A"])
 	assertSameInstant(t, metricsTestFallback, req.CounterFrom["B"])
 }
@@ -682,7 +682,7 @@ func TestMetricCollectionWorker_CollectionBudgetDeadlineAndTimeout(t *testing.T)
 
 func TestMetricCollectionWorker_CollectionErrorSkipsSendAndSave(t *testing.T) {
 	h := newMetricsWorkerHarness(t, http.StatusOK)
-	h.expectGetWatermark(models.WatermarkTypeMetrics, watermarkAt(metricsTestLegacy), nil)
+	h.expectGetWatermark(models.WatermarkTypeMetrics, watermarkAt(metricsTestOldWatermark), nil)
 	h.expectGetWatermark(metricsTestWatermarkA, nil, nil)
 	h.expectGetWatermark(metricsTestWatermarkB, nil, nil)
 
@@ -699,7 +699,7 @@ func TestMetricCollectionWorker_CollectionErrorSkipsSendAndSave(t *testing.T) {
 
 func TestMetricCollectionWorker_WatermarkSaveFailureFailsJob(t *testing.T) {
 	h := newMetricsWorkerHarness(t, http.StatusOK)
-	h.expectGetWatermark(models.WatermarkTypeMetrics, watermarkAt(metricsTestLegacy), nil)
+	h.expectGetWatermark(models.WatermarkTypeMetrics, watermarkAt(metricsTestOldWatermark), nil)
 	h.expectGetWatermark(metricsTestWatermarkA, nil, nil)
 	h.expectGetWatermark(metricsTestWatermarkB, nil, nil)
 
@@ -727,7 +727,7 @@ func TestMetricCollectionWorker_WatermarkSaveFailureFailsJob(t *testing.T) {
 
 func TestMetricCollectionWorker_CounterMissingFromProgressIsSavedAtItsFallback(t *testing.T) {
 	h := newMetricsWorkerHarness(t, http.StatusOK)
-	h.expectGetWatermark(models.WatermarkTypeMetrics, watermarkAt(metricsTestLegacy), nil)
+	h.expectGetWatermark(models.WatermarkTypeMetrics, watermarkAt(metricsTestOldWatermark), nil)
 	h.expectGetWatermark(metricsTestWatermarkA, watermarkAt(metricsTestNow.Add(-2*24*time.Hour)), nil)
 	h.expectGetWatermark(metricsTestWatermarkB, nil, nil)
 

@@ -103,8 +103,8 @@ func (w MetricCollectionWorker) Timeout(job *river.Job[models.MetricsCollectionA
 	return w.config.JobTimeout
 }
 
-// Work collects metrics for each counter collector from its own watermark (the snapshot collectors use
-// the legacy one), then sends them to the ingestion endpoint in small requests, saving the watermarks as the requests
+// Work collects metrics for each counter collector from its own watermark (the global and snapshot collectors share
+// the snapshot watermark), then sends them to the ingestion endpoint in small requests, saving the watermarks as the requests
 // are accepted. A collector failure does not fail the job: its watermark simply stops at the last completed period.
 func (w MetricCollectionWorker) Work(ctx context.Context, job *river.Job[models.MetricsCollectionArgs]) error {
 	logger := utils.LoggerFromContext(ctx)
@@ -158,7 +158,7 @@ func (w MetricCollectionWorker) Work(ctx context.Context, job *river.Job[models.
 // buildMetricsBatches splits the result of a collection into batches, to be sent in order and stopping at the first
 // failure: the watermarks of a batch assume that all the previous batches were accepted.
 //
-// The global and snapshot metrics come first, with the legacy watermark. The periods of the counter collectors follow.
+// The global and snapshot metrics come first, with the snapshot watermark. The periods of the counter collectors follow.
 // They are grouped, and a period is only split when it does not fit in a batch on its own: its watermark then goes with
 // its last batch.
 //
@@ -267,8 +267,8 @@ func (w MetricCollectionWorker) saveWatermarks(ctx context.Context, watermarks m
 	})
 }
 
-// resolveWatermarks returns the "from" time for the snapshot collectors (legacy watermark) and for
-// each counter collector (own watermark only, seeded from the legacy one by a migration). Only a
+// resolveWatermarks returns the "from" time for the global and snapshot collectors (they share the snapshot watermark,
+// stored as "metrics") and for each counter collector (own watermark only, stored as "metrics:<name>"). Only a
 // missing watermark falls back to now - FallbackDuration; a read error fails the job, since falling back
 // would re-send already ingested data. All times are UTC and never after now.
 func (w MetricCollectionWorker) resolveWatermarks(ctx context.Context, now time.Time) (
@@ -277,12 +277,12 @@ func (w MetricCollectionWorker) resolveWatermarks(ctx context.Context, now time.
 	exec := w.executorFactory.NewExecutor()
 
 	snapshotFrom = now.Add(-w.config.FallbackDuration)
-	legacy, err := w.repository.GetWatermark(ctx, exec, nil, models.WatermarkTypeMetrics)
+	snapshot, err := w.repository.GetWatermark(ctx, exec, nil, models.WatermarkTypeMetrics)
 	if err != nil {
 		return time.Time{}, nil, errors.Wrap(err, "failed to get metrics watermark")
 	}
-	if legacy != nil && !legacy.WatermarkTime.IsZero() {
-		snapshotFrom = legacy.WatermarkTime.UTC()
+	if snapshot != nil && !snapshot.WatermarkTime.IsZero() {
+		snapshotFrom = snapshot.WatermarkTime.UTC()
 	}
 	if snapshotFrom.After(now) {
 		snapshotFrom = now
