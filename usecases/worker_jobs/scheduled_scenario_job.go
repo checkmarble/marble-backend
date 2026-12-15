@@ -15,8 +15,7 @@ const (
 )
 
 func NewScheduledScenarioPeriodicJob(orgId uuid.UUID) *river.PeriodicJob {
-	return NewPeriodicJob(
-		river.PeriodicInterval(SCHEDULED_SCENARIO_INTERVAL),
+	return NewOrgPeriodicJob(orgId, models.ScheduledScenarioArgs{}.Kind(), SCHEDULED_SCENARIO_INTERVAL,
 		func() (river.JobArgs, *river.InsertOpts) {
 			return models.ScheduledScenarioArgs{OrgId: orgId},
 				&river.InsertOpts{

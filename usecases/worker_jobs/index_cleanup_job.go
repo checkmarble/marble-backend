@@ -16,8 +16,7 @@ import (
 const INDEX_CLEANUP_WORKER_INTERVAL = time.Hour
 
 func NewIndexCleanupPeriodicJob(orgId uuid.UUID) *river.PeriodicJob {
-	return NewPeriodicJob(
-		river.PeriodicInterval(INDEX_CLEANUP_WORKER_INTERVAL),
+	return NewOrgPeriodicJob(orgId, models.IndexCleanupArgs{}.Kind(), INDEX_CLEANUP_WORKER_INTERVAL,
 		func() (river.JobArgs, *river.InsertOpts) {
 			return models.IndexCleanupArgs{
 					OrgId: orgId,

@@ -34,8 +34,7 @@ type analyticsExportRepository interface {
 }
 
 func NewAnalyticsExportJob(orgId uuid.UUID, interval time.Duration) *river.PeriodicJob {
-	return NewPeriodicJob(
-		river.PeriodicInterval(interval),
+	return NewOrgPeriodicJob(orgId, models.AnalyticsExportArgs{}.Kind(), interval,
 		func() (river.JobArgs, *river.InsertOpts) {
 			return models.AnalyticsExportArgs{
 					OrgId: orgId,

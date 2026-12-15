@@ -39,8 +39,7 @@ type offloadingRepository interface {
 }
 
 func NewOffloadingPeriodicJob(orgId uuid.UUID, interval time.Duration) *river.PeriodicJob {
-	return NewPeriodicJob(
-		river.PeriodicInterval(interval),
+	return NewOrgPeriodicJob(orgId, models.OffloadingArgs{}.Kind(), interval,
 		func() (river.JobArgs, *river.InsertOpts) {
 			return models.OffloadingArgs{
 					OrgId: orgId,

@@ -19,8 +19,7 @@ import (
 const RESCORING_BATCH_SIZE = 1000
 
 func NewScoreComputationJob(orgId uuid.UUID, interval time.Duration) *river.PeriodicJob {
-	return worker_jobs.NewPeriodicJob(
-		river.PeriodicInterval(interval),
+	return worker_jobs.NewOrgPeriodicJob(orgId, models.ScoreComputationArgs{}.Kind(), interval,
 		func() (river.JobArgs, *river.InsertOpts) {
 			return models.ScoreComputationArgs{
 					OrgId: orgId,
