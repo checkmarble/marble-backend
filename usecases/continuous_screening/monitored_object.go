@@ -466,56 +466,6 @@ func (uc *ContinuousScreeningUsecase) DoScreening(
 	return uc.executeScreeningWithRetry(ctx, config.Provider, query)
 }
 
-// DoScreeningForEntity performs screening for OpenSanction entities against Marble data (OpenSanction → Marble direction)
-// Used for dataset-triggered screenings (OpenSanction entity added/modified)
-func (uc *ContinuousScreeningUsecase) DoScreeningForEntity(
-	ctx context.Context,
-	exec repositories.Executor,
-	entity models.OpenSanctionsDeltaFileEntity,
-	config models.ContinuousScreeningConfig,
-	orgId uuid.UUID,
-) (models.ScreeningWithMatches, error) {
-	// Fetch whitelist entries for the entity and all its referent (previous) IDs
-	whitelists, err := uc.repository.SearchScreeningMatchWhitelistByIds(
-		ctx,
-		exec,
-		orgId,
-		nil,
-		append(entity.Referents, entity.Id),
-	)
-	if err != nil {
-		return models.ScreeningWithMatches{}, err
-	}
-	whitelistedEntityIds := make([]string, len(whitelists))
-	for i, whitelist := range whitelists {
-		whitelistedEntityIds[i] = whitelist.CounterpartyId
-	}
-
-	// Create the OpenSanction query to search Marble's custom dataset
-	query := models.OpenSanctionsQuery{
-		OrgConfig: models.OrganizationOpenSanctionsConfig{
-			MatchThreshold: config.MatchThreshold,
-			MatchLimit:     config.MatchLimit,
-		},
-		Queries: []models.OpenSanctionsCheckQuery{
-			{
-				Type:    entity.Schema,
-				Filters: entity.Properties,
-			},
-		},
-		WhitelistedEntityIds: whitelistedEntityIds,
-		Scope:                orgCustomDatasetName(orgId),
-		Explain:              true,
-	}
-
-	org, err := uc.repository.GetOrganizationById(ctx, exec, orgId)
-	if err != nil {
-		return models.ScreeningWithMatches{}, errors.Wrap(err, "could not retrieve organization")
-	}
-
-	return uc.executeScreeningWithRetry(ctx, org.GetScreeningProviderFor(models.ScreeningFeatureContinuousMonitoring), query)
-}
-
 func (uc *ContinuousScreeningUsecase) HandleCaseCreation(
 	ctx context.Context,
 	tx repositories.Transaction,

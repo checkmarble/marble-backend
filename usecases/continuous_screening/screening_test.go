@@ -1699,14 +1699,25 @@ func (suite *ScreeningTestSuite) TestLoadMoreContinuousScreeningMatches_NoNewMat
 	suite.AssertExpectations()
 }
 
-// A dataset-triggered screening keeps its entity payload in blob storage, with an empty DB column:
-// load more must read it back to search again, and keep the new matches (customer data) in the DB.
-func (suite *ScreeningTestSuite) TestLoadMoreContinuousScreeningMatches_DatasetUpdateOffloadedEntity() {
+// Once enriched, the entity payload of a dataset-triggered screening is Motiva's raw entity: dates have no
+// timezone and linked entities are nested objects. Load more must search again with the stored search input,
+// and read only the previous entity IDs (referents) from the offloaded payload, to find the whitelist.
+func (suite *ScreeningTestSuite) TestLoadMoreContinuousScreeningMatches_DatasetUpdateEnrichedEntity() {
 	stableId := pure_utils.NewId()
 	uc := suite.makeUsecase()
 	uc.offloadedReader = suite.makeOffloadedReader()
 	suite.Require().NoError(uc.offloadedReader.OffloadContinuousScreeningEntityPayload(suite.ctx, suite.orgId,
-		suite.screeningId, []byte(`{"id":"os-entity-1","schema":"Person","properties":{"name":["Jane Doe"]}}`)))
+		suite.screeningId, []byte(`{
+			"id": "os-entity-1",
+			"schema": "Person",
+			"referents": ["os-entity-old"],
+			"last_change": "2026-12-13T07:52:35",
+			"properties": {
+				"name": ["Jane Doe"],
+				"topics": ["sanction"],
+				"sanctions": [{"id": "sanction-1", "schema": "Sanction", "properties": {"program": ["Program"]}}]
+			}
+		}`)))
 
 	screening := models.ContinuousScreeningWithMatches{
 		ContinuousScreening: models.ContinuousScreening{
@@ -1717,7 +1728,25 @@ func (suite *ScreeningTestSuite) TestLoadMoreContinuousScreeningMatches_DatasetU
 			IsPartial:                         true,
 			TriggerType:                       models.ContinuousScreeningTriggerTypeDatasetUpdated,
 			OpenSanctionEntityId:              utils.Ptr("os-entity-1"),
+			SearchInput: []byte(`{
+				"queries": {"query-1": {
+					"schema": "Person",
+					"properties": {"name": ["Jane Doe"], "birthDate": ["1980-01-01"]},
+					"filters": {"properties.programId": [["customers"]]},
+					"params": null
+				}},
+				"params": {"include_datasets": null, "exclude_datasets": null, "exclude_entity_ids": ["stale"]}
+			}`),
 		},
+	}
+	config := models.ContinuousScreeningConfig{
+		StableId:       stableId,
+		OrgId:          suite.orgId,
+		Provider:       models.ScreeningProviderLexisNexis,
+		ObjectTypes:    []string{"customers"},
+		MatchThreshold: 80,
+		MatchLimit:     10,
+		Weights:        map[string]float64{"name_literal_match": 0.5},
 	}
 
 	suite.repository.On("GetContinuousScreeningWithMatchesById", mock.Anything, mock.Anything, suite.screeningId).
@@ -1725,16 +1754,26 @@ func (suite *ScreeningTestSuite) TestLoadMoreContinuousScreeningMatches_DatasetU
 	suite.enforceSecurity.On("WriteContinuousScreeningHit", suite.orgId).Return(nil)
 	suite.repository.On("LockContinuousScreeningById", mock.Anything, mock.Anything, suite.screeningId).Return(nil)
 	suite.repository.On("GetContinuousScreeningConfigByStableId", mock.Anything, mock.Anything, stableId).
-		Return(models.ContinuousScreeningConfig{StableId: stableId, OrgId: suite.orgId}, nil)
+		Return(config, nil)
 	suite.repository.On("SearchScreeningMatchWhitelistByIds", mock.Anything, mock.Anything, suite.orgId,
-		mock.Anything, mock.Anything).Return([]models.ScreeningWhitelist{}, nil)
-	suite.repository.On("GetOrganizationById", mock.Anything, mock.Anything, suite.orgId).
-		Return(models.Organization{Id: suite.orgId}, nil)
-	suite.screeningProvider.On("Search", mock.Anything, mock.Anything, mock.MatchedBy(func(q models.OpenSanctionsQuery) bool {
-		return q.Queries[0].Filters["name"][0] == "Jane Doe"
-	})).Return(models.ScreeningRawSearchResponseWithMatches{
+		[]string(nil), []string{"os-entity-old", "os-entity-1"}).
+		Return([]models.ScreeningWhitelist{{EntityId: "os-entity-old", CounterpartyId: "customers_whitelisted"}}, nil)
+	suite.screeningProvider.On("Search", mock.Anything, models.ScreeningProviderOpenSanctions, models.OpenSanctionsQuery{
+		OrgConfig: models.OrganizationOpenSanctionsConfig{MatchThreshold: 80, MatchLimit: MaxScreeningCandidates},
+		Config:    models.ScreeningConfig{Weights: config.Weights},
+		Queries: []models.OpenSanctionsCheckQuery{{
+			Type:    "Person",
+			Filters: models.OpenSanctionsFilter{"name": {"Jane Doe"}, "birthDate": {"1980-01-01"}},
+		}},
+		WhitelistedEntityIds: []string{"customers_whitelisted"},
+		Scope:                orgCustomDatasetName(suite.orgId),
+		Partition:            true,
+		ObjectTypes:          []string{"customers"},
+		Explain:              true,
+	}).Return(models.ScreeningRawSearchResponseWithMatches{
 		Matches: []models.ScreeningMatch{{EntityId: "new_1", Payload: []byte(`{"id":"new_1"}`)}},
 	}, nil)
+	// The new matches are customer data: they stay in the DB column.
 	suite.repository.On("InsertContinuousScreeningMatches", mock.Anything, mock.Anything,
 		suite.screeningId, mock.MatchedBy(func(matches []models.ContinuousScreeningMatch) bool {
 			return len(matches) == 1 && string(matches[0].Payload) == `{"id":"new_1"}`

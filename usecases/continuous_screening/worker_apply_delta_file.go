@@ -581,24 +581,6 @@ func (w *ApplyDeltaFileWorker) buildOpenSanctionQuery(
 	updateJob models.EnrichedContinuousScreeningUpdateJob,
 	record models.OpenSanctionsDeltaFileRecord,
 ) (query models.OpenSanctionsQuery, err error) {
-	// Fetch whitelist entries for the entity and all its referent (previous) IDs.
-	// We then collect their CounterpartyId values and pass them as WhitelistedEntityIds
-	// to exclude those counterparties from screening.
-	whitelists, err := w.repository.SearchScreeningMatchWhitelistByIds(
-		ctx,
-		exec,
-		updateJob.OrgId,
-		nil,
-		append(record.Entity.Referents, record.Entity.Id),
-	)
-	if err != nil {
-		return models.OpenSanctionsQuery{}, err
-	}
-	whitelistedEntityIds := make([]string, len(whitelists))
-	for i, whitelist := range whitelists {
-		whitelistedEntityIds[i] = whitelist.CounterpartyId
-	}
-
 	// Filter only the query; preserve the complete source entity for its stored payload.
 	filters := maps.Clone(record.Entity.Properties)
 	for _, property := range datasetUpdatePropertyBlacklist {
@@ -611,26 +593,9 @@ func (w *ApplyDeltaFileWorker) buildOpenSanctionQuery(
 	// strip it from the incoming record's scoring properties to avoid noise.
 	delete(filters, "programId")
 
-	return models.OpenSanctionsQuery{
-		OrgConfig: models.OrganizationOpenSanctionsConfig{
-			MatchThreshold: updateJob.Config.MatchThreshold,
-			MatchLimit:     updateJob.Config.MatchLimit,
-		},
-		Config: models.ScreeningConfig{
-			Weights: updateJob.Config.Weights,
-		},
-		Queries: []models.OpenSanctionsCheckQuery{
-			{
-				Type:    record.Entity.Schema,
-				Filters: filters,
-			},
-		},
-		WhitelistedEntityIds: whitelistedEntityIds,
-		Scope:                orgCustomDatasetName(updateJob.OrgId),
-		Partition:            true,
-		ObjectTypes:          updateJob.Config.ObjectTypes,
-		Explain:              true,
-	}, nil
+	return buildDatasetUpdateQuery(ctx, exec, w.repository, updateJob.OrgId, updateJob.Config,
+		record.Entity.Id, record.Entity.Referents,
+		[]models.OpenSanctionsCheckQuery{{Type: record.Entity.Schema, Filters: filters}})
 }
 
 func (w *ApplyDeltaFileWorker) handleError(

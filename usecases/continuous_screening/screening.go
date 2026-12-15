@@ -1075,18 +1075,33 @@ func (uc *ContinuousScreeningUsecase) loadMoreDatasetUpdate(
 		)
 	}
 
+	queries, err := checkQueriesFromSearchInput(continuousScreening.SearchInput)
+	if err != nil {
+		return models.ScreeningWithMatches{}, err
+	}
+
 	// Offloaded entity payloads leave the DB column empty.
 	if err := uc.offloadedReader.HydrateContinuousScreeningEntity(ctx, &continuousScreening); err != nil {
 		return models.ScreeningWithMatches{}, err
 	}
 
-	// Parse the OpenSanction entity payload to extract the entity data
-	var entity models.OpenSanctionsDeltaFileEntity
+	// Read only the previous entity IDs, needed to find the whitelist. The enrichment replaces the rest of the
+	// payload with Motiva's raw entity, whose dates have no timezone and whose properties hold nested entities.
+	var entity struct {
+		Referents []string `json:"referents"`
+	}
 	if err := json.Unmarshal(continuousScreening.OpenSanctionEntityPayload, &entity); err != nil {
 		return models.ScreeningWithMatches{}, errors.Wrap(err,
 			"failed to unmarshal OpenSanction entity payload")
 	}
 
-	// Perform the screening using the dedicated method for entity screening
-	return uc.DoScreeningForEntity(ctx, exec, entity, config, continuousScreening.OrgId)
+	query, err := buildDatasetUpdateQuery(ctx, exec, uc.repository, continuousScreening.OrgId, config,
+		*continuousScreening.OpenSanctionEntityId, entity.Referents, queries)
+	if err != nil {
+		return models.ScreeningWithMatches{}, err
+	}
+
+	// Searches in this direction should use the Open Sanctions schema (no complex topics filters),
+	// whatever the organization's provider.
+	return uc.executeScreeningWithRetry(ctx, models.ScreeningProviderOpenSanctions, query)
 }
