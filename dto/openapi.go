@@ -76,7 +76,10 @@ func objectFields(table models.Table) (openapi3.Schemas, []string) {
 		}
 
 		switch field.DataType {
-		case models.String:
+		case models.Bool:
+			types = openapi3.Types{openapi3.TypeBoolean}
+		case models.String, models.IpAddress, models.Coords:
+			// IP addresses (v4 or v6) and coordinates ("lat,lng") are ingested as strings
 			types = openapi3.Types{openapi3.TypeString}
 		case models.Int:
 			types = openapi3.Types{openapi3.TypeInteger}
