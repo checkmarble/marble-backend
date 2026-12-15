@@ -800,7 +800,8 @@ func (usecase *CaseUseCase) UpdateCase(
 	userId string,
 	updateCaseAttributes models.UpdateCaseAttributes,
 ) (models.Case, error) {
-	trackUpdate := func() {}
+	updateDone := false
+	isFirstCaseClosed := false
 
 	updatedCase, err := executor_factory.TransactionReturnValue(ctx, usecase.transactionFactory, func(
 		tx repositories.Transaction,
@@ -845,45 +846,48 @@ func (usecase *CaseUseCase) UpdateCase(
 				fmt.Sprintf("invalid case status transition from %s to %s", c.Status, updateCaseAttributes.Status))
 		}
 
-		trackUpdate, err = usecase.applyCaseUpdate(ctx, tx, userId, updateCaseAttributes, c)
+		isFirstCaseClosed, err = usecase.applyCaseUpdate(ctx, tx, userId, updateCaseAttributes, c)
 		if err != nil {
 			return models.Case{}, err
 		}
+		updateDone = true
 		return usecase.getCaseWithDetails(ctx, tx, updateCaseAttributes.Id)
 	})
 	if err != nil {
 		return models.Case{}, err
 	}
 
-	trackUpdate()
+	if updateDone {
+		trackCaseUpdatedEvents(ctx, updatedCase.Id, updateCaseAttributes, isFirstCaseClosed)
+	}
 
 	return updatedCase, nil
 }
 
 // applyCaseUpdate writes an update of c and everything that follows from it. The caller has checked that the update is
-// allowed. The returned function sends the analytics events of the update, call it once the transaction is committed.
+// allowed.
 func (usecase *CaseUseCase) applyCaseUpdate(
 	ctx context.Context,
 	tx repositories.Transaction,
 	userId string,
 	updateCaseAttributes models.UpdateCaseAttributes,
 	c models.Case,
-) (func(), error) {
+) (isFirstCaseClosed bool, err error) {
 	if updateCaseAttributes.Outcome != "" {
 		if !slices.Contains(models.ValidCaseOutcomes, updateCaseAttributes.Outcome) {
-			return nil, errors.Wrap(models.BadParameterError,
+			return false, errors.Wrap(models.BadParameterError,
 				fmt.Sprintf("invalid case outcome '%s'", updateCaseAttributes.Outcome))
 		}
 
 		featureAccess, err := usecase.featureAccessReader.GetOrganizationFeatureAccess(ctx, c.OrganizationId, nil)
 		if err != nil {
-			return nil, err
+			return false, err
 		}
 
 		if featureAccess.UserScoring.IsAllowed() {
 			decisions, err := usecase.decisionRepository.DecisionsByCaseId(ctx, tx, c.OrganizationId, c.Id)
 			if err != nil {
-				return nil, err
+				return false, err
 			}
 
 			if err := usecase.scoringScoreUsecase.EnqueueComputationForDecisions(ctx, tx, c.OrganizationId, decisions); err != nil {
@@ -894,7 +898,7 @@ func (usecase *CaseUseCase) applyCaseUpdate(
 
 			entities, err := usecase.repository.ListCaseManualEntities(ctx, tx, c.OrganizationId, c.Id)
 			if err != nil {
-				return nil, err
+				return false, err
 			}
 			refs := pure_utils.Map(entities, func(entity models.CaseManualEntity) models.CaseEntityRef {
 				return entity.CaseEntityRef
@@ -909,35 +913,35 @@ func (usecase *CaseUseCase) applyCaseUpdate(
 	}
 
 	if err := usecase.repository.UpdateCase(ctx, tx, updateCaseAttributes); err != nil {
-		return nil, err
+		return false, err
 	}
 
 	switch updateCaseAttributes.Status {
 	case "":
 		if err := usecase.PerformCaseActionSideEffects(ctx, tx, c); err != nil {
-			return nil, err
+			return false, err
 		}
 	default:
 		if err := usecase.performCaseActionSideEffectsWithoutStatusChange(ctx, tx, c); err != nil {
-			return nil, err
+			return false, err
 		}
 
 		if updateCaseAttributes.Status == models.CaseClosed {
 			if err := usecase.triggerAutoAssignment(ctx, tx,
 				c.OrganizationId, c.InboxId); err != nil {
-				return nil, errors.Wrap(err, "could not trigger auto-assignment")
+				return false, errors.Wrap(err, "could not trigger auto-assignment")
 			}
 		}
 	}
 
 	if err := usecase.updateCaseCreateEvents(ctx, tx, updateCaseAttributes, c, userId); err != nil {
-		return nil, err
+		return false, err
 	}
 
 	// The webhook only holds the case itself, not its screenings, decisions, events or files.
 	updatedCase, err := usecase.repository.GetCaseById(ctx, tx, updateCaseAttributes.Id)
 	if err != nil {
-		return nil, err
+		return false, err
 	}
 
 	err = usecase.webhookEventsUsecase.CreateWebhookEvent(ctx, tx, models.WebhookEventCreate{
@@ -945,57 +949,57 @@ func (usecase *CaseUseCase) applyCaseUpdate(
 		EventContent:   models.NewWebhookEventCaseUpdated(updatedCase),
 	})
 	if err != nil {
-		return nil, err
+		return false, err
 	}
 
-	isFirstCaseClosed := false
 	if updateCaseAttributes.Status == models.CaseClosed && c.Status != models.CaseClosed {
-		isFirstCaseClosed, err = usecase.recordFirstCaseClosed(ctx, tx, c.OrganizationId)
-		if err != nil {
-			return nil, err
-		}
+		return usecase.recordFirstCaseClosed(ctx, tx, c.OrganizationId)
 	}
 
-	return func() { trackCaseUpdatedEvents(ctx, c.Id, updateCaseAttributes, isFirstCaseClosed) }, nil
+	return false, nil
 }
 
 // CloseCaseIfScreeningsAllNoHit closes a continuous screening case as a false positive when all its screenings ended at
 // no_hit. Call it in the transaction that ends a screening at no_hit, once the caller may act on the case, and not when
 // reading a case: a case that was reopened on purpose also has all its screenings at no_hit.
-//
-// The returned function sends the analytics events of the closure, call it once the transaction is committed.
 func (usecase *CaseUseCase) CloseCaseIfScreeningsAllNoHit(
 	ctx context.Context,
 	tx repositories.Transaction,
 	userId string,
 	caseId string,
-) (func(), error) {
+) error {
 	// The last screenings of a case can end concurrently: the lock makes the second transaction see the first one's.
 	if err := usecase.repository.LockCaseById(ctx, tx, caseId); err != nil {
-		return nil, errors.Wrap(err, "could not lock case")
+		return errors.Wrap(err, "could not lock case")
 	}
 	c, err := usecase.repository.GetCaseById(ctx, tx, caseId)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if c.Status == models.CaseClosed {
-		return func() {}, nil
+		return nil
 	}
 
 	allNoHit, err := usecase.repository.AreContinuousScreeningsOfCaseAllNoHit(ctx, tx, c.OrganizationId, caseId)
 	if err != nil {
-		return nil, errors.Wrap(err, "could not read the screening statuses of the case")
+		return errors.Wrap(err, "could not read the screening statuses of the case")
 	}
 	if !allNoHit {
-		return func() {}, nil
+		return nil
 	}
 
-	trackUpdate, err := usecase.applyCaseUpdate(ctx, tx, userId, models.UpdateCaseAttributes{
+	closure := models.UpdateCaseAttributes{
 		Id:      caseId,
 		Status:  models.CaseClosed,
 		Outcome: models.CaseFalsePositive,
-	}, c)
-	return trackUpdate, errors.Wrap(err, "could not close case as false positive")
+	}
+	isFirstCaseClosed, err := usecase.applyCaseUpdate(ctx, tx, userId, closure, c)
+	if err != nil {
+		return errors.Wrap(err, "could not close case as false positive")
+	}
+	// Sent before the commit, to keep the callers simple: at worst an event is sent for a closure that was rolled back.
+	trackCaseUpdatedEvents(ctx, caseId, closure, isFirstCaseClosed)
+	return nil
 }
 
 func (usecase *CaseUseCase) Snooze(ctx context.Context, req models.CaseSnoozeRequest) error {

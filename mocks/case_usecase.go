@@ -29,7 +29,7 @@ func (m *CaseEditor) PerformCaseActionSideEffects(ctx context.Context, tx reposi
 	return args.Error(0)
 }
 
-func (m *CaseEditor) CloseCaseIfScreeningsAllNoHit(ctx context.Context, tx repositories.Transaction, userId, caseId string) (func(), error) {
+func (m *CaseEditor) CloseCaseIfScreeningsAllNoHit(ctx context.Context, tx repositories.Transaction, userId, caseId string) error {
 	args := m.Called(ctx, tx, userId, caseId)
-	return args.Get(0).(func()), args.Error(1)
+	return args.Error(0)
 }
