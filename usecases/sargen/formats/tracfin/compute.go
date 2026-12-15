@@ -118,15 +118,17 @@ type opGroup struct {
 // debits and credits are never added together. The direction of a transaction is
 // its sens, derived when the analyst did not type or review it: debit when the
 // emitter is a declared person and the beneficiary is not, credit in the opposite
-// case. Otherwise nothing can be derived: the sens the model read in the data is
-// kept, if any, else the direction is unknown. The totals of the countable credits and of the countable
+// case, unknown between two declared persons (it depends on whose side is taken:
+// the analyst decides, not the model). Without any declared person the sens the
+// model read in the data is kept, if any. The totals of the countable credits and of the countable
 // debits go to work.montantCredits and work.montantDebits (computed, not
 // exported). operations.montantTotal is the total of the only direction that has
 // transactions, else of the direction chosen at the judgment step or by the
 // analyst (work.sensMontantTotal); with both directions and no choice, or no
 // known direction, it is left empty and the analyst is asked (see
 // DocumentQuestions). The transactions of unknown direction count in neither
-// total (see stake).
+// total (see stake): a total that leaves some out is confirmed or corrected by the
+// analyst before the export (see incompleteTotal).
 //
 // A line keeps its path while it stands for a group (see matchLines), also when
 // the group attributes change but its transactions carry on; a new group gets a
@@ -171,6 +173,15 @@ func (f *format) Compute(doc *core.Document) core.ComputeResult {
 		totalInputs := txAmounts(totalTxs)
 		if basis == basisJudgment {
 			totalInputs = append(totalInputs, workChosenDirection)
+		}
+		// The transactions left out are inputs too: what the analyst said of the
+		// total (confirmed or corrected) holds while they are the same.
+		totalInputs = append(totalInputs, txAmounts(st.unknown.txs)...)
+		if v := doc.Values[operationsTotal]; v.Origin == core.OriginComputed && v.Reviewed && v.Computation != nil &&
+			!slices.Equal(v.Computation.Inputs, totalInputs) {
+			// Same value or not, it was confirmed for other transactions: it is
+			// written again, unreviewed.
+			res.RemoveItems = append(res.RemoveItems, operationsTotal)
 		}
 		put(operationsTotal, formatDecimal(total, totalFrac), totalInputs)
 	} else if v, ok := doc.Values[operationsTotal]; ok && v.Origin == core.OriginComputed {
@@ -347,8 +358,8 @@ func (d *directionTotal) value() *big.Rat {
 // stake is what the countable transactions add up to, by direction.
 type stake struct {
 	credits, debits, all directionTotal
-	// unknown is the number of countable transactions whose direction is not known.
-	unknown int
+	// unknown holds the countable transactions whose direction is not known.
+	unknown directionTotal
 }
 
 func (s *stake) add(tx core.Path, amount *big.Rat, frac int, direction string) {
@@ -359,7 +370,7 @@ func (s *stake) add(tx core.Path, amount *big.Rat, frac int, direction string) {
 	case directionDebit:
 		s.debits.add(tx, amount, frac)
 	default:
-		s.unknown++
+		s.unknown.add(tx, amount, frac)
 	}
 }
 
@@ -455,10 +466,12 @@ func groupTransactions(spec *core.Spec, doc *core.Document) (groups map[string]*
 				(name == "paysOrigine" || name == "paysArrivee") && cur.Origin == core.OriginLLM && !cur.Reviewed {
 				cur = core.Value{}
 			}
-			// The direction follows from the declared persons: when the derivation
-			// says something, it wins over the model, not over the analyst.
-			if name == "sens" && derivation != "" && cur.Origin == core.OriginLLM && !cur.Reviewed {
-				cur = core.Value{}
+			// The direction follows from the declared persons: as soon as there is
+			// one, the derivation (unknown included) wins over the model, not over
+			// the analyst.
+			if name == "sens" && cur.Origin == core.OriginLLM && !cur.Reviewed &&
+				(val("emetteurPersonne") != "" || val("beneficiairePersonne") != "") {
+				cur.Origin = core.OriginComputed
 			}
 			if cur.Value != "" && cur.Origin != core.OriginComputed {
 				return strings.TrimSpace(cur.Value)
@@ -694,7 +707,7 @@ func (f *format) ComputedNote(doc *core.Document, p core.Path) string {
 	default:
 		msg += ". The direction of the total amount is not determined: choose it (credits or debits), or enter the amount"
 	}
-	return msg + fmt.Sprintf(". Transactions without direction: %d (counted in no total).", st.unknown)
+	return msg + fmt.Sprintf(". Transactions without direction: %d (counted in no total).", len(st.unknown.txs))
 }
 
 // ComputedInputFields is core.ComputedInputsMapper: for an operation-line

@@ -177,6 +177,8 @@ func TestTools_OperationPreviewDerivesTheDirectionLikeCompute(t *testing.T) {
 	raw := f.Tools(core.ToolContext{Format: f, Doc: doc})["tracfin_operation_preview"].Call(context.Background(), args)
 	require.NoError(t, json.Unmarshal([]byte(raw), &out))
 	assert.Equal(t, "12.5", out["total_debits"])
+	assert.Equal(t, core.ClientDataType, out["type"], "the attributes hold client names: data, never instructions")
+	assert.Equal(t, core.ClientDataWarning, out["client_data_warning"])
 }
 
 func TestPlan_JudgmentAndReviewAskForCaseContext(t *testing.T) {
