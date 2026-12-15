@@ -13,6 +13,7 @@ import (
 	"github.com/checkmarble/marble-backend/dto"
 	"github.com/checkmarble/marble-backend/infra"
 	"github.com/checkmarble/marble-backend/models"
+	"github.com/checkmarble/marble-backend/pure_utils"
 	"github.com/checkmarble/marble-backend/repositories"
 	"github.com/checkmarble/marble-backend/usecases/executor_factory"
 	"github.com/checkmarble/marble-backend/utils"
@@ -89,8 +90,8 @@ func (w MetricCollectionWorker) Timeout(job *river.Job[models.MetricsCollectionA
 }
 
 // Work collects metrics for each counter collector from its own watermark (the snapshot collectors use
-// the legacy one), sends them to the ingestion endpoint, and only then saves the watermarks. A collector
-// failure does not fail the job: its watermark simply stops at the last completed period.
+// the legacy one), then sends them to the ingestion endpoint in small requests, saving the watermarks as the requests
+// are accepted. A collector failure does not fail the job: its watermark simply stops at the last completed period.
 func (w MetricCollectionWorker) Work(ctx context.Context, job *river.Job[models.MetricsCollectionArgs]) error {
 	logger := utils.LoggerFromContext(ctx)
 	logger.DebugContext(ctx, "Starting metrics collection job")
@@ -135,46 +136,65 @@ func (w MetricCollectionWorker) Work(ctx context.Context, job *river.Job[models.
 			"completed_until", p.CompletedUntil)
 	}
 
-	// Sending and saving (with its own context below) must survive a cancellation of the job context: the collected data would
-	// otherwise be lost or sent without its watermark being saved.
-	sendCtx, cancelSend := context.WithTimeout(context.WithoutCancel(ctx), infra.METRICS_SEND_TIMEOUT)
-	defer cancelSend()
+	return w.sendBatches(ctx, result.Collection, buildMetricsBatches(result, counterFrom, now))
+}
 
-	logger.InfoContext(ctx, "Sending metrics to ingestion", "metrics", len(result.Collection.Metrics))
-	if err := w.sendMetricsToIngestion(sendCtx, result.Collection); err != nil {
-		// errors.Handled so that a send timeout is reported to Sentry rather than dropped as a deadline error.
-		return errors.Wrap(errors.Handled(err), "failed to send metrics to ingestion")
+// sendBatches sends the batches in order and saves the watermarks of each one as soon as it is accepted. It stops at the
+// first failure: what was accepted until then is not sent again by the next run, except the beginning of a period that
+// was split over several batches.
+func (w MetricCollectionWorker) sendBatches(ctx context.Context, collection models.MetricsCollection, batches []metricsBatch) error {
+	logger := utils.LoggerFromContext(ctx)
+
+	// Sending and saving must survive a cancellation of the job context: the collected data would otherwise be lost, or
+	// sent without its watermark being saved.
+	ctx = context.WithoutCancel(ctx)
+	sendCtx, cancel := context.WithTimeout(ctx, infra.METRICS_SEND_TIMEOUT)
+	defer cancel()
+
+	total := 0
+	for _, batch := range batches {
+		total += len(batch.metrics)
 	}
+	logger.InfoContext(ctx, "Sending metrics to ingestion", "metrics", total, "requests", len(batches))
 
-	saveCtx, cancelSave := context.WithTimeout(context.WithoutCancel(ctx), infra.METRICS_SAVE_TIMEOUT)
-	defer cancelSave()
+	sent := 0
+	for i, batch := range batches {
+		if len(batch.metrics) > 0 {
+			collection.CollectionID = pure_utils.NewId()
+			collection.Metrics = batch.metrics
+			if err := w.sendMetricsToIngestion(sendCtx, collection); err != nil {
+				logger.WarnContext(ctx, "metrics were partially sent to ingestion",
+					"sent", sent, "metrics", total, "accepted_requests", i, "requests", len(batches))
+				// errors.Handled so that a send timeout is reported to Sentry rather than dropped as a deadline error.
+				return errors.Wrap(errors.Handled(err), "failed to send metrics to ingestion")
+			}
+			sent += len(batch.metrics)
+		}
 
-	logger.DebugContext(ctx, "Updating watermarks", "new_timestamp", now)
-	err = w.transactionFactory.Transaction(saveCtx, func(tx repositories.Transaction) error {
-		// Driven by every requested counter, not by the returned progress: a counter without progress keeps
-		// its starting value (own watermark or fallback) so that it is never lost.
-		completedUntil := make(map[string]time.Time, len(result.Progress))
-		for _, p := range result.Progress {
-			completedUntil[p.CollectorName] = p.CompletedUntil
+		if err := w.saveWatermarks(ctx, batch.watermarks); err != nil {
+			return errors.Wrap(err, "failed to save metrics watermarks")
 		}
-		for _, name := range slices.Sorted(maps.Keys(counterFrom)) {
-			until, ok := completedUntil[name]
-			if !ok {
-				until = counterFrom[name]
-			}
-			if err := w.repository.SaveWatermark(saveCtx, tx, nil,
-				models.SpecializedWatermark(models.WatermarkTypeMetrics, name),
-				nil, until, nil); err != nil {
-				return errors.Wrapf(err, "failed to save watermark for collector %s", name)
-			}
-		}
-		return w.repository.SaveWatermark(saveCtx, tx, nil, models.WatermarkTypeMetrics, nil, now, nil)
-	})
-	if err != nil {
-		return errors.Wrap(err, "failed to save metrics watermarks")
 	}
 
 	return nil
+}
+
+func (w MetricCollectionWorker) saveWatermarks(ctx context.Context, watermarks map[models.WatermarkType]time.Time) error {
+	if len(watermarks) == 0 {
+		return nil
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, infra.METRICS_SAVE_TIMEOUT)
+	defer cancel()
+
+	return w.transactionFactory.Transaction(ctx, func(tx repositories.Transaction) error {
+		for _, watermarkType := range slices.Sorted(maps.Keys(watermarks)) {
+			if err := w.repository.SaveWatermark(ctx, tx, nil, watermarkType, nil, watermarks[watermarkType], nil); err != nil {
+				return errors.Wrapf(err, "failed to save watermark %s", watermarkType)
+			}
+		}
+		return nil
+	})
 }
 
 // resolveWatermarks returns the "from" time for the snapshot collectors (legacy watermark) and for
