@@ -169,6 +169,12 @@ type UpdateCaseAttributes struct {
 	ReviewLevel *string
 }
 
+// CaseClosure is a case that was closed automatically, to track once its transaction is committed.
+type CaseClosure struct {
+	CaseId            string
+	IsFirstCaseClosed bool
+}
+
 type CreateCaseCommentAttributes struct {
 	Id      string
 	Comment string
