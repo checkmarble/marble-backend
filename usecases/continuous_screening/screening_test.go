@@ -2,6 +2,7 @@ package continuous_screening
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	"github.com/checkmarble/marble-backend/infra"
@@ -1525,13 +1526,17 @@ func (suite *ScreeningTestSuite) TestLoadMoreContinuousScreeningMatches() {
 
 	suite.repository.On("SearchScreeningMatchWhitelist", mock.Anything, mock.Anything,
 		suite.orgId, mock.Anything, mock.Anything).
-		Return([]models.ScreeningWhitelist{}, nil)
+		Return([]models.ScreeningWhitelist{
+			{EntityId: "existing_2"}, // Also stored as a match: excluded once
+			{EntityId: "whitelisted_1"},
+		}, nil)
 
 	suite.ingestedDataReader.On("QueryIngestedObject", mock.Anything, mock.Anything, table, "test-object-id", mock.Anything).
 		Return([]models.DataModelObject{ingestedObject}, nil)
 
 	suite.screeningProvider.On("Search", mock.Anything, mock.Anything, mock.MatchedBy(func(q models.OpenSanctionsQuery) bool {
-		return q.OrgConfig.MatchLimit == 500 && q.Config.Datasets[0] == "dataset1"
+		return q.Config.Datasets[0] == "dataset1" && q.RequireAllExcludedEntityIds &&
+			slices.Equal(q.WhitelistedEntityIds, []string{"existing_1", "existing_2", "existing_3", "whitelisted_1"})
 	})).Return(searchResponse, nil)
 
 	insertedMatches := []models.ContinuousScreeningMatch{
@@ -1728,7 +1733,8 @@ func (suite *ScreeningTestSuite) TestLoadMoreContinuousScreeningMatches_NoNewMat
 		Return([]models.DataModelObject{ingestedObject}, nil)
 
 	suite.screeningProvider.On("Search", mock.Anything, mock.Anything, mock.MatchedBy(func(q models.OpenSanctionsQuery) bool {
-		return q.OrgConfig.MatchLimit == 500 && q.Config.Datasets[0] == "dataset1"
+		return q.Config.Datasets[0] == "dataset1" && q.RequireAllExcludedEntityIds &&
+			slices.Equal(q.WhitelistedEntityIds, []string{"existing_1", "existing_2", "existing_3"})
 	})).Return(searchResponse, nil)
 
 	// InsertContinuousScreeningMatches called with empty slice (no new matches)

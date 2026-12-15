@@ -351,6 +351,13 @@ func (repo OpenSanctionsRepository) Search(ctx context.Context, providerName mod
 	ctx, span := utils.OpenTelemetryTracerFromContext(ctx).Start(ctx, "yente-request")
 	defer span.End()
 
+	if query.RequireAllExcludedEntityIds && !repo.Config.MotivaFeatures(ctx).BodyParams {
+		return models.ScreeningRawSearchResponseWithMatches{}, errors.Wrap(
+			models.UnprocessableEntityError,
+			"screening API does not accept unbounded exclude_entity_ids, can't load more results",
+		)
+	}
+
 	req, rawQuery, err := provider.SearchRequest(ctx, &query)
 	if err != nil {
 		return models.ScreeningRawSearchResponseWithMatches{}, err
