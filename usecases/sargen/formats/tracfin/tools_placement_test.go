@@ -159,6 +159,26 @@ func TestTools_OperationPreviewWithCandidateFillsAndBounds(t *testing.T) {
 	}
 }
 
+// The preview answers what Compute will do of the model's values: a direction the
+// declared persons contradict gives way to the derived one.
+func TestTools_OperationPreviewDerivesTheDirectionLikeCompute(t *testing.T) {
+	f := planFormat(t)
+	doc := core.NewDocument()
+	doc.AddItem("personnes.pp", "pp")
+	item := doc.AddItem("work.transactions", "transactions")
+	args, err := json.Marshal(map[string]any{"fills": []map[string]string{
+		{"path": string(item.Child("montant")), "value": "12.5"},
+		{"path": string(item.Child("devise")), "value": "EUR"},
+		{"path": string(item.Child("emetteurPersonne")), "value": "personnes.pp[pp-1]"},
+		{"path": string(item.Child("sens")), "value": "credit"},
+	}})
+	require.NoError(t, err)
+	var out map[string]any
+	raw := f.Tools(core.ToolContext{Format: f, Doc: doc})["tracfin_operation_preview"].Call(context.Background(), args)
+	require.NoError(t, json.Unmarshal([]byte(raw), &out))
+	assert.Equal(t, "12.5", out["total_debits"])
+}
+
 func TestPlan_JudgmentAndReviewAskForCaseContext(t *testing.T) {
 	f := planFormat(t)
 	waves, _ := planRun(t, f, core.PlanState{

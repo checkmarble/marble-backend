@@ -112,6 +112,16 @@ func (f *format) operationPreview(doc *core.Document, args json.RawMessage) stri
 		for _, r := range res.Rejected {
 			rejected = append(rejected, string(r.Fill.Path)+" : "+r.Issue.Message)
 		}
+		// They are the model's values: the derivations win over them like in Compute.
+		for _, p := range res.Applied {
+			v := doc.Values[p]
+			if v.Value == "" {
+				delete(doc.Values, p) // left empty, not cleared by the analyst
+				continue
+			}
+			v.Origin = core.OriginLLM
+			doc.Values[p] = v
+		}
 	}
 	groups, order, minDate, maxDate, st, _ := groupTransactions(f.spec, doc)
 	total, totalFrac, _, basis := st.total(chosenDirection(doc))
