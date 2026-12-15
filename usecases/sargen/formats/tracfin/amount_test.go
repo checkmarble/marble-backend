@@ -157,6 +157,35 @@ func TestAmount_DirectionIsDerivedFromDeclaredPersons(t *testing.T) {
 	assert.Empty(t, doc.Values[debit.Child("sens")].Value)
 }
 
+// The direction follows from the declared persons: the model's value gives way to
+// the derivation, unless it was reviewed or the derivation says nothing.
+func TestAmount_DerivedDirectionReplacesTheModelOne(t *testing.T) {
+	doc := core.NewDocument()
+	const person, other = "personnes.pp[pp-1]", "personnes.pp[pp-2]"
+	doc.AddItem("personnes.pp", "pp")
+	doc.AddItem("personnes.pp", "pp")
+	mk := func(montant string, sens core.Value, beneficiary string) core.Path {
+		tx := stakeTx(doc, montant, "")
+		doc.Values[tx.Child("emetteurPersonne")] = core.Value{Value: person, Origin: core.OriginLLM}
+		if beneficiary != "" {
+			doc.Values[tx.Child("beneficiairePersonne")] = core.Value{Value: beneficiary, Origin: core.OriginLLM}
+		}
+		doc.Values[tx.Child("sens")] = sens
+		return tx
+	}
+	contradicted := mk("700", core.Value{Value: "credit", Origin: core.OriginLLM}, "")
+	reviewed := mk("30", core.Value{Value: "credit", Origin: core.OriginLLM, Reviewed: true}, "")
+	between := mk("5", core.Value{Value: "credit", Origin: core.OriginLLM}, other)
+	computeStake(t, doc)
+
+	assert.Equal(t, "debit", doc.Values[contradicted.Child("sens")].Value, "only the emitter is declared")
+	assert.Equal(t, core.OriginComputed, doc.Values[contradicted.Child("sens")].Origin)
+	assert.Equal(t, "credit", doc.Values[reviewed.Child("sens")].Value, "the analyst reviewed it")
+	assert.Equal(t, "credit", doc.Values[between.Child("sens")].Value, "nothing to derive between two declared persons")
+	assert.Equal(t, "700", doc.Values["work.montantDebits"].Value)
+	assert.Equal(t, "35", doc.Values["work.montantCredits"].Value)
+}
+
 func TestAmount_UnknownDirectionsAreExcludedAndCountedInTheNote(t *testing.T) {
 	doc := core.NewDocument()
 	stakeTx(doc, "100", "debit")

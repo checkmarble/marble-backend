@@ -111,13 +111,15 @@ type opGroup struct {
 // two letters) of the IBAN of the emitter's / beneficiary's financial reference,
 // when it is in the country list. A derived value is written as computed: it is
 // recomputed while it stays computed, and never replaces a value written by the
-// analyst or the model, nor a field the analyst cleared by hand.
+// analyst or the model (except the unknown country), nor a field the analyst
+// cleared by hand.
 //
 // Direction and amount at stake (TRACFIN focus sheet « Le montant en jeu »):
 // debits and credits are never added together. The direction of a transaction is
-// its sens; when empty (or computed) it is derived: debit when the emitter is a
-// declared person and the beneficiary is not, credit in the opposite case,
-// unknown otherwise. The totals of the countable credits and of the countable
+// its sens, derived when the analyst did not type or review it: debit when the
+// emitter is a declared person and the beneficiary is not, credit in the opposite
+// case. Otherwise nothing can be derived: the sens the model read in the data is
+// kept, if any, else the direction is unknown. The totals of the countable credits and of the countable
 // debits go to work.montantCredits and work.montantDebits (computed, not
 // exported). operations.montantTotal is the total of the only direction that has
 // transactions, else of the direction chosen at the judgment step or by the
@@ -451,6 +453,11 @@ func groupTransactions(spec *core.Spec, doc *core.Document) (groups map[string]*
 			// reviewed or typed it.
 			if derivation != "" && unknownCountry != "" && cur.Value == unknownCountry &&
 				(name == "paysOrigine" || name == "paysArrivee") && cur.Origin == core.OriginLLM && !cur.Reviewed {
+				cur = core.Value{}
+			}
+			// The direction follows from the declared persons: when the derivation
+			// says something, it wins over the model, not over the analyst.
+			if name == "sens" && derivation != "" && cur.Origin == core.OriginLLM && !cur.Reviewed {
 				cur = core.Value{}
 			}
 			if cur.Value != "" && cur.Origin != core.OriginComputed {
