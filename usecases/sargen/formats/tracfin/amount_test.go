@@ -1,6 +1,7 @@
 package tracfin_test
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -20,6 +21,12 @@ func stakeTx(doc *core.Document, montant, sens string) core.Path {
 	tx := compBase(montant, "2026-03-01")
 	tx.sens = sens
 	return addCompTx(doc, tx)
+}
+
+// amountQuestionsOf keeps the blocking questions: the ones about the amount at stake.
+func amountQuestionsOf(t *testing.T, doc *core.Document) []core.QuestionDraft {
+	t.Helper()
+	return slices.DeleteFunc(questionsOf(t, doc), func(q core.QuestionDraft) bool { return !q.Blocking })
 }
 
 func computeStake(t *testing.T, doc *core.Document) core.Format {
@@ -61,7 +68,7 @@ func TestAmount_OnlyOneDirectionNeedsNoQuestion(t *testing.T) {
 	stakeTx(doc, "70", "debit")
 	f := computeStake(t, doc)
 	assert.Equal(t, "80", doc.Values["operations.montantTotal"].Value)
-	assert.Empty(t, f.(core.DocumentQuestioner).DocumentQuestions(doc), "it follows from the data")
+	assert.Empty(t, amountQuestionsOf(t, doc), "it follows from the data")
 
 	// A chosen direction with no transaction changes nothing: the only direction wins.
 	doc.Values["work.sensMontantTotal"] = core.Value{Value: "credit", Origin: core.OriginLLM}
@@ -80,7 +87,7 @@ func TestAmount_BothDirectionsWithoutAChoiceAsksABlockingQuestion(t *testing.T) 
 	_, has := doc.Values["operations.montantTotal"]
 	require.False(t, has)
 
-	qs := f.(core.DocumentQuestioner).DocumentQuestions(doc)
+	qs := amountQuestionsOf(t, doc)
 	require.Len(t, qs, 1)
 	assert.True(t, qs[0].Blocking)
 	assert.Equal(t, []core.Path{"work.sensMontantTotal"}, qs[0].Paths)
@@ -95,7 +102,7 @@ func TestAmount_BothDirectionsWithoutAChoiceAsksABlockingQuestion(t *testing.T) 
 	doc.Values[choice.Path] = core.Value{Value: choice.Value, Origin: core.OriginManual}
 	computeStake(t, doc)
 	assert.Equal(t, "1000.5", doc.Values["operations.montantTotal"].Value)
-	assert.Empty(t, f.(core.DocumentQuestioner).DocumentQuestions(doc), "answered: nothing to ask")
+	assert.Empty(t, amountQuestionsOf(t, doc), "answered: nothing to ask")
 	note := f.(amountNoter).ComputedNote(doc, "operations.montantTotal")
 	assert.Contains(t, note, "Direction kept: debit (chosen by the analyst)")
 }
@@ -114,7 +121,7 @@ func TestAmount_AStaleComputedTotalGoesAwayWhenTheDirectionIsNotDetermined(t *te
 	doc.Values["operations.montantTotal"] = core.Value{Value: "999", Origin: core.OriginManual}
 	compApply(t, f, doc, f.Compute(doc))
 	assert.Equal(t, "999", doc.Values["operations.montantTotal"].Value)
-	assert.Empty(t, f.(core.DocumentQuestioner).DocumentQuestions(doc))
+	assert.Empty(t, amountQuestionsOf(t, doc))
 }
 
 func TestAmount_DirectionIsDerivedFromDeclaredPersons(t *testing.T) {
@@ -220,7 +227,7 @@ func TestAmount_NoKnownDirectionLeavesTheTotalEmptyAndAsksWithoutOption(t *testi
 	_, hasCredits := doc.Values["work.montantCredits"]
 	_, hasDebits := doc.Values["work.montantDebits"]
 	assert.False(t, hasCredits || hasDebits, "no direction total without a known direction")
-	qs := f.(core.DocumentQuestioner).DocumentQuestions(doc)
+	qs := amountQuestionsOf(t, doc)
 	require.Len(t, qs, 1)
 	assert.True(t, qs[0].Blocking)
 	assert.Equal(t, []core.Path{"operations.montantTotal"}, qs[0].Paths)
@@ -320,8 +327,8 @@ func TestAmount_FrenchLabelsForLargeAmounts(t *testing.T) {
 	doc := core.NewDocument()
 	stakeTx(doc, "116800", "credit")
 	stakeTx(doc, "1234567.8", "debit")
-	f := computeStake(t, doc)
-	qs := f.(core.DocumentQuestioner).DocumentQuestions(doc)
+	computeStake(t, doc)
+	qs := amountQuestionsOf(t, doc)
 	require.Len(t, qs, 1)
 	assert.Equal(t, "Credits: 116\u202f800,00\u00a0€ (1 transaction)", qs[0].Options[0].Label)
 	assert.Equal(t, "Debits: 1\u202f234\u202f567,80\u00a0€ (1 transaction)", qs[0].Options[1].Label)

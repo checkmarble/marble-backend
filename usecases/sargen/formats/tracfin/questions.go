@@ -33,7 +33,9 @@ func docStake(doc *core.Document) stake {
 //     transactions and none was chosen, and the amount itself when no
 //     transaction has a known direction (a blocking question);
 //   - the counterparties written as free text whose IBAN is the account of a
-//     declared person (a warning: the transaction exports with free text anyway).
+//     declared person (a warning: the transaction exports with free text anyway);
+//   - the issuer and the beneficiary nothing establishes (counterpartyQuestions);
+//   - what the legal framework chosen makes required (suspicionQuestions).
 func (f *format) DocumentQuestions(doc *core.Document) []core.QuestionDraft {
 	if doc == nil {
 		return nil
@@ -41,6 +43,8 @@ func (f *format) DocumentQuestions(doc *core.Document) []core.QuestionDraft {
 	var out []core.QuestionDraft
 	out = append(out, amountQuestions(doc)...)
 	out = append(out, f.reconciliationQuestions(doc)...)
+	out = append(out, f.counterpartyQuestions(doc)...)
+	out = append(out, f.suspicionQuestions(doc)...)
 	return out
 }
 
