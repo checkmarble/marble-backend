@@ -770,6 +770,10 @@ func (c *checker) checkReview(final json.RawMessage) ([]core.ReviewFinding, []st
 				errs = append(errs, fmt.Sprintf("findings[%d] : contests_question_id is not an open question of this declaration (use an id from the open questions list, or null)", i))
 				bad = true
 			} else {
+				if contested.AnalystDecision {
+					errs = append(errs, fmt.Sprintf("findings[%d] : this question is a decision of the analyst (keep an element or remove it), no data answer it: do not contest it", i))
+					bad = true
+				}
 				f.ContestsQuestionID = &contested.Id
 				// The finding replaces the question: whoever answers it must be able to
 				// do what the question allowed, so its paths cover the question's.

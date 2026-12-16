@@ -1139,7 +1139,10 @@ func (r *jobRun) applyOutput(ctx context.Context, tx repositories.Transaction, r
 				// It must still cover every path of the question (some may have been
 				// removed above): the analyst answering it must be able to do what the
 				// question allowed. Otherwise the question stays open.
-				if cq, ok := openQuestions[*fd.ContestsQuestionID]; ok && coversPaths(fd.Paths, cq.Paths) {
+				// A decision of the analyst is never replaced: a finding in its place
+				// would be closed by any of its fields, the decision not taken.
+				if cq, ok := openQuestions[*fd.ContestsQuestionID]; ok && coversPaths(fd.Paths, cq.Paths) &&
+					!questionViews([]models.SarQuestion{cq})[0].AnalystDecision {
 					if cq.Severity == models.SarQuestionSeverityBlocking {
 						severity = models.SarQuestionSeverityBlocking
 					}
@@ -1553,6 +1556,7 @@ func questionViews(open []models.SarQuestion) []core.QuestionView {
 		if len(q.Options) > 0 && json.Unmarshal(q.Options, &opts) == nil {
 			for _, o := range opts {
 				v.OptionLabels = append(v.OptionLabels, o.Label)
+				v.AnalystDecision = v.AnalystDecision || o.RemoveItem != ""
 			}
 		}
 		out = append(out, v)
