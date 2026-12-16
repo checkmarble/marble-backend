@@ -7,6 +7,7 @@ import (
 
 	"github.com/checkmarble/marble-backend/models"
 	"github.com/checkmarble/marble-backend/usecases/sargen/core"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -59,18 +60,48 @@ func TestBackendQuestions_ExistBeforeTheReviewAndWriteNothing(t *testing.T) {
 	assert.Len(t, questionsOf(t, f, ""), 1, "the job-end pass does not ask again")
 }
 
-// A group that already has a question (closed too) is not asked again.
+// A group the analyst settled is not asked again, unless the export needs it.
 func TestBackendQuestions_NotAskedTwice(t *testing.T) {
-	ctx := context.Background()
-	o, f := newTestOrchestrator(t)
-	seedDocument(t, f, nil)
-	f.Format.DocQuestionsFn = lpsDraft
-	require.NoError(t, f.Repo.CreateSarQuestions(ctx, nil, []models.SarQuestion{{
-		DeclarationId: f.DeclId, Kind: models.SarQuestionKindQuestion, Status: models.SarQuestionStatusResolved,
-		Paths: []string{"context.general.numeroProcedure", string(lpsPath)}, Text: "avant",
-	}}))
-	require.NoError(t, o.RunJob(ctx, f.JobId))
-	assert.Len(t, questionsOf(t, f, ""), 1)
+	for name, tc := range map[string]struct {
+		blocking bool
+		status   models.SarQuestionStatus
+		model    bool // asked by the model, without any option
+		asked    bool
+	}{
+		"settled by the analyst":              {status: models.SarQuestionStatusResolved},
+		"dismissed":                           {status: models.SarQuestionStatusDismissed},
+		"already open":                        {blocking: true, status: models.SarQuestionStatusOpen},
+		"blocking, and the document needs it": {blocking: true, status: models.SarQuestionStatusResolved, asked: true},
+		// The analyst who does not know has nothing to choose there.
+		"open, but it offers no choice":       {status: models.SarQuestionStatusOpen, model: true, asked: true},
+		"dismissed, but it offered no choice": {status: models.SarQuestionStatusDismissed, model: true, asked: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			o, f := newTestOrchestrator(t)
+			seedDocument(t, f, nil)
+			f.Format.DocQuestionsFn = func(doc *core.Document) []core.QuestionDraft {
+				d := lpsDraft(doc)
+				d[0].Blocking = tc.blocking
+				return d
+			}
+			q := models.SarQuestion{
+				DeclarationId: f.DeclId, Kind: models.SarQuestionKindQuestion, Status: tc.status,
+				Paths: []string{"context.general.numeroProcedure", string(lpsPath)}, Text: "avant",
+			}
+			if tc.model {
+				task := uuid.New()
+				q.TaskId = &task
+			}
+			require.NoError(t, f.Repo.CreateSarQuestions(ctx, nil, []models.SarQuestion{q}))
+			require.NoError(t, o.RunJob(ctx, f.JobId))
+			want := 1
+			if tc.asked {
+				want = 2
+			}
+			assert.Len(t, questionsOf(t, f, ""), want)
+		})
+	}
 }
 
 // An option that writes a setting is dropped; a draft whose writing options all

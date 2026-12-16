@@ -13,6 +13,7 @@ import (
 	"github.com/checkmarble/marble-backend/pure_utils"
 	"github.com/checkmarble/marble-backend/repositories"
 	"github.com/checkmarble/marble-backend/usecases/sargen/core"
+	"github.com/checkmarble/marble-backend/usecases/sargen/engine"
 )
 
 // ListQuestions returns every question and review finding of a declaration
@@ -688,50 +689,92 @@ func documentQuestions(format core.Format, doc *core.Document) []core.QuestionDr
 	return nil
 }
 
-// resolveMootQuestions closes (resolved) the open questions of the format that
-// an edit left without object: the document raised them before the edit (before)
-// and no longer does (after), whatever the analyst changed to get there. A
-// blocking one would otherwise keep the export closed with nothing left to
-// answer. A question is matched by its paths, which must cover those of the
-// draft; it stays while a draft still raised is about one of its paths. Only the
-// questions of the backend are concerned (no task), and the blocking findings,
-// which stand for a question the review replaced.
-func (uc *Usecase) resolveMootQuestions(ctx context.Context, tx repositories.Transaction,
-	declarationId uuid.UUID, before, after []core.QuestionDraft,
+// refreshFormatQuestions brings the questions of the format in line with the
+// document after an edit: before and after are what the document raised and
+// raises now. The open ones left without object are closed (mootQuestions),
+// those whose fields changed are replaced, and what the edit made necessary is
+// asked, as at the end of a generation. Nothing is asked before a first
+// generation is done: the document is not filled yet.
+func (uc *Usecase) refreshFormatQuestions(ctx context.Context, tx repositories.Transaction,
+	format core.Format, doc *core.Document, declarationId uuid.UUID, before, after []core.QuestionDraft,
 ) error {
+	if len(before) == 0 && len(after) == 0 {
+		return nil
+	}
+	all, err := uc.generation.ListSarQuestions(ctx, tx, declarationId, "")
+	if err != nil {
+		return err
+	}
+	jobs, err := uc.generation.ListSarGenerationJobs(ctx, tx, declarationId)
+	if err != nil {
+		return err
+	}
+	generated := slices.ContainsFunc(jobs, func(j models.SarGenerationJob) bool {
+		return j.Kind == models.SarJobKindGenerate && j.Status == models.SarJobStatusDone
+	})
+	moot, outdated := mootQuestions(all, before, after)
+	if err := uc.generation.CloseSarQuestions(ctx, tx, moot, models.SarQuestionStatusResolved, actorId(ctx)); err != nil {
+		return err
+	}
+	if !generated {
+		return nil
+	}
+	if err := uc.generation.CloseSarQuestions(ctx, tx, outdated, models.SarQuestionStatusReplaced, actorId(ctx)); err != nil {
+		return err
+	}
+	// What was just closed stands for nothing any more.
+	rest := slices.DeleteFunc(all, func(q models.SarQuestion) bool {
+		return slices.Contains(moot, q.Id) || slices.Contains(outdated, q.Id)
+	})
+	if qs := engine.FormatQuestions(format, doc, declarationId, rest); len(qs) > 0 {
+		return uc.generation.CreateSarQuestions(ctx, tx, qs)
+	}
+	return nil
+}
+
+// mootQuestions returns the open questions of the format that an edit left
+// without object (moot): the document raised them before the edit and no longer
+// does, whatever the analyst changed to get there. A blocking one would otherwise
+// keep the export closed with nothing left to answer. A question is matched by its
+// paths, which must cover those of the draft; it is not moot while a draft still
+// raised is about one of its paths. It is outdated when the document now asks
+// about other fields, some of them the same: its options would write over what
+// the analyst just filled. Only the questions of the backend are concerned (no
+// task), and, as moot, the blocking findings, which stand for a question the
+// review replaced.
+func mootQuestions(questions []models.SarQuestion, before, after []core.QuestionDraft) (moot, outdated []uuid.UUID) {
 	raised := map[string]bool{}
 	for _, d := range after {
 		for _, p := range d.Paths {
 			raised[string(p)] = true
 		}
 	}
-	gone := slices.DeleteFunc(slices.Clone(before), func(d core.QuestionDraft) bool {
-		return slices.ContainsFunc(d.Paths, func(p core.Path) bool { return raised[string(p)] })
-	})
-	if len(gone) == 0 {
-		return nil
+	isRaised := func(p core.Path) bool { return raised[string(p)] }
+	covers := func(q models.SarQuestion, d core.QuestionDraft) bool {
+		return !slices.ContainsFunc(d.Paths, func(p core.Path) bool { return !slices.Contains(q.Paths, string(p)) })
 	}
-	open, err := uc.generation.ListSarQuestions(ctx, tx, declarationId, models.SarQuestionStatusOpen)
-	if err != nil {
-		return err
+	samePaths := func(q models.SarQuestion, drafts []core.QuestionDraft) bool {
+		return slices.ContainsFunc(drafts, func(d core.QuestionDraft) bool { return len(q.Paths) == len(d.Paths) && covers(q, d) })
 	}
-	var ids []uuid.UUID
-	for _, q := range open {
+	for _, q := range questions {
 		fromBackend := q.Kind == models.SarQuestionKindQuestion && q.TaskId == nil
 		standsForOne := q.Kind == models.SarQuestionKindReviewFinding && q.Severity == models.SarQuestionSeverityBlocking
-		if !fromBackend && !standsForOne {
+		if q.Status != models.SarQuestionStatusOpen || (!fromBackend && !standsForOne) {
 			continue
 		}
 		if slices.ContainsFunc(q.Paths, func(p string) bool { return raised[p] }) {
+			if fromBackend && samePaths(q, before) && !samePaths(q, after) {
+				outdated = append(outdated, q.Id)
+			}
 			continue
 		}
-		if slices.ContainsFunc(gone, func(d core.QuestionDraft) bool {
-			return !slices.ContainsFunc(d.Paths, func(p core.Path) bool { return !slices.Contains(q.Paths, string(p)) })
+		if slices.ContainsFunc(before, func(d core.QuestionDraft) bool {
+			return covers(q, d) && !slices.ContainsFunc(d.Paths, isRaised)
 		}) {
-			ids = append(ids, q.Id)
+			moot = append(moot, q.Id)
 		}
 	}
-	return uc.generation.CloseSarQuestions(ctx, tx, ids, models.SarQuestionStatusResolved, actorId(ctx))
+	return moot, outdated
 }
 
 // questionFromModel decodes the stored options JSON.
