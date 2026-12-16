@@ -1,6 +1,7 @@
 package sargen
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/google/uuid"
@@ -129,4 +130,28 @@ func TestTodo_TotalToConfirmCarriesTheAmountNote(t *testing.T) {
 	assert.Contains(t, item.Message, "debits: 100,00\u00a0€")
 	assert.Contains(t, item.Message, "Transactions without direction: 1")
 	assert.Equal(t, "100", st.Doc.Values["operations.montantTotal"].Value)
+}
+
+// An analysis of a few characters goes out as it is: the analyst is told, and
+// may still export.
+func TestTodo_NearlyEmptyAnalysisIsAWarning(t *testing.T) {
+	for analysis, warned := range map[string]bool{
+		"":            false, // missing: the generation is refused already
+		".":           true,
+		"À déclarer.": true,
+		"Virements entrants sans justificatif, sans lien avec l'activité déclarée du client.": false,
+	} {
+		uc, f := newTestUsecase(t)
+		d := seedValidDeclaration(t, uc, f)
+		st, err := writeAnalysis(f.Ctx, uc, d.Id, d.Version, analysis)
+		require.NoError(t, err)
+		i := slices.IndexFunc(st.Todo, func(i core.TodoItem) bool { return i.Code == TodoCodeShortAnalysis })
+		require.Equal(t, warned, i >= 0, analysis)
+		if warned {
+			assert.Equal(t, core.TodoWarning, st.Todo[i].Severity)
+			assert.Len(t, st.Todo[i].Paths, 1)
+			_, err = uc.Export(f.Ctx, d.Id, st.Declaration.Version)
+			require.NoError(t, err)
+		}
+	}
 }

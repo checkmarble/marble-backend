@@ -283,12 +283,16 @@ func (uc *Usecase) buildState(ctx context.Context, exec repositories.Executor, d
 	if err != nil {
 		return core.DeclarationState{}, err
 	}
+	todo, err := withShortAnalysis(buildTodo(format.Spec(), confirmComputedOf(format), issues, doc, open), format.Spec(), d.Analysis)
+	if err != nil {
+		return core.DeclarationState{}, err
+	}
 	return core.DeclarationState{
 		Declaration:     d,
 		Format:          format,
 		Doc:             doc,
 		Issues:          issues,
-		Todo:            withComputedNotes(buildTodo(format.Spec(), confirmComputedOf(format), issues, doc, open), format, doc),
+		Todo:            withComputedNotes(todo, format, doc),
 		ExportsCount:    count,
 		LastExportAt:    last,
 		ActiveJobId:     activeJobId,
