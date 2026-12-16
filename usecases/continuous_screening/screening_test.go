@@ -1499,7 +1499,7 @@ func (suite *ScreeningTestSuite) TestLoadMoreContinuousScreeningMatches() {
 	suite.repository.On("LockContinuousScreeningById", mock.Anything, mock.Anything, suite.screeningId).
 		Return(nil)
 
-	suite.repository.On("GetContinuousScreeningConfigByStableId", mock.Anything, mock.Anything, stableId).
+	suite.repository.On("GetContinuousScreeningConfig", mock.Anything, mock.Anything, configId).
 		Return(config, nil)
 
 	suite.repository.On("SearchScreeningMatchWhitelist", mock.Anything, mock.Anything,
@@ -1671,7 +1671,7 @@ func (suite *ScreeningTestSuite) TestLoadMoreContinuousScreeningMatches_NoNewMat
 	suite.repository.On("LockContinuousScreeningById", mock.Anything, mock.Anything, suite.screeningId).
 		Return(nil)
 
-	suite.repository.On("GetContinuousScreeningConfigByStableId", mock.Anything, mock.Anything, stableId).
+	suite.repository.On("GetContinuousScreeningConfig", mock.Anything, mock.Anything, configId).
 		Return(config, nil)
 
 	suite.repository.On("SearchScreeningMatchWhitelist", mock.Anything, mock.Anything,
@@ -1715,6 +1715,7 @@ func (suite *ScreeningTestSuite) TestLoadMoreContinuousScreeningMatches_NoNewMat
 // read only the previous entity IDs (referents) from the offloaded payload, to find the whitelist, and keep
 // the new matches (customer data) in the DB.
 func (suite *ScreeningTestSuite) TestLoadMoreContinuousScreeningMatches_DatasetUpdateEnrichedEntity() {
+	configId := pure_utils.NewId()
 	stableId := pure_utils.NewId()
 	uc := suite.makeUsecase()
 	uc.offloadedReader = suite.makeOffloadedReader()
@@ -1735,6 +1736,7 @@ func (suite *ScreeningTestSuite) TestLoadMoreContinuousScreeningMatches_DatasetU
 		ContinuousScreening: models.ContinuousScreening{
 			Id:                                suite.screeningId,
 			OrgId:                             suite.orgId,
+			ContinuousScreeningConfigId:       configId,
 			ContinuousScreeningConfigStableId: stableId,
 			Status:                            models.ScreeningStatusInReview,
 			IsPartial:                         true,
@@ -1751,18 +1753,26 @@ func (suite *ScreeningTestSuite) TestLoadMoreContinuousScreeningMatches_DatasetU
 		Return(screening, nil)
 	suite.enforceSecurity.On("WriteContinuousScreeningHit", suite.orgId).Return(nil)
 	suite.repository.On("LockContinuousScreeningById", mock.Anything, mock.Anything, suite.screeningId).Return(nil)
-	suite.repository.On("GetContinuousScreeningConfigByStableId", mock.Anything, mock.Anything, stableId).
-		Return(models.ContinuousScreeningConfig{StableId: stableId, OrgId: suite.orgId}, nil)
+	suite.repository.On("GetContinuousScreeningConfig", mock.Anything, mock.Anything, configId).
+		Return(models.ContinuousScreeningConfig{
+			Id:          configId,
+			StableId:    stableId,
+			OrgId:       suite.orgId,
+			Provider:    models.ScreeningProviderLexisNexis,
+			ObjectTypes: []string{"person"},
+			Weights:     map[string]float64{"name_literal_match": 0.5},
+		}, nil)
 	suite.repository.On("SearchScreeningMatchWhitelistByIds", mock.Anything, mock.Anything, suite.orgId,
 		[]string(nil), []string{"os-entity-old", "os-entity-1"}).
 		Return([]models.ScreeningWhitelist{{EntityId: "os-entity-old", CounterpartyId: "whitelisted_1"}}, nil)
-	suite.repository.On("GetOrganizationById", mock.Anything, mock.Anything, suite.orgId).
-		Return(models.Organization{Id: suite.orgId}, nil)
-	suite.screeningProvider.On("Search", mock.Anything, mock.Anything, mock.MatchedBy(func(q models.OpenSanctionsQuery) bool {
+	// Like the initial screening, search with OpenSanctions whatever the provider of the configuration.
+	suite.screeningProvider.On("Search", mock.Anything, models.ScreeningProviderOpenSanctions, mock.MatchedBy(func(q models.OpenSanctionsQuery) bool {
 		return assert.ObjectsAreEqual([]models.OpenSanctionsCheckQuery{{
 			Type:    "Person",
 			Filters: models.OpenSanctionsFilter{"name": {"Jane Doe"}, "birthDate": {"1980-01-01"}},
-		}}, q.Queries) && slices.Equal(q.WhitelistedEntityIds, []string{"existing_1", "whitelisted_1"})
+		}}, q.Queries) && slices.Equal(q.WhitelistedEntityIds, []string{"existing_1", "whitelisted_1"}) &&
+			slices.Equal(q.ObjectTypes, []string{"person"}) && q.Partition &&
+			assert.ObjectsAreEqual(map[string]float64{"name_literal_match": 0.5}, q.Config.Weights)
 	})).Return(models.ScreeningRawSearchResponseWithMatches{
 		Matches: []models.ScreeningMatch{{EntityId: "new_1", Payload: []byte(`{"id":"new_1"}`)}},
 	}, nil)
@@ -1816,7 +1826,7 @@ func (suite *ScreeningTestSuite) TestLoadMoreContinuousScreeningMatches_Finished
 	suite.repository.On("GetContinuousScreeningWithMatchesById", mock.Anything, mock.Anything, suite.screeningId).
 		Return(inReview, nil).Once()
 	suite.enforceSecurity.On("WriteContinuousScreeningHit", suite.orgId).Return(nil)
-	suite.repository.On("GetContinuousScreeningConfigByStableId", mock.Anything, mock.Anything, stableId).
+	suite.repository.On("GetContinuousScreeningConfig", mock.Anything, mock.Anything, configId).
 		Return(config, nil)
 	suite.repository.On("SearchScreeningMatchWhitelist", mock.Anything, mock.Anything,
 		suite.orgId, mock.Anything, mock.Anything).

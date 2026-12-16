@@ -279,7 +279,8 @@ func addRoutes(r *gin.Engine, conf Configuration, uc usecases.Usecases, auth uti
 	router.GET("/continuous-screenings/review-cases", tom, handleListScreeningReviewCases(uc))
 	router.PATCH("/continuous-screenings/:id/dismiss", tom,
 		handleDismissContinuousScreening(uc))
-	router.POST("/continuous-screenings/:id/load-more", tom,
+	// Load more asks the screening provider for up to 500 matches, which can outlast the default timeout.
+	router.POST("/continuous-screenings/:id/load-more", timeoutMiddleware(conf.BatchTimeout),
 		handleLoadMoreContinuousScreeningMatches(uc))
 
 	router.GET("/scenario-publications", tom, handleListScenarioPublications(uc))
