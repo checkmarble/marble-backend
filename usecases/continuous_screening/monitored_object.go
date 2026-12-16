@@ -295,6 +295,20 @@ func prepareOpenSanctionsQuery(
 		return models.OpenSanctionsQuery{}, err
 	}
 
+	return buildObjectQuery(
+		[]models.OpenSanctionsCheckQuery{{Type: dataModelEntityType, Filters: screeningFilters}},
+		config,
+		whitelistedEntityIds,
+	), nil
+}
+
+// buildObjectQuery builds the search of an organization's object among the lists. The initial screening and
+// load more both use it, so they run the same search.
+func buildObjectQuery(
+	queries []models.OpenSanctionsCheckQuery,
+	config models.ContinuousScreeningConfig,
+	whitelistedEntityIds []string,
+) models.OpenSanctionsQuery {
 	return models.OpenSanctionsQuery{
 		OrgConfig: models.OrganizationOpenSanctionsConfig{
 			MatchThreshold: config.MatchThreshold,
@@ -305,15 +319,10 @@ func prepareOpenSanctionsQuery(
 			Filters:  config.Filters,
 			Weights:  config.Weights,
 		},
-		Queries: []models.OpenSanctionsCheckQuery{
-			{
-				Type:    dataModelEntityType,
-				Filters: screeningFilters,
-			},
-		},
+		Queries:              queries,
 		WhitelistedEntityIds: whitelistedEntityIds,
 		Explain:              true,
-	}, nil
+	}
 }
 
 // uniqueEntityIds returns the sorted, deduplicated union of the given entity ID lists.
@@ -463,7 +472,12 @@ func (uc *ContinuousScreeningUsecase) DoScreening(
 	objectType string,
 	objectId string,
 ) (models.ScreeningWithMatches, error) {
-	return uc.doScreening(ctx, exec, ingestedObject, mapping, config, objectType, objectId, nil, false)
+	query, err := prepareOpenSanctionsQuery(ingestedObject, mapping.Entity, mapping.Properties, config, nil)
+	if err != nil {
+		return models.ScreeningWithMatches{}, err
+	}
+
+	return uc.doScreening(ctx, exec, query, config, objectType, objectId, nil, false)
 }
 
 // doScreening excludes the whitelisted entities plus extraExcludedIds. With requireAllExcluded, the search
@@ -471,8 +485,7 @@ func (uc *ContinuousScreeningUsecase) DoScreening(
 func (uc *ContinuousScreeningUsecase) doScreening(
 	ctx context.Context,
 	exec repositories.Executor,
-	ingestedObject models.DataModelObject,
-	mapping models.ContinuousScreeningDataModelMapping,
+	query models.OpenSanctionsQuery,
 	config models.ContinuousScreeningConfig,
 	objectType string,
 	objectId string,
@@ -494,11 +507,7 @@ func (uc *ContinuousScreeningUsecase) doScreening(
 		return whitelist.EntityId
 	})
 
-	query, err := prepareOpenSanctionsQuery(ingestedObject, mapping.Entity, mapping.Properties, config, whitelistEntityIds)
-	if err != nil {
-		return models.ScreeningWithMatches{}, err
-	}
-
+	query.WhitelistedEntityIds = whitelistEntityIds
 	if len(extraExcludedIds) > 0 {
 		query.WhitelistedEntityIds = uniqueEntityIds(whitelistEntityIds, extraExcludedIds)
 	}

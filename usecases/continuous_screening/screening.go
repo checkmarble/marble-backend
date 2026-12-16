@@ -525,9 +525,10 @@ func (uc *ContinuousScreeningUsecase) DismissContinuousScreening(ctx context.Con
 //
 // 1. Validates that the continuous screening exists, is in "in_review" status and has partial results
 // 2. Verifies permissions: requires WriteContinuousScreeningHit permission
-// 3. Fetches the screening configuration and data model mapping for the object type
-// 4. Retrieves the ingested data for the monitored object
-// 5. Re-runs the screening excluding the entities already stored and the whitelisted ones.
+// 3. Fetches the screening configuration
+// 4. Reads the schema and properties searched by the screening from its stored search input, so that all its
+// matches come from the same search even if the object or the entity changed since
+// 5. Re-runs that search excluding the entities already stored and the whitelisted ones.
 //    The search fails if the screening API cannot take the full exclude list
 // 6. Locks the screening, reads it again and checks it is still in review, then filters out matches
 // that already exist in the screening to avoid duplicates
@@ -1044,19 +1045,7 @@ func (uc *ContinuousScreeningUsecase) loadMoreObjectTrigger(
 		)
 	}
 
-	clientDbExec, err := uc.executorFactory.NewClientDbExecutor(ctx, continuousScreening.OrgId)
-	if err != nil {
-		return models.ScreeningWithMatches{}, err
-	}
-
-	// Have the data model table and mapping
-	table, mapping, err := uc.GetDataModelTableAndMapping(ctx, exec, config, *continuousScreening.ObjectType)
-	if err != nil {
-		return models.ScreeningWithMatches{}, err
-	}
-
-	// Fetch the ingested Data
-	ingestedObject, _, err := uc.GetIngestedObject(ctx, clientDbExec, table, *continuousScreening.ObjectId)
+	queries, err := checkQueriesFromSearchInput(continuousScreening.SearchInput)
 	if err != nil {
 		return models.ScreeningWithMatches{}, err
 	}
@@ -1065,8 +1054,7 @@ func (uc *ContinuousScreeningUsecase) loadMoreObjectTrigger(
 	return uc.doScreening(
 		ctx,
 		exec,
-		ingestedObject,
-		mapping,
+		buildObjectQuery(queries, config, nil),
 		config,
 		*continuousScreening.ObjectType,
 		*continuousScreening.ObjectId,
@@ -1089,14 +1077,26 @@ func (uc *ContinuousScreeningUsecase) loadMoreDatasetUpdate(
 		)
 	}
 
+	queries, err := checkQueriesFromSearchInput(continuousScreening.SearchInput)
+	if err != nil {
+		return models.ScreeningWithMatches{}, err
+	}
+	if len(queries) != 1 {
+		return models.ScreeningWithMatches{}, errors.Newf(
+			"expected one query in the search input of a dataset-triggered screening, got %d", len(queries))
+	}
+
 	// Offloaded entity payloads leave the DB column empty.
 	if err := uc.offloadedReader.HydrateContinuousScreeningEntity(ctx, &continuousScreening); err != nil {
 		return models.ScreeningWithMatches{}, err
 	}
 
-	// Parse the OpenSanction entity payload to extract the entity data
-	var entity models.OpenSanctionsDeltaFileEntity
-	if err := json.Unmarshal(continuousScreening.OpenSanctionEntityPayload, &entity); err != nil {
+	// Read only the previous entity IDs, needed to find the whitelist. The enrichment replaces the rest of the
+	// payload with Motiva's raw entity, whose dates have no timezone and whose properties hold nested entities.
+	var payload struct {
+		Referents []string `json:"referents"`
+	}
+	if err := json.Unmarshal(continuousScreening.OpenSanctionEntityPayload, &payload); err != nil {
 		return models.ScreeningWithMatches{}, errors.Wrap(err,
 			"failed to unmarshal OpenSanction entity payload")
 	}
@@ -1105,7 +1105,12 @@ func (uc *ContinuousScreeningUsecase) loadMoreDatasetUpdate(
 	return uc.doScreeningForEntity(
 		ctx,
 		exec,
-		entity,
+		models.OpenSanctionsDeltaFileEntity{
+			Id:         *continuousScreening.OpenSanctionEntityId,
+			Schema:     queries[0].Type,
+			Referents:  payload.Referents,
+			Properties: queries[0].Filters,
+		},
 		config,
 		continuousScreening.OrgId,
 		loadMoreExcludedEntityIds(continuousScreening),
