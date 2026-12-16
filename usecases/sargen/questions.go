@@ -3,6 +3,7 @@ package sargen
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -712,7 +713,7 @@ func (uc *Usecase) refreshFormatQuestions(ctx context.Context, tx repositories.T
 	generated := slices.ContainsFunc(jobs, func(j models.SarGenerationJob) bool {
 		return j.Kind == models.SarJobKindGenerate && j.Status == models.SarJobStatusDone
 	})
-	moot, outdated := mootQuestions(all, before, after)
+	moot, outdated := mootQuestions(all, before, after, engine.FormatQuestions(format, doc, declarationId, nil))
 	if err := uc.generation.CloseSarQuestions(ctx, tx, moot, models.SarQuestionStatusResolved, actorId(ctx)); err != nil {
 		return err
 	}
@@ -739,10 +740,12 @@ func (uc *Usecase) refreshFormatQuestions(ctx context.Context, tx repositories.T
 // paths, which must cover those of the draft; it is not moot while a draft still
 // raised is about one of its paths. It is outdated when the document now asks
 // about other fields, some of them the same: its options would write over what
-// the analyst just filled. Only the questions of the backend are concerned (no
-// task), and, as moot, the blocking findings, which stand for a question the
-// review replaced.
-func mootQuestions(questions []models.SarQuestion, before, after []core.QuestionDraft) (moot, outdated []uuid.UUID) {
+// the analyst just filled; or when it asks something else about the same fields
+// (now, the questions as they would be stored: another person to link to, other
+// amounts to choose from): its options are no longer right. Only the questions of
+// the backend are concerned (no task), and, as moot, the blocking findings, which
+// stand for a question the review replaced.
+func mootQuestions(questions []models.SarQuestion, before, after []core.QuestionDraft, now []models.SarQuestion) (moot, outdated []uuid.UUID) {
 	raised := map[string]bool{}
 	for _, d := range after {
 		for _, p := range d.Paths {
@@ -763,7 +766,7 @@ func mootQuestions(questions []models.SarQuestion, before, after []core.Question
 			continue
 		}
 		if slices.ContainsFunc(q.Paths, func(p string) bool { return raised[p] }) {
-			if fromBackend && samePaths(q, before) && !samePaths(q, after) {
+			if fromBackend && samePaths(q, before) && (!samePaths(q, after) || asksSomethingElse(q, now)) {
 				outdated = append(outdated, q.Id)
 			}
 			continue
@@ -775,6 +778,22 @@ func mootQuestions(questions []models.SarQuestion, before, after []core.Question
 		}
 	}
 	return moot, outdated
+}
+
+// asksSomethingElse reports whether now has a question on the same paths as q with
+// another text or other options.
+func asksSomethingElse(q models.SarQuestion, now []models.SarQuestion) bool {
+	old, err := questionFromModel(q)
+	if err != nil {
+		return false
+	}
+	return slices.ContainsFunc(now, func(n models.SarQuestion) bool {
+		if len(n.Paths) != len(q.Paths) || slices.ContainsFunc(n.Paths, func(p string) bool { return !slices.Contains(q.Paths, p) }) {
+			return false
+		}
+		cur, err := questionFromModel(n)
+		return err == nil && (cur.Text != old.Text || !reflect.DeepEqual(cur.Options, old.Options))
+	})
 }
 
 // questionFromModel decodes the stored options JSON.
