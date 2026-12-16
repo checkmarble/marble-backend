@@ -11,6 +11,7 @@ import (
 
 	"github.com/cockroachdb/errors"
 	"github.com/google/uuid"
+	"gocloud.dev/blob"
 
 	"github.com/checkmarble/marble-backend/mocks"
 	"github.com/checkmarble/marble-backend/models"
@@ -34,15 +35,17 @@ type fakes struct {
 	OtherInboxId  uuid.UUID
 	OtherCaseId   uuid.UUID
 
-	Repo     *fakeRepo
-	Blobs    *fakeBlobs
-	Security *fakeSecurity
-	Tx       *fakeTxFactory
+	Repo      *fakeRepo
+	Blobs     *fakeBlobs
+	Security  *fakeSecurity
+	Tx        *fakeTxFactory
+	CaseFiles *fakeCaseFiles
 
 	Decisions    *fakeDecisions
 	Ingested     *fakeIngested
 	CaseEntities *fakeCaseEntities
 	Selection    *fakeSelectionRepo
+	Mappings     *fakeMappingsRepo
 	DataModel    *fakeDataModel
 
 	// Generation jobs, tasks, questions; the enqueuer and the AI access check
@@ -72,9 +75,10 @@ func newTestUsecase(t *testing.T) (*Usecase, *fakes) {
 		OtherInboxId:  uuid.New(),
 		OtherCaseId:   uuid.New(),
 		Repo:          newFakeRepo(),
-		Blobs:         &fakeBlobs{files: map[string][]byte{}},
+		Blobs:         &fakeBlobs{files: map[string][]byte{}, contentTypes: map[string]string{}},
 		Security:      &fakeSecurity{},
 		Tx:            &fakeTxFactory{},
+		CaseFiles:     &fakeCaseFiles{},
 	}
 	f.Decisions = &fakeDecisions{DefaultCase: f.CaseId.String()}
 	f.DataModel = &fakeDataModel{OrgId: f.OrgId}
@@ -83,7 +87,9 @@ func newTestUsecase(t *testing.T) (*Usecase, *fakes) {
 	f.Ingested.model = f.DataModel
 	f.CaseEntities = &fakeCaseEntities{CaseId: f.CaseId.String(), ingested: f.Ingested}
 	f.Selection = &fakeSelectionRepo{}
+	f.Mappings = &fakeMappingsRepo{}
 	f.Clock = &fakeClock{t: time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)}
+	f.Repo.now = f.Clock.Now
 	f.Gen = newFakeGenRepo(f.Clock.Now)
 	f.Enqueuer = &fakeEnqueuer{}
 	f.AI = &fakeAiAccess{allowed: true}
@@ -94,11 +100,14 @@ func newTestUsecase(t *testing.T) (*Usecase, *fakes) {
 		TransactionFactory:  f.Tx,
 		EnforceCaseSecurity: f.Security,
 		Repository:          f.Repo,
+		CaseEvents:          f.Repo,
 		CaseReader:          fakeCaseReader{f},
+		CaseFiles:           f.CaseFiles,
 		InboxReader:         fakeInboxReader{f},
 		BlobRepository:      f.Blobs,
 		BucketUrl:           "mem://bucket",
 		SelectionRepo:       f.Selection,
+		MappingsRepo:        f.Mappings,
 		DecisionReader:      f.Decisions,
 		CaseEntityLister:    f.CaseEntities,
 		CaseEntityObjects:   f.CaseEntities,
@@ -210,6 +219,12 @@ type fakeRepo struct {
 	// committed before the lock, or edit the copy to simulate a row that changed
 	// under the lock.
 	OnLock func(r *fakeRepo, d *models.SarDeclaration)
+	// Transitions are the recorded state changes; CaseEvents the case events.
+	Transitions []models.SarDeclarationTransition
+	CaseEvents  []models.CreateCaseEventAttributes
+	Documents   map[uuid.UUID]map[uuid.UUID]models.SarDeclarationDocument
+	Ratings     map[uuid.UUID]map[string]models.SarConfidenceRating
+	now         func() time.Time
 }
 
 func newFakeRepo() *fakeRepo {
@@ -217,6 +232,8 @@ func newFakeRepo() *fakeRepo {
 		Declarations: map[uuid.UUID]models.SarDeclaration{},
 		Settings:     map[string]models.SarOrgFormatSettings{},
 		Exports:      map[uuid.UUID]models.SarDeclarationExport{},
+		Documents:    map[uuid.UUID]map[uuid.UUID]models.SarDeclarationDocument{},
+		Ratings:      map[uuid.UUID]map[string]models.SarConfidenceRating{},
 	}
 }
 
@@ -232,8 +249,58 @@ func (r *fakeRepo) CreateSarDeclaration(_ context.Context, exec repositories.Exe
 	if d.Version == 0 {
 		d.Version = 1
 	}
+	if d.Status == "" {
+		d.Status = models.SarStatusPending
+	}
+	if d.Status.IsCurrent() {
+		for _, e := range r.Declarations {
+			if e.CaseId == d.CaseId && e.Status.IsCurrent() {
+				return models.ErrSarCurrentExists // the unique index
+			}
+		}
+	}
 	r.Declarations[d.Id] = d
 	return nil
+}
+
+func (r *fakeRepo) UpdateSarDeclarationStatus(_ context.Context, _ repositories.Executor,
+	d models.SarDeclaration, t models.SarDeclarationTransition,
+) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	stored, ok := r.Declarations[d.Id]
+	if !ok {
+		return models.NotFoundError
+	}
+	stored.Status, stored.SubmittedAt, stored.SubmittedBy = d.Status, d.SubmittedAt, d.SubmittedBy
+	stored.CancelledAt, stored.CancelledBy, stored.CancelReason = d.CancelledAt, d.CancelledBy, d.CancelReason
+	stored.UpdatedAt = time.Now()
+	r.Declarations[d.Id] = stored
+	r.Transitions = append(r.Transitions, t)
+	return nil
+}
+
+func (r *fakeRepo) ListSarDeclarationTransitions(_ context.Context, _ repositories.Executor,
+	declarationId uuid.UUID,
+) ([]models.SarDeclarationTransition, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := []models.SarDeclarationTransition{}
+	for _, t := range r.Transitions {
+		if t.DeclarationId == declarationId {
+			out = append(out, t)
+		}
+	}
+	return out, nil
+}
+
+func (r *fakeRepo) CreateCaseEvent(_ context.Context, _ repositories.Executor,
+	attrs models.CreateCaseEventAttributes,
+) (models.CaseEvent, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.CaseEvents = append(r.CaseEvents, attrs)
+	return models.CaseEvent{EventType: attrs.EventType}, nil
 }
 
 func (r *fakeRepo) GetSarDeclaration(_ context.Context, _ repositories.Executor, id uuid.UUID) (models.SarDeclaration, error) {
@@ -286,6 +353,125 @@ func (r *fakeRepo) UpdateSarDeclarationDocument(_ context.Context, _ repositorie
 	d.UpdatedAt = time.Now()
 	r.Declarations[id] = d
 	return d.Version, nil
+}
+
+func (r *fakeRepo) UpdateSarDeclarationStructuredContext(_ context.Context, _ repositories.Executor, id uuid.UUID,
+	expectedVersion int, document []byte, analysis, extraInfo string, sc *models.SarStructuredContext,
+) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	d, ok := r.Declarations[id]
+	if !ok || d.Version != expectedVersion {
+		return 0, models.ErrSarVersionConflict
+	}
+	d.Document, d.Analysis, d.ExtraInfo, d.StructuredContext = document, analysis, extraInfo, sc
+	d.Version++
+	d.UpdatedAt = time.Now()
+	r.Declarations[id] = d
+	return d.Version, nil
+}
+
+func (r *fakeRepo) BumpSarDeclarationVersion(_ context.Context, _ repositories.Executor, id uuid.UUID,
+	expectedVersion int,
+) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	d, ok := r.Declarations[id]
+	if !ok || d.Version != expectedVersion {
+		return 0, models.ErrSarVersionConflict
+	}
+	d.Version++
+	d.UpdatedAt = time.Now()
+	r.Declarations[id] = d
+	return d.Version, nil
+}
+
+func (r *fakeRepo) ListSarDeclarationDocuments(_ context.Context, _ repositories.Executor, declarationId uuid.UUID) ([]models.SarDeclarationDocument, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	m := r.Documents[declarationId]
+	out := make([]models.SarDeclarationDocument, 0, len(m))
+	for _, doc := range m {
+		out = append(out, doc)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].CreatedAt.Equal(out[j].CreatedAt) {
+			return out[i].CreatedAt.Before(out[j].CreatedAt)
+		}
+		return out[i].CaseFileId.String() < out[j].CaseFileId.String()
+	})
+	return out, nil
+}
+
+func (r *fakeRepo) CountSarDeclarationDocuments(_ context.Context, _ repositories.Executor, declarationId uuid.UUID) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.Documents[declarationId]), nil
+}
+
+func (r *fakeRepo) UpsertSarDeclarationDocument(_ context.Context, _ repositories.Executor, doc models.SarDeclarationDocument) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.Documents[doc.DeclarationId] == nil {
+		r.Documents[doc.DeclarationId] = map[uuid.UUID]models.SarDeclarationDocument{}
+	}
+	r.Documents[doc.DeclarationId][doc.CaseFileId] = doc
+	return nil
+}
+
+func (r *fakeRepo) DeleteSarDeclarationDocument(_ context.Context, _ repositories.Executor, declarationId, caseFileId uuid.UUID) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.Documents[declarationId], caseFileId)
+	return nil
+}
+
+func ratingKey(sectionKey string, role models.SarConfidenceRatingRole) string {
+	return sectionKey + "|" + string(role)
+}
+
+func (r *fakeRepo) ListSarConfidenceRatings(_ context.Context, _ repositories.Executor, declarationId uuid.UUID) ([]models.SarConfidenceRating, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	m := r.Ratings[declarationId]
+	out := make([]models.SarConfidenceRating, 0, len(m))
+	for _, rating := range m {
+		out = append(out, rating)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].SectionKey != out[j].SectionKey {
+			return out[i].SectionKey < out[j].SectionKey
+		}
+		return out[i].Role < out[j].Role
+	})
+	return out, nil
+}
+
+func (r *fakeRepo) UpsertSarConfidenceRating(_ context.Context, _ repositories.Executor, rating models.SarConfidenceRating) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.Ratings[rating.DeclarationId] == nil {
+		r.Ratings[rating.DeclarationId] = map[string]models.SarConfidenceRating{}
+	}
+	r.Ratings[rating.DeclarationId][ratingKey(rating.SectionKey, rating.Role)] = rating
+	return nil
+}
+
+func (r *fakeRepo) UpdateSarDeclarationNarrative(_ context.Context, _ repositories.Executor, id uuid.UUID, narrative string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	d, ok := r.Declarations[id]
+	if !ok {
+		return models.NotFoundError
+	}
+	nowFn := r.now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	now := nowFn()
+	d.NarrativeDraft, d.NarrativeDraftedAt = narrative, &now
+	r.Declarations[id] = d
+	return nil
 }
 
 func settingsKey(orgId uuid.UUID, family string) string { return orgId.String() + "/" + family }
@@ -348,6 +534,15 @@ func (r *fakeRepo) ListSarDeclarationExports(_ context.Context, _ repositories.E
 	return out, nil
 }
 
+func (r *fakeRepo) GetLatestSarDeclarationExportMeta(ctx context.Context, exec repositories.Executor, declarationId uuid.UUID) (*models.SarDeclarationExport, error) {
+	list, err := r.ListSarDeclarationExports(ctx, exec, declarationId)
+	if err != nil || len(list) == 0 {
+		return nil, err
+	}
+	e := list[0]
+	return &e, nil
+}
+
 func (r *fakeRepo) GetSarDeclarationExportsSummary(ctx context.Context, exec repositories.Executor, declarationId uuid.UUID) (int, *time.Time, error) {
 	r.mu.Lock()
 	r.SummaryReadsInTx = append(r.SummaryReadsInTx, inTx(exec))
@@ -360,10 +555,63 @@ func (r *fakeRepo) GetSarDeclarationExportsSummary(ctx context.Context, exec rep
 	return len(list), &last, nil
 }
 
+// fakeCaseFiles is an in-memory CaseFileReader.
+type fakeCaseFiles struct {
+	mu    sync.Mutex
+	files []models.CaseFile
+}
+
+func (c *fakeCaseFiles) Add(cf models.CaseFile) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.files = append(c.files, cf)
+}
+
+func (c *fakeCaseFiles) GetCasesFileByCaseId(_ context.Context, _ repositories.Executor, caseId string) ([]models.CaseFile, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := []models.CaseFile{}
+	for _, cf := range c.files {
+		if cf.CaseId == caseId {
+			out = append(out, cf)
+		}
+	}
+	return out, nil
+}
+
 // fakeBlobs is an in-memory BlobStore keyed by "<bucketUrl>/<key>".
 type fakeBlobs struct {
-	mu    sync.Mutex
-	files map[string][]byte
+	mu           sync.Mutex
+	files        map[string][]byte
+	contentTypes map[string]string
+}
+
+func (b *fakeBlobs) Put(key string, content []byte, contentType string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.files == nil {
+		b.files = map[string][]byte{}
+	}
+	if b.contentTypes == nil {
+		b.contentTypes = map[string]string{}
+	}
+	b.files[key] = append([]byte(nil), content...)
+	if contentType != "" {
+		b.contentTypes[key] = contentType
+	}
+}
+
+func (b *fakeBlobs) GetBlobAttributes(_ context.Context, _ string, key string) (blob.Attributes, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	c, ok := b.files[key]
+	if !ok {
+		return blob.Attributes{}, errors.Wrap(models.NotFoundError, "blob")
+	}
+	return blob.Attributes{
+		Size:        int64(len(c)),
+		ContentType: b.contentTypes[key],
+	}, nil
 }
 
 // Keys returns the stored keys (without bucket url) sorted.

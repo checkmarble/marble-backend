@@ -119,6 +119,7 @@ type SarValueDto struct {
 	Computation   *SarComputationDto `json:"computation,omitempty"`
 	TaskId        *uuid.UUID         `json:"task_id,omitempty"`
 	Cleared       bool               `json:"cleared"`
+	HumanValue    bool               `json:"human_value"`
 }
 
 type SarObjectRefDto struct {
@@ -151,16 +152,20 @@ type SarGenerationStateDto struct {
 }
 
 type SarDeclarationDto struct {
-	Id           uuid.UUID  `json:"id"`
-	CaseId       uuid.UUID  `json:"case_id"`
-	FormatKey    string     `json:"format_key"`
-	FormatStatus string     `json:"format_status"`
-	Version      int        `json:"version"`
-	Analysis     string     `json:"analysis"`
-	ExtraInfo    string     `json:"extra_info"`
-	ExportsCount int        `json:"exports_count"`
-	LastExportAt *time.Time `json:"last_export_at"`
-	ActiveJobId  *uuid.UUID `json:"active_job_id"`
+	Id           uuid.UUID `json:"id"`
+	CaseId       uuid.UUID `json:"case_id"`
+	FormatKey    string    `json:"format_key"`
+	FormatStatus string    `json:"format_status"`
+	Version      int       `json:"version"`
+	Analysis     string    `json:"analysis"`
+	// NarrativeDraft is the narrative the Case Agent drafted when the analysis
+	// was empty at generation ("" when none); NarrativeDraftedAt is null then.
+	NarrativeDraft     string     `json:"narrative_draft"`
+	NarrativeDraftedAt *time.Time `json:"narrative_drafted_at"`
+	ExtraInfo          string     `json:"extra_info"`
+	ExportsCount       int        `json:"exports_count"`
+	LastExportAt       *time.Time `json:"last_export_at"`
+	ActiveJobId        *uuid.UUID `json:"active_job_id"`
 	// SelectionFrozen: the selection can never change again (a generation is
 	// done, or wrote to the document); a new declaration is needed. While
 	// active_job_id is set, the selection is only locked until the job ends.
@@ -173,6 +178,27 @@ type SarDeclarationDto struct {
 	// Resolved maps provisional item prefixes to the real item paths; only set
 	// on the response of a field update.
 	Resolved map[string]string `json:"resolved,omitempty"`
+	// ContextTruncated is true on the response of a selection update when the
+	// context-only objects stopped growing at the cap (50): some objects within
+	// reach were left out. Absent otherwise.
+	ContextTruncated bool `json:"context_truncated,omitempty"`
+
+	// Life cycle: Pending and In review are current, Filed and Cancelled are
+	// history. allowed_actions: the state changes the current user may make.
+	Status         string     `json:"status"`
+	AllowedActions []string   `json:"allowed_actions"`
+	SubmittedAt    *time.Time `json:"submitted_at"`
+	SubmittedBy    *uuid.UUID `json:"submitted_by"`
+	CancelledAt    *time.Time `json:"cancelled_at"`
+	CancelledBy    *uuid.UUID `json:"cancelled_by"`
+	CancelReason   *string    `json:"cancel_reason"`
+
+	StructuredContext            *SarStructuredContextDto `json:"structured_context"`
+	ConfidenceRatings            []SarConfidenceRatingDto `json:"confidence_ratings"`
+	RatingSections               []SarRatingSectionDto    `json:"rating_sections"`
+	LinkedDocumentsCount         int                      `json:"linked_documents_count"`
+	ComplementOf                 *uuid.UUID               `json:"complement_of"`
+	ComplementOfReceiptReference *string                  `json:"complement_of_receipt_reference"`
 }
 
 func adaptSarValueDto(v core.Value) SarValueDto {
@@ -182,7 +208,8 @@ func adaptSarValueDto(v core.Value) SarValueDto {
 		Sources: pure_utils.Map(v.Sources, func(s core.SourceRef) SarSourceRefDto {
 			return SarSourceRefDto{Table: s.Object.Table, ObjectId: s.Object.ObjectID, Field: s.Field, RawValue: s.RawValue}
 		}),
-		Cleared: v.Value == "" && v.Origin == core.OriginManual,
+		Cleared:    v.Value == "" && v.Origin == core.OriginManual,
+		HumanValue: v.Origin == core.OriginManual || v.Reviewed,
 	}
 	if v.Computation != nil {
 		out.Computation = &SarComputationDto{
@@ -223,25 +250,69 @@ func AdaptSarDocumentDto(doc *core.Document) SarDocumentDto {
 
 // SarDeclarationSummaryDto is one row of the declarations list of a case.
 type SarDeclarationSummaryDto struct {
-	Id        uuid.UUID `json:"id"`
-	CaseId    uuid.UUID `json:"case_id"`
-	FormatKey string    `json:"format_key"`
-	Version   int       `json:"version"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	Id                           uuid.UUID  `json:"id"`
+	CaseId                       uuid.UUID  `json:"case_id"`
+	FormatKey                    string     `json:"format_key"`
+	Version                      int        `json:"version"`
+	CreatedAt                    time.Time  `json:"created_at"`
+	UpdatedAt                    time.Time  `json:"updated_at"`
+	Status                       string     `json:"status"`
+	CancelledAt                  *time.Time `json:"cancelled_at"`
+	ComplementOf                 *uuid.UUID `json:"complement_of"`
+	ComplementOfReceiptReference *string    `json:"complement_of_receipt_reference"`
 }
 
 func AdaptSarDeclarationSummaryDto(d models.SarDeclaration) SarDeclarationSummaryDto {
 	return SarDeclarationSummaryDto{
 		Id: d.Id, CaseId: d.CaseId, FormatKey: d.FormatKey,
 		Version: d.Version, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt,
+		Status: string(d.Status), CancelledAt: d.CancelledAt,
+		ComplementOf:                 d.ComplementOf,
+		ComplementOfReceiptReference: d.ComplementOfReceiptReference,
+	}
+}
+
+// ---- life cycle ----
+
+type SarSendForReviewInput struct {
+	Version int    `json:"version" binding:"required,min=1"`
+	Note    string `json:"note" binding:"max=2000"`
+}
+
+// SarSendBackInput: the comment shown to the analyst.
+type SarSendBackInput struct {
+	Version int    `json:"version" binding:"required,min=1"`
+	Comment string `json:"comment" binding:"required,max=2000"`
+}
+
+type SarCancelInput struct {
+	Version int    `json:"version" binding:"required,min=1"`
+	Reason  string `json:"reason" binding:"required,max=2000"`
+}
+
+type SarTransitionDto struct {
+	Id         uuid.UUID  `json:"id"`
+	Action     string     `json:"action"`
+	FromStatus string     `json:"from_status"`
+	ToStatus   string     `json:"to_status"`
+	ActorId    *uuid.UUID `json:"actor_id"`
+	CreatedAt  time.Time  `json:"created_at"`
+	Note       string     `json:"note,omitempty"`
+	ExportId   *uuid.UUID `json:"export_id,omitempty"`
+}
+
+func AdaptSarTransitionDto(t models.SarDeclarationTransition) SarTransitionDto {
+	return SarTransitionDto{
+		Id: t.Id, Action: string(t.Action), FromStatus: string(t.FromStatus), ToStatus: string(t.ToStatus),
+		ActorId: t.ActorId, CreatedAt: t.CreatedAt, Note: t.Note, ExportId: t.ExportId,
 	}
 }
 
 // ---- requests ----
 
 type SarCreateDeclarationInput struct {
-	FormatKey string `json:"format_key" binding:"required"`
+	FormatKey    string     `json:"format_key" binding:"required"`
+	ComplementOf *uuid.UUID `json:"complement_of"`
 }
 
 // SarFieldInput carries only a path and a value: the client never sets
@@ -313,19 +384,71 @@ type SarAnswerQuestionInput struct {
 
 // ---- exports ----
 
+type SarExportDocumentDto struct {
+	CaseFileId     uuid.UUID `json:"case_file_id"`
+	FileName       string    `json:"file_name"`
+	MimeType       string    `json:"mime_type"`
+	Size           *int64    `json:"size"`
+	AttachmentType *string   `json:"attachment_type"`
+	Label          *string   `json:"label"`
+	DeliveryMode   *string   `json:"delivery_mode"`
+}
+
+type SarExportArtifactDto struct {
+	Kind         string  `json:"kind"`
+	FileName     string  `json:"file_name"`
+	Size         *int64  `json:"size"`
+	DownloadPath *string `json:"download_path"`
+}
+
 type SarExportDto struct {
-	Id                 uuid.UUID  `json:"id"`
-	DeclarationId      uuid.UUID  `json:"declaration_id"`
-	DeclarationVersion int        `json:"declaration_version"`
-	Sha256             string     `json:"sha256"`
-	CreatedBy          *uuid.UUID `json:"created_by"`
-	CreatedAt          time.Time  `json:"created_at"`
+	Id                 uuid.UUID              `json:"id"`
+	DeclarationId      uuid.UUID              `json:"declaration_id"`
+	DeclarationVersion int                    `json:"declaration_version"`
+	Sha256             string                 `json:"sha256"`
+	CreatedBy          *uuid.UUID             `json:"created_by"`
+	CreatedAt          time.Time              `json:"created_at"`
+	Documents          []SarExportDocumentDto `json:"documents"`
+	Artifacts          []SarExportArtifactDto `json:"artifacts"`
+}
+
+// SarExportSnapshotDto is the document saved with an export, for the Report
+// recap: later edits of the declaration never change it.
+type SarExportSnapshotDto struct {
+	ExportId           uuid.UUID      `json:"export_id"`
+	DeclarationVersion int            `json:"declaration_version"`
+	FormatKey          string         `json:"format_key"`
+	Document           SarDocumentDto `json:"document"`
+}
+
+func AdaptSarExportSnapshotDto(e models.SarDeclarationExport, formatKey string, doc *core.Document) SarExportSnapshotDto {
+	return SarExportSnapshotDto{
+		ExportId: e.Id, DeclarationVersion: e.DeclarationVersion, FormatKey: formatKey,
+		Document: AdaptSarDocumentDto(doc),
+	}
 }
 
 func AdaptSarExportDto(e models.SarDeclarationExport) SarExportDto {
+	docs := pure_utils.Map(e.Documents, func(d models.SarExportDocument) SarExportDocumentDto {
+		var mode *string
+		if d.DeliveryMode != nil {
+			m := string(*d.DeliveryMode)
+			mode = &m
+		}
+		return SarExportDocumentDto{
+			CaseFileId: d.CaseFileId, FileName: d.FileName, MimeType: d.MimeType,
+			Size: d.Size, AttachmentType: d.AttachmentType, Label: d.Label, DeliveryMode: mode,
+		}
+	})
+	artifacts := pure_utils.Map(e.Artifacts, func(a models.SarExportArtifact) SarExportArtifactDto {
+		return SarExportArtifactDto{
+			Kind: string(a.Kind), FileName: a.FileName, Size: a.Size, DownloadPath: a.DownloadPath,
+		}
+	})
 	return SarExportDto{
 		Id: e.Id, DeclarationId: e.DeclarationId, DeclarationVersion: e.DeclarationVersion,
 		Sha256: e.Sha256, CreatedBy: e.CreatedBy, CreatedAt: e.CreatedAt,
+		Documents: docs, Artifacts: artifacts,
 	}
 }
 
@@ -344,11 +467,12 @@ type SarCandidateDto struct {
 	Data     map[string]any     `json:"data"`
 	Links    []SarLinkOptionDto `json:"links"`
 	Selected bool               `json:"selected"`
-	// AutoAdded: selected by the system as a direct parent of another selected
-	// object (the analyst can remove it, or select it to have it declared). It
-	// is context for the generation, never declared on its own. ReachedFrom is
-	// the object and link it was reached through.
-	AutoAdded   bool               `json:"auto_added"`
+	// ContextOnly: selected by the system as context of the selected objects
+	// (within three links, in both directions). The analyst can remove it, or
+	// move it into the report (select it) to have it declared. It is context for
+	// the generation, never declared on its own. ReachedFrom is the object and
+	// link it was reached through.
+	ContextOnly bool               `json:"context_only"`
 	ReachedFrom *SarReachedFromDto `json:"reached_from"`
 }
 
@@ -395,11 +519,11 @@ type SarSelectedObjectDto struct {
 	// "decision"); null for an object read from the ingested data.
 	SourceDecisionId *uuid.UUID         `json:"source_decision_id"`
 	ReachedFrom      *SarReachedFromDto `json:"reached_from"`
-	// AutoAdded: selected by the system as a direct parent of another selected
-	// object (not an analyst choice): context to read and cite, never declared
-	// on its own. ReachedFrom tells which object and link led to it.
-	AutoAdded bool      `json:"auto_added"`
-	CreatedAt time.Time `json:"created_at"`
+	// ContextOnly: selected by the system as context of the selected objects
+	// (not an analyst choice): to read and cite, never declared on its own.
+	// ReachedFrom tells which object and link led to it.
+	ContextOnly bool      `json:"context_only"`
+	CreatedAt   time.Time `json:"created_at"`
 }
 
 // AdaptSarReachedFromDto adapts the path an auto-added or navigated object was
@@ -415,7 +539,7 @@ func AdaptSarSelectedObjectDto(o models.SarSelectedObject) SarSelectedObjectDto 
 	out := SarSelectedObjectDto{
 		Table: o.TableName, ObjectId: o.ObjectId, Snapshot: o.Snapshot, Origin: string(o.Origin),
 		SourceDecisionId: o.SourceDecisionId,
-		ReachedFrom:      AdaptSarReachedFromDto(o.ReachedFrom), AutoAdded: o.AutoAdded, CreatedAt: o.CreatedAt,
+		ReachedFrom:      AdaptSarReachedFromDto(o.ReachedFrom), ContextOnly: o.AutoAdded, CreatedAt: o.CreatedAt,
 	}
 	return out
 }
@@ -513,10 +637,22 @@ func AdaptSarDeclarationDto(st core.DeclarationState) SarDeclarationDto {
 	out := SarDeclarationDto{
 		Id: d.Id, CaseId: d.CaseId, FormatKey: d.FormatKey,
 		Version: d.Version, Analysis: d.Analysis, ExtraInfo: d.ExtraInfo,
-		ExportsCount: st.ExportsCount, LastExportAt: st.LastExportAt, ActiveJobId: st.ActiveJobId,
+		NarrativeDraft: d.NarrativeDraft, NarrativeDraftedAt: d.NarrativeDraftedAt,
+		ContextTruncated: st.ContextTruncated,
+		ExportsCount:     st.ExportsCount, LastExportAt: st.LastExportAt, ActiveJobId: st.ActiveJobId,
 		SelectionFrozen: st.SelectionFrozen,
-		Document:        AdaptSarDocumentDto(st.Doc),
-		Issues:          pure_utils.Map(st.Issues, AdaptSarIssueDto),
+		Status:          string(d.Status),
+		AllowedActions:  pure_utils.Map(st.AllowedActions, func(a models.SarDeclarationAction) string { return string(a) }),
+		SubmittedAt:     d.SubmittedAt, SubmittedBy: d.SubmittedBy,
+		CancelledAt: d.CancelledAt, CancelledBy: d.CancelledBy, CancelReason: d.CancelReason,
+		StructuredContext:            AdaptSarStructuredContextDto(st.StructuredContext),
+		ConfidenceRatings:            pure_utils.Map(st.ConfidenceRatings, AdaptSarConfidenceRatingDto),
+		RatingSections:               pure_utils.Map(st.RatingSections, AdaptSarRatingSectionDto),
+		LinkedDocumentsCount:         st.LinkedDocumentsCount,
+		ComplementOf:                 d.ComplementOf,
+		ComplementOfReceiptReference: d.ComplementOfReceiptReference,
+		Document:                     AdaptSarDocumentDto(st.Doc),
+		Issues:                       pure_utils.Map(st.Issues, AdaptSarIssueDto),
 		Todo: pure_utils.Map(st.Todo, func(t core.TodoItem) SarTodoDto {
 			return SarTodoDto{
 				Kind: string(t.Kind), Severity: string(t.Severity), Code: t.Code, Message: t.Message, Params: t.Params, RefId: t.RefId,
@@ -545,7 +681,7 @@ func AdaptSarDeclarationDto(st core.DeclarationState) SarDeclarationDto {
 func AdaptSarCandidateDto(c core.Candidate) SarCandidateDto {
 	return SarCandidateDto{
 		Table: c.Ref.Table, ObjectId: c.Ref.ObjectID, Reason: c.Reason, Data: c.Data, Selected: c.Selected,
-		AutoAdded: c.AutoAdded, ReachedFrom: AdaptSarReachedFromDto(c.ReachedFrom),
+		ContextOnly: c.AutoAdded, ReachedFrom: AdaptSarReachedFromDto(c.ReachedFrom),
 		Links: pure_utils.Map(c.Links, func(l core.LinkOption) SarLinkOptionDto {
 			return SarLinkOptionDto{Name: l.Name, Kind: l.Kind, TargetTable: l.TargetTable}
 		}),
@@ -563,6 +699,59 @@ func AdaptSarSelectionAdds(in []SarSelectionAddInput) []core.SelectionAdd {
 			out.ReachedFrom = &models.SarReachedFrom{
 				TableName: a.ReachedFrom.Table, ObjectId: a.ReachedFrom.ObjectId, Link: a.ReachedFrom.Link,
 			}
+		}
+		return out
+	})
+}
+
+// ---- Data-model mappings (organization settings) ----
+
+type SarMappingFieldDto struct {
+	Field    string `json:"field" binding:"required"`
+	ItemKind string `json:"item_kind" binding:"required"`
+	FactPath string `json:"fact_path" binding:"required"`
+}
+
+// SarMappingTableDto: item_kind is the kind of item the table's objects are
+// declared as (null or empty: context only); customized is false for a default
+// derived from the semantic types of the data model.
+type SarMappingTableDto struct {
+	Table      string               `json:"table" binding:"required"`
+	ItemKind   *string              `json:"item_kind"`
+	Customized bool                 `json:"customized"`
+	Fields     []SarMappingFieldDto `json:"fields" binding:"max=500,dive"`
+}
+
+type SarMappingsDto struct {
+	Tables []SarMappingTableDto `json:"tables" binding:"max=500,dive"`
+}
+
+func AdaptSarMappingsDto(in []models.SarTableMapping) SarMappingsDto {
+	return SarMappingsDto{Tables: pure_utils.Map(in, func(t models.SarTableMapping) SarMappingTableDto {
+		out := SarMappingTableDto{
+			Table: t.TableName, Customized: t.Customized,
+			Fields: pure_utils.Map(t.Fields, func(f models.SarFieldMapping) SarMappingFieldDto {
+				return SarMappingFieldDto{Field: f.FieldName, ItemKind: f.ItemKind, FactPath: f.FactPath}
+			}),
+		}
+		if t.ItemKind != "" {
+			kind := t.ItemKind
+			out.ItemKind = &kind
+		}
+		return out
+	})}
+}
+
+func AdaptSarMappingsInput(in SarMappingsDto) []models.SarTableMapping {
+	return pure_utils.Map(in.Tables, func(t SarMappingTableDto) models.SarTableMapping {
+		out := models.SarTableMapping{
+			TableName: t.Table,
+			Fields: pure_utils.Map(t.Fields, func(f SarMappingFieldDto) models.SarFieldMapping {
+				return models.SarFieldMapping{FieldName: f.Field, ItemKind: f.ItemKind, FactPath: f.FactPath}
+			}),
+		}
+		if t.ItemKind != nil {
+			out.ItemKind = *t.ItemKind
 		}
 		return out
 	})
@@ -610,4 +799,243 @@ func AdaptSarOrgSettingsDto(s models.SarOrgFormatSettings, issues []core.Issue, 
 		Values: values, Issues: pure_utils.Map(issues, AdaptSarIssueDto),
 		Missing: paths(ready.Missing), Invalid: paths(ready.Invalid), Complete: ready.Complete,
 	}
+}
+
+// ---- Structured context ----
+
+type SarStructuredContextSectionDto struct {
+	Text       string     `json:"text"`
+	DraftText  *string    `json:"draft_text"`
+	Origin     string     `json:"origin"`
+	Reviewed   bool       `json:"reviewed"`
+	HumanValue bool       `json:"human_value"`
+	MaxLength  *int       `json:"max_length"`
+	UpdatedAt  *time.Time `json:"updated_at"`
+}
+
+type SarStructuredContextDto struct {
+	Analysis          SarStructuredContextSectionDto `json:"analysis"`
+	Actions           SarStructuredContextSectionDto `json:"actions"`
+	ComposedMaxLength *int                           `json:"composed_max_length"`
+	ComposedLength    *int                           `json:"composed_length"`
+	RewriteSupported  bool                           `json:"rewrite_supported"`
+}
+
+func AdaptSarStructuredContextDto(sc *core.StructuredContextView) *SarStructuredContextDto {
+	if sc == nil {
+		return nil
+	}
+	adapt := func(s core.StructuredContextSectionView) SarStructuredContextSectionDto {
+		return SarStructuredContextSectionDto{
+			Text: s.Text, DraftText: s.DraftText, Origin: s.Origin,
+			Reviewed: s.Reviewed, HumanValue: s.HumanValue,
+			MaxLength: s.MaxLength, UpdatedAt: s.UpdatedAt,
+		}
+	}
+	return &SarStructuredContextDto{
+		Analysis:          adapt(sc.Analysis),
+		Actions:           adapt(sc.Actions),
+		ComposedMaxLength: sc.ComposedMaxLength,
+		ComposedLength:    sc.ComposedLength,
+		RewriteSupported:  sc.RewriteSupported,
+	}
+}
+
+type SarUpdateStructuredContextInput struct {
+	Version int     `json:"version" binding:"required,min=1"`
+	Section string  `json:"section" binding:"required"`
+	Text    *string `json:"text"`
+	Accept  *bool   `json:"accept"`
+}
+
+// ---- Confidence ratings ----
+
+type SarConfidenceRatingDto struct {
+	SectionKey string     `json:"section_key"`
+	Role       string     `json:"role"`
+	UserId     *uuid.UUID `json:"user_id"`
+	Rating     string     `json:"rating"`
+	Note       *string    `json:"note"`
+	UpdatedAt  time.Time  `json:"updated_at"`
+}
+
+func AdaptSarConfidenceRatingDto(r models.SarConfidenceRating) SarConfidenceRatingDto {
+	return SarConfidenceRatingDto{
+		SectionKey: r.SectionKey, Role: string(r.Role), UserId: r.UserId,
+		Rating: string(r.Rating), Note: r.Note, UpdatedAt: r.UpdatedAt,
+	}
+}
+
+type SarRatingSectionDto struct {
+	Key   string `json:"key"`
+	Label string `json:"label"`
+}
+
+func AdaptSarRatingSectionDto(s models.SarRatingSection) SarRatingSectionDto {
+	return SarRatingSectionDto{Key: s.Key, Label: s.Label}
+}
+
+type SarPutConfidenceRatingInput struct {
+	Rating string  `json:"rating" binding:"required"`
+	Note   *string `json:"note"`
+}
+
+// ---- Documents ----
+
+type SarDocumentIdentityDetailsDto struct {
+	DocumentNumber   *string `json:"document_number"`
+	IssuingAuthority *string `json:"issuing_authority"`
+	IssuingCountry   *string `json:"issuing_country"`
+	IssueDate        *string `json:"issue_date"`
+	ExpiryDate       *string `json:"expiry_date"`
+}
+
+func adaptSarIdentityDetailsDto(d *models.SarDocumentIdentityDetails) *SarDocumentIdentityDetailsDto {
+	if d == nil {
+		return nil
+	}
+	return &SarDocumentIdentityDetailsDto{
+		DocumentNumber: d.DocumentNumber, IssuingAuthority: d.IssuingAuthority,
+		IssuingCountry: d.IssuingCountry, IssueDate: d.IssueDate, ExpiryDate: d.ExpiryDate,
+	}
+}
+
+type SarDocumentConstraintsDto struct {
+	MaxCount          *int                 `json:"max_count"`
+	MaxFileSizeBytes  *int64               `json:"max_file_size_bytes"`
+	MaxTotalSizeBytes *int64               `json:"max_total_size_bytes"`
+	AllowedMimeTypes  []string             `json:"allowed_mime_types"`
+	LabelMaxLength    *int                 `json:"label_max_length"`
+	TypeCodeList      *core.SchemaCodeList `json:"type_code_list"`
+	IdentityTypeCodes []string             `json:"identity_type_codes"`
+}
+
+type SarDeclarationDocumentDto struct {
+	CaseFileId      uuid.UUID                      `json:"case_file_id"`
+	FileName        string                         `json:"file_name"`
+	MimeType        string                         `json:"mime_type"`
+	Size            *int64                         `json:"size"`
+	Source          string                         `json:"source"`
+	SourceLabel     *string                        `json:"source_label"`
+	CreatedAt       time.Time                      `json:"created_at"`
+	Selected        bool                           `json:"selected"`
+	DeliveryMode    *string                        `json:"delivery_mode"`
+	AttachmentType  *string                        `json:"attachment_type"`
+	Label           *string                        `json:"label"`
+	IdentityDetails *SarDocumentIdentityDetailsDto `json:"identity_details"`
+}
+
+type SarDocumentsResponseDto struct {
+	Version           int                         `json:"version"`
+	Frozen            bool                        `json:"frozen"`
+	DeliveryModes     []string                    `json:"delivery_modes"`
+	Constraints       SarDocumentConstraintsDto   `json:"constraints"`
+	Documents         []SarDeclarationDocumentDto `json:"documents"`
+	ExportInvalidated bool                        `json:"export_invalidated"`
+}
+
+func AdaptSarDocumentsResponseDto(st core.DocumentsState) SarDocumentsResponseDto {
+	modes := pure_utils.Map(st.DeliveryModes, func(m models.SarDocumentDeliveryMode) string { return string(m) })
+	allowed := st.Constraints.AllowedMimeTypes
+	if allowed == nil {
+		allowed = []string{}
+	}
+	idCodes := st.Constraints.IdentityTypeCodes
+	if idCodes == nil {
+		idCodes = []string{}
+	}
+	docs := pure_utils.Map(st.Documents, func(d core.DeclarationDocumentView) SarDeclarationDocumentDto {
+		var mode *string
+		if d.DeliveryMode != nil {
+			m := string(*d.DeliveryMode)
+			mode = &m
+		}
+		return SarDeclarationDocumentDto{
+			CaseFileId: d.CaseFileId, FileName: d.FileName, MimeType: d.MimeType, Size: d.Size,
+			Source: string(d.Source), SourceLabel: d.SourceLabel, CreatedAt: d.CreatedAt,
+			Selected: d.Selected, DeliveryMode: mode, AttachmentType: d.AttachmentType,
+			Label: d.Label, IdentityDetails: adaptSarIdentityDetailsDto(d.IdentityDetails),
+		}
+	})
+	return SarDocumentsResponseDto{
+		Version: st.Version, Frozen: st.Frozen, DeliveryModes: modes,
+		Constraints: SarDocumentConstraintsDto{
+			MaxCount:          st.Constraints.MaxCount,
+			MaxFileSizeBytes:  st.Constraints.MaxFileSizeBytes,
+			MaxTotalSizeBytes: st.Constraints.MaxTotalSizeBytes,
+			AllowedMimeTypes:  allowed,
+			LabelMaxLength:    st.Constraints.LabelMaxLength,
+			TypeCodeList:      st.Constraints.TypeCodeList,
+			IdentityTypeCodes: idCodes,
+		},
+		Documents:         docs,
+		ExportInvalidated: st.ExportInvalidated,
+	}
+}
+
+// SarPatchField distinguishes an omitted JSON property (Set=false) from an
+// explicit null or value (Set=true).
+type SarPatchField[T any] struct {
+	Set   bool
+	Value *T
+}
+
+func (f *SarPatchField[T]) UnmarshalJSON(data []byte) error {
+	f.Set = true
+	if string(data) == "null" {
+		f.Value = nil
+		return nil
+	}
+	var v T
+	if err := json.Unmarshal(data, &v); err != nil {
+		return err
+	}
+	f.Value = &v
+	return nil
+}
+
+type SarDocumentUpdateInput struct {
+	CaseFileId      uuid.UUID                                    `json:"case_file_id" binding:"required"`
+	Selected        *bool                                        `json:"selected" binding:"required"`
+	DeliveryMode    SarPatchField[string]                        `json:"delivery_mode"`
+	AttachmentType  SarPatchField[string]                        `json:"attachment_type"`
+	Label           SarPatchField[string]                        `json:"label"`
+	IdentityDetails SarPatchField[SarDocumentIdentityDetailsDto] `json:"identity_details"`
+}
+
+type SarUpdateDocumentsInput struct {
+	Version int                      `json:"version" binding:"required,min=1"`
+	Updates []SarDocumentUpdateInput `json:"updates" binding:"required,min=1,max=200,dive"`
+}
+
+type SarUpdateDocumentsResponseDto struct {
+	Sar       SarDeclarationDto       `json:"sar"`
+	Documents SarDocumentsResponseDto `json:"documents"`
+}
+
+func AdaptSarDocumentUpdates(in []SarDocumentUpdateInput) []core.DocumentUpdate {
+	return pure_utils.Map(in, func(u SarDocumentUpdateInput) core.DocumentUpdate {
+		out := core.DocumentUpdate{
+			CaseFileId:         u.CaseFileId,
+			Selected:           u.Selected != nil && *u.Selected,
+			DeliveryModeSet:    u.DeliveryMode.Set,
+			AttachmentTypeSet:  u.AttachmentType.Set,
+			AttachmentType:     u.AttachmentType.Value,
+			LabelSet:           u.Label.Set,
+			Label:              u.Label.Value,
+			IdentityDetailsSet: u.IdentityDetails.Set,
+		}
+		if u.DeliveryMode.Value != nil {
+			m := models.SarDocumentDeliveryMode(*u.DeliveryMode.Value)
+			out.DeliveryMode = &m
+		}
+		if u.IdentityDetails.Value != nil {
+			d := u.IdentityDetails.Value
+			out.IdentityDetails = &models.SarDocumentIdentityDetails{
+				DocumentNumber: d.DocumentNumber, IssuingAuthority: d.IssuingAuthority,
+				IssuingCountry: d.IssuingCountry, IssueDate: d.IssueDate, ExpiryDate: d.ExpiryDate,
+			}
+		}
+		return out
+	})
 }

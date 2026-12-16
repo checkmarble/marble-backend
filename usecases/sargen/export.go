@@ -22,7 +22,8 @@ import (
 const CodeQuestionOpen = "question_open"
 
 // Export refuses (BadParameterError) when a blocking issue remains or the
-// format version is retired; a deprecated version still exports. The
+// format version is retired; a deprecated version still exports. A Pending or
+// In review SAR exports; a filed or cancelled one does not (sar_locked). The
 // declaration row is locked (FOR UPDATE) so that the exported document is
 // exactly the version the caller saw. The XML is written to the case-manager
 // bucket and one export row (sha256, document copy, declaration version, file
@@ -50,6 +51,9 @@ func (uc *Usecase) Export(ctx context.Context, id uuid.UUID, version int) (model
 		if err := uc.checkDeclarationAccess(ctx, tx, d); err != nil {
 			return err
 		}
+		if err := requireExportable(d); err != nil {
+			return err
+		}
 		if err := uc.requireNoActiveJob(ctx, tx, id); err != nil {
 			return err
 		}
@@ -63,6 +67,19 @@ func (uc *Usecase) Export(ctx context.Context, id uuid.UUID, version int) (model
 		if format.Status() == core.VersionRetired {
 			return models.NewSarError(models.BadParameterError, models.SarCodeFormatRetired,
 				"this format version is no longer accepted: export is impossible")
+		}
+		if d.ComplementOf != nil {
+			ce, ok := format.(core.ComplementExporter)
+			if !ok || !ce.SupportsComplementExport() {
+				return NewIssuesErrorWithMessage(models.SarCodeExportBlocked,
+					"export is impossible: this format version does not yet support complementary declarations",
+					[]core.Issue{{
+						Path:     "context.general",
+						Code:     "complement_not_supported",
+						Severity: core.SeverityBlocking,
+						Message:  "this format version does not yet support complementary declarations",
+					}})
+			}
 		}
 		doc, err := decodeDocument(d.Document)
 		if err != nil {
@@ -94,6 +111,11 @@ func (uc *Usecase) Export(ctx context.Context, id uuid.UUID, version int) (model
 			return NewIssuesErrorWithMessage(models.SarCodeExportBlocked, "export is impossible: blocking issues remain", blocking)
 		}
 
+		exportDocs, err := uc.snapshotExportDocuments(ctx, tx, d)
+		if err != nil {
+			return err
+		}
+
 		var buf bytes.Buffer
 		if err := format.WriteXML(doc, &buf); err != nil {
 			// Validation passed, so a refusal of the writer is a gap between the
@@ -118,6 +140,8 @@ func (uc *Usecase) Export(ctx context.Context, id uuid.UUID, version int) (model
 		if err := w.Close(); err != nil {
 			return errors.Wrap(err, "cannot close export blob")
 		}
+		xmlSize := int64(buf.Len())
+		xmlDownloadPath := fmt.Sprintf("/sar-declarations/%s/exports/%s/download", d.Id, exportId)
 		out = models.SarDeclarationExport{
 			Id:                 exportId,
 			DeclarationId:      d.Id,
@@ -128,6 +152,13 @@ func (uc *Usecase) Export(ctx context.Context, id uuid.UUID, version int) (model
 			CreatedBy:          actorId(ctx),
 			// Postgres keeps microseconds: the returned date equals the stored one.
 			CreatedAt: time.Now().UTC().Truncate(time.Microsecond),
+			Documents: exportDocs,
+			Artifacts: []models.SarExportArtifact{{
+				Kind:         models.SarExportArtifactXML,
+				FileName:     fmt.Sprintf("%s-%s.xml", d.Id, exportId),
+				Size:         &xmlSize,
+				DownloadPath: &xmlDownloadPath,
+			}},
 		}
 		if err := uc.repository.CreateSarDeclarationExport(ctx, tx, out); err != nil {
 			return err
@@ -180,4 +211,34 @@ func (uc *Usecase) DownloadExport(ctx context.Context, declarationId, exportId u
 		return models.Blob{}, models.NewSarError(models.NotFoundError, models.SarCodeNotFound, "export not found for this declaration")
 	}
 	return uc.blobRepository.GetBlob(ctx, uc.bucketUrl, e.FileReference)
+}
+
+// ExportSnapshot is the document saved with an export: what the regulator's
+// file holds, whatever the declaration became since.
+type ExportSnapshot struct {
+	Export    models.SarDeclarationExport
+	FormatKey string
+	Doc       *core.Document
+}
+
+// GetExportSnapshot checks the export belongs to declarationId and decodes the
+// document copy saved with it.
+func (uc *Usecase) GetExportSnapshot(ctx context.Context, declarationId, exportId uuid.UUID) (ExportSnapshot, error) {
+	exec := uc.executorFactory.NewExecutor()
+	d, err := uc.loadDeclaration(ctx, exec, declarationId)
+	if err != nil {
+		return ExportSnapshot{}, err
+	}
+	e, err := uc.repository.GetSarDeclarationExport(ctx, exec, exportId)
+	if err != nil {
+		return ExportSnapshot{}, err
+	}
+	if e.DeclarationId != declarationId {
+		return ExportSnapshot{}, models.NewSarError(models.NotFoundError, models.SarCodeNotFound, "export not found for this declaration")
+	}
+	doc, err := decodeDocument(e.Document)
+	if err != nil {
+		return ExportSnapshot{}, err
+	}
+	return ExportSnapshot{Export: e, FormatKey: d.FormatKey, Doc: doc}, nil
 }
