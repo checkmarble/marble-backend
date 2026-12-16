@@ -550,6 +550,9 @@ func (uc *ContinuousScreeningUsecase) doScreeningForEntity(
 			MatchThreshold: config.MatchThreshold,
 			MatchLimit:     config.MatchLimit,
 		},
+		Config: models.ScreeningConfig{
+			Weights: config.Weights,
+		},
 		Queries: []models.OpenSanctionsCheckQuery{
 			{
 				Type:    entity.Schema,
@@ -559,6 +562,8 @@ func (uc *ContinuousScreeningUsecase) doScreeningForEntity(
 		WhitelistedEntityIds:        whitelistedEntityIds,
 		RequireAllExcludedEntityIds: requireAllExcluded,
 		Scope:                       orgCustomDatasetName(orgId),
+		Partition:                   true,
+		ObjectTypes:                 config.ObjectTypes,
 		Explain:                     true,
 	}
 
@@ -566,12 +571,8 @@ func (uc *ContinuousScreeningUsecase) doScreeningForEntity(
 		query.WhitelistedEntityIds = uniqueEntityIds(whitelistedEntityIds, extraExcludedIds)
 	}
 
-	org, err := uc.repository.GetOrganizationById(ctx, exec, orgId)
-	if err != nil {
-		return models.ScreeningWithMatches{}, errors.Wrap(err, "could not retrieve organization")
-	}
-
-	return uc.executeScreeningWithRetry(ctx, org.GetScreeningProviderFor(models.ScreeningFeatureContinuousMonitoring), query)
+	// The organization's own dataset is always searched with OpenSanctions, whatever the organization's provider.
+	return uc.executeScreeningWithRetry(ctx, models.ScreeningProviderOpenSanctions, query)
 }
 
 func (uc *ContinuousScreeningUsecase) HandleCaseCreation(
