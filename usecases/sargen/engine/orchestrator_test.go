@@ -1028,4 +1028,46 @@ func TestRunJob_NarrativeDraft(t *testing.T) {
 		require.Error(t, o.RunJob(ctx, f.JobId))
 		assert.Empty(t, f.Repo.decl.NarrativeDraft)
 	})
+	t.Run("fills analyst leaf after prior manual clear", func(t *testing.T) {
+		o, f := newTestOrchestrator(t)
+		// Simulate analyst saving text then clearing it before generation (manual tombstone).
+		doc := core.NewDocument()
+		doc.Values[core.Path("analyse")] = core.Value{Value: "", Origin: core.OriginManual}
+		raw, err := json.Marshal(doc)
+		require.NoError(t, err)
+		f.Repo.decl.Document = raw
+
+		f.Format.Waves = [][]core.TaskSpec{{Spec(core.TaskKindNarrative, "")}}
+		f.Format.StructuredFn = func(_ core.TaskKind, d *core.Document, raw json.RawMessage) error {
+			n, _ := core.NarrativeOf(raw)
+			d.Values[core.Path("analyse")] = core.Value{Value: n, Origin: core.OriginLLM}
+			return nil
+		}
+		f.Runner.On(core.TaskKindNarrative, "", Step{Out: core.TaskOutput{Structured: json.RawMessage(`{"narrative":"Drafted after clear."}`)}})
+
+		require.NoError(t, o.RunJob(ctx, f.JobId))
+		assert.Equal(t, "Drafted after clear.", f.Repo.decl.NarrativeDraft)
+	})
+	t.Run("nonempty manual analysis rejects narrative without completing task", func(t *testing.T) {
+		o, f := newTestOrchestrator(t)
+		doc := core.NewDocument()
+		doc.Values[core.Path("analyse")] = core.Value{Value: "Analyst text", Origin: core.OriginManual}
+		raw, err := json.Marshal(doc)
+		require.NoError(t, err)
+		f.Repo.decl.Document = raw
+
+		f.Format.Waves = [][]core.TaskSpec{{Spec(core.TaskKindNarrative, "")}}
+		f.Format.StructuredFn = func(_ core.TaskKind, d *core.Document, raw json.RawMessage) error {
+			n, _ := core.NarrativeOf(raw)
+			d.Values[core.Path("analyse")] = core.Value{Value: n, Origin: core.OriginLLM}
+			return nil
+		}
+		f.Runner.On(core.TaskKindNarrative, "", Step{Out: core.TaskOutput{Structured: json.RawMessage(`{"narrative":"Overwrite attempt."}`)}})
+
+		require.Error(t, o.RunJob(ctx, f.JobId))
+		assert.Empty(t, f.Repo.decl.NarrativeDraft)
+		for _, task := range f.Repo.tasks {
+			assert.NotEqual(t, models.SarJobStatusDone, task.Status)
+		}
+	})
 }

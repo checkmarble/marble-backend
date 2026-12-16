@@ -42,6 +42,13 @@ func (uc *Usecase) effectiveMappings(ctx context.Context, orgId uuid.UUID, dm mo
 	return core.EffectiveTableMappings(dm, stored), nil
 }
 
+func (uc *Usecase) checkDataModelWrite(orgId uuid.UUID) error {
+	if uc.enforceDataModelSecurity == nil {
+		return models.NewSarError(models.ForbiddenError, models.SarCodeForbidden, "data model write permission check is not configured")
+	}
+	return uc.enforceDataModelSecurity.WriteDataModel(orgId)
+}
+
 // PutDataModelMappings stores the mapping of the given tables (the other tables
 // are left as they are), all or nothing. A mapping is valid when its table and
 // fields exist, its item kind and each fact exist in at least one format, and
@@ -49,6 +56,9 @@ func (uc *Usecase) effectiveMappings(ctx context.Context, orgId uuid.UUID, dm mo
 func (uc *Usecase) PutDataModelMappings(ctx context.Context, tables []models.SarTableMapping) ([]models.SarTableMapping, error) {
 	orgId, err := credsOrg(ctx)
 	if err != nil {
+		return nil, err
+	}
+	if err := uc.checkDataModelWrite(orgId); err != nil {
 		return nil, err
 	}
 	dm, err := uc.dataModelReader.GetDataModel(ctx, orgId, models.DataModelReadOptions{}, true)
@@ -110,6 +120,9 @@ func (uc *Usecase) PutDataModelMappings(ctx context.Context, tables []models.Sar
 func (uc *Usecase) DeleteDataModelMapping(ctx context.Context, table string) ([]models.SarTableMapping, error) {
 	orgId, err := credsOrg(ctx)
 	if err != nil {
+		return nil, err
+	}
+	if err := uc.checkDataModelWrite(orgId); err != nil {
 		return nil, err
 	}
 	if err := uc.mappingsRepo.DeleteSarTableMapping(ctx, uc.executorFactory.NewExecutor(), orgId, table); err != nil {

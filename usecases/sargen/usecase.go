@@ -78,6 +78,11 @@ type CaseSecurity interface {
 	ReadOrUpdateCase(c models.CaseMetadata, availableInboxIds []uuid.UUID) error
 }
 
+// DataModelSecurity is satisfied by security.EnforceSecurityOrganization.
+type DataModelSecurity interface {
+	WriteDataModel(organizationId uuid.UUID) error
+}
+
 // BlobStore is the subset of repositories.BlobRepository used here.
 type BlobStore interface {
 	OpenStream(ctx context.Context, bucketUrl, key string, fileName string) (io.WriteCloser, error)
@@ -92,9 +97,10 @@ type BlobStore interface {
 const GenerationMaxAttempts = 5
 
 type Usecase struct {
-	executorFactory     executor_factory.ExecutorFactory
-	transactionFactory  executor_factory.TransactionFactory
-	enforceCaseSecurity CaseSecurity
+	executorFactory          executor_factory.ExecutorFactory
+	transactionFactory       executor_factory.TransactionFactory
+	enforceCaseSecurity      CaseSecurity
+	enforceDataModelSecurity DataModelSecurity
 	repository          SarDeclarationRepository
 	caseEvents          CaseEventWriter
 	caseReader          CaseReader
@@ -127,9 +133,10 @@ type Usecase struct {
 
 // Deps groups the collaborators of Usecase.
 type Deps struct {
-	ExecutorFactory     executor_factory.ExecutorFactory
-	TransactionFactory  executor_factory.TransactionFactory
-	EnforceCaseSecurity CaseSecurity
+	ExecutorFactory          executor_factory.ExecutorFactory
+	TransactionFactory       executor_factory.TransactionFactory
+	EnforceCaseSecurity      CaseSecurity
+	EnforceDataModelSecurity DataModelSecurity
 	Repository          SarDeclarationRepository
 	// CaseEvents records the sar_declaration_* events on the case.
 	CaseEvents     CaseEventWriter
@@ -176,6 +183,7 @@ func NewUsecase(d Deps) *Usecase {
 		executorFactory:          d.ExecutorFactory,
 		transactionFactory:       d.TransactionFactory,
 		enforceCaseSecurity:      d.EnforceCaseSecurity,
+		enforceDataModelSecurity: d.EnforceDataModelSecurity,
 		repository:               d.Repository,
 		caseEvents:               d.CaseEvents,
 		caseReader:               d.CaseReader,
@@ -962,6 +970,26 @@ func (uc *Usecase) MarkReviewed(ctx context.Context, id uuid.UUID, version int, 
 	return uc.editDeclaration(ctx, id, version, func(e *declarationEdit) error {
 		if issues := core.MarkReviewed(e.Format.Spec(), e.Doc, paths); len(issues) > 0 {
 			return issuesToError(issues)
+		}
+		if e.StructuredContext != nil {
+			if leaf, err := e.Format.Spec().AnalystLeaf(); err == nil && leaf != "" && slices.Contains(paths, leaf) {
+				sc := core.EffectiveStructuredContext(models.SarDeclaration{
+					Analysis:           e.Analysis,
+					NarrativeDraft:     e.NarrativeDraft,
+					NarrativeDraftedAt: e.NarrativeDraftedAt,
+					StructuredContext:  e.StructuredContext,
+				}, e.Doc, e.Format.Spec())
+				now := uc.now().UTC().Truncate(time.Microsecond)
+				if strings.TrimSpace(sc.Analysis.Text) != "" && !sc.Analysis.Reviewed {
+					sc.Analysis.Reviewed = true
+					sc.Analysis.UpdatedAt = &now
+				}
+				if strings.TrimSpace(sc.Actions.Text) != "" && !sc.Actions.Reviewed {
+					sc.Actions.Reviewed = true
+					sc.Actions.UpdatedAt = &now
+				}
+				e.StructuredContext = &sc
+			}
 		}
 		return nil
 	})

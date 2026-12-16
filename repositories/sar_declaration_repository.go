@@ -406,50 +406,50 @@ func (repo *MarbleDbRepository) GetSarDeclarationExportsSummary(
 	return count, lastAt, nil
 }
 
-type sarFieldMappingRow struct {
-	table string
-	m     models.SarFieldMapping
-}
-
-// ListSarTableMappings returns the organization's customized mappings, by table.
+// ListSarTableMappings returns the organization's customized mappings, by table,
+// read in one statement so table and field rows come from the same snapshot.
 func (repo *MarbleDbRepository) ListSarTableMappings(
 	ctx context.Context, exec Executor, organizationId uuid.UUID,
 ) ([]models.SarTableMapping, error) {
 	if err := validateMarbleDbExecutor(exec); err != nil {
 		return nil, err
 	}
-	tables, err := SqlToListOfModels(ctx, exec,
-		NewQueryBuilder().
-			Select(dbmodels.SarTableMappingColumns...).
-			From(dbmodels.TABLE_SAR_TABLE_MAPPINGS).
-			Where(squirrel.Eq{"organization_id": organizationId}).
-			OrderBy("table_name ASC"),
-		func(db dbmodels.DBSarTableMapping) (models.SarTableMapping, error) {
-			return models.SarTableMapping{TableName: db.TableName, ItemKind: db.ItemKind, Customized: true, Fields: []models.SarFieldMapping{}}, nil
-		})
-	if err != nil {
-		return nil, err
-	}
-	fields, err := SqlToListOfModels(ctx, exec,
-		NewQueryBuilder().
-			Select(dbmodels.SarFieldMappingColumns...).
-			From(dbmodels.TABLE_SAR_FIELD_MAPPINGS).
-			Where(squirrel.Eq{"organization_id": organizationId}).
-			OrderBy("table_name ASC", "field_name ASC"),
-		func(db dbmodels.DBSarFieldMapping) (sarFieldMappingRow, error) {
-			return sarFieldMappingRow{db.TableName, models.SarFieldMapping{FieldName: db.FieldName, ItemKind: db.ItemKind, FactPath: db.FactPath}}, nil
-		})
-	if err != nil {
-		return nil, err
-	}
-	byTable := make(map[string]int, len(tables))
-	for i, t := range tables {
-		byTable[t.TableName] = i
-	}
-	for _, f := range fields {
-		if i, ok := byTable[f.table]; ok {
-			tables[i].Fields = append(tables[i].Fields, f.m)
+	query := NewQueryBuilder().
+		Select("t.table_name", "t.item_kind", "f.field_name", "f.item_kind", "f.fact_path").
+		From(dbmodels.TABLE_SAR_TABLE_MAPPINGS + " t").
+		LeftJoin(dbmodels.TABLE_SAR_FIELD_MAPPINGS + " f ON f.organization_id = t.organization_id AND f.table_name = t.table_name").
+		Where(squirrel.Eq{"t.organization_id": organizationId}).
+		OrderBy("t.table_name ASC", "f.field_name ASC")
+	tables := make([]models.SarTableMapping, 0)
+	byTable := make(map[string]int)
+	err := ForEachRow(ctx, exec, query, func(row pgx.CollectableRow) error {
+		var tableName, tableKind string
+		var fieldName, fieldKind, factPath *string
+		if err := row.Scan(&tableName, &tableKind, &fieldName, &fieldKind, &factPath); err != nil {
+			return err
 		}
+		idx, ok := byTable[tableName]
+		if !ok {
+			idx = len(tables)
+			byTable[tableName] = idx
+			tables = append(tables, models.SarTableMapping{
+				TableName:  tableName,
+				ItemKind:   tableKind,
+				Customized: true,
+				Fields:     []models.SarFieldMapping{},
+			})
+		}
+		if fieldName != nil && fieldKind != nil && factPath != nil {
+			tables[idx].Fields = append(tables[idx].Fields, models.SarFieldMapping{
+				FieldName: *fieldName,
+				ItemKind:  *fieldKind,
+				FactPath:  *factPath,
+			})
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return tables, nil
 }

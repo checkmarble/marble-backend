@@ -569,6 +569,7 @@ func (usecases *UsecasesWithCreds) NewSarGenerationUsecase() *sargen.Usecase {
 		ExecutorFactory:          usecases.NewExecutorFactory(),
 		TransactionFactory:       usecases.NewTransactionFactory(),
 		EnforceCaseSecurity:      usecases.NewEnforceCaseSecurity(),
+		EnforceDataModelSecurity: usecases.NewEnforceOrganizationSecurity(),
 		Repository:               repo,
 		CaseEvents:               repo,
 		CaseReader:               repo,

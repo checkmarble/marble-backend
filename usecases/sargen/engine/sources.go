@@ -205,9 +205,30 @@ func sourcesOutsideSelection(before, after *core.Document, sc scope) []core.Obje
 // reviewed flag) or disappeared in after. A structured output must leave them
 // untouched; the result is sorted.
 func manualValuesChanged(before, after *core.Document) []core.Path {
+	return manualValuesChangedExcept(before, after, "")
+}
+
+// manualValuesChangedFor runs manualValuesChanged while allowing a narrative
+// task to fill an empty manual tombstone on the format's analyst leaf (when
+// the analyst typed and cleared an analysis before starting generation).
+// Nonempty manual values and all other tombstones remain protected.
+func manualValuesChangedFor(kind core.TaskKind, spec *core.Spec, before, after *core.Document) []core.Path {
+	var allowEmptyTombstone core.Path
+	if kind == core.TaskKindNarrative && spec != nil {
+		if leaf, err := spec.AnalystLeaf(); err == nil {
+			allowEmptyTombstone = leaf
+		}
+	}
+	return manualValuesChangedExcept(before, after, allowEmptyTombstone)
+}
+
+func manualValuesChangedExcept(before, after *core.Document, allowEmptyTombstone core.Path) []core.Path {
 	var out []core.Path
 	for p, old := range before.Values {
 		if old.Origin != core.OriginManual && !old.Reviewed {
+			continue
+		}
+		if p == allowEmptyTombstone && old.Value == "" && old.Origin == core.OriginManual {
 			continue
 		}
 		cur, ok := after.Values[p]

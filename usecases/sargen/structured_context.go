@@ -170,9 +170,8 @@ func applyComposedContextToDocument(
 	origin := core.OriginManual
 	analysisHasText := strings.TrimSpace(sc.Analysis.Text) != ""
 	actionsHasText := strings.TrimSpace(sc.Actions.Text) != ""
-	if (analysisHasText || actionsHasText) &&
-		(!analysisHasText || sc.Analysis.Origin == string(core.OriginLLM)) &&
-		(!actionsHasText || sc.Actions.Origin == string(core.OriginLLM)) {
+	if (analysisHasText && sc.Analysis.Origin == string(core.OriginLLM)) ||
+		(actionsHasText && sc.Actions.Origin == string(core.OriginLLM)) {
 		origin = core.OriginLLM
 	}
 

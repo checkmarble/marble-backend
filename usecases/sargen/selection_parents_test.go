@@ -642,3 +642,81 @@ func TestUpdateSelection_FrozenSelectionRefusesBeforeReadingTheAdditions(t *test
 	require.ErrorIs(t, err, ErrSelectionFrozen)
 	assert.Equal(t, before, f.Ingested.Reads, "the explicit addition was not read")
 }
+
+// Existing to-many context children are matched from their frozen snapshots so
+// later ingestion reassignments cannot drop them on an unrelated selection edit.
+func TestAutoParents_SelectedToManyChildSurvivesLaterIngestion(t *testing.T) {
+	uc, f, declId := selSetup(t)
+	selDataModel(f)
+	now := time.Now()
+	f.Ingested.Put("accounts", "a1", map[string]any{"object_id": "a1"}, now)
+	f.Ingested.Put("accounts", "a2", map[string]any{"object_id": "a2"}, now)
+	f.Ingested.Put("transactions", "t1", map[string]any{"object_id": "t1", "account_id": "a1"}, now)
+	f.Decisions.Add(f.OrgId, "accounts", map[string]any{"object_id": "a1"}, now)
+	f.Decisions.Add(f.OrgId, "accounts", map[string]any{"object_id": "a2"}, now)
+
+	st, err := uc.UpdateSelection(f.Ctx, declId, 1, []core.SelectionAdd{{Ref: selRef("accounts", "a1")}}, nil)
+	require.NoError(t, err)
+	require.Equal(t, true, selectedTables(f)["transactions/t1"])
+
+	// Reassign t1 in live ingestion to a2; selecting a2 must not drop t1's frozen snapshot.
+	f.Ingested.Put("transactions", "t1", map[string]any{"object_id": "t1", "account_id": "a2"}, now)
+	_, err = uc.UpdateSelection(f.Ctx, declId, st.Declaration.Version, []core.SelectionAdd{{Ref: selRef("accounts", "a2")}}, nil)
+	require.NoError(t, err)
+	assert.Contains(t, selectedTables(f), "transactions/t1")
+	assert.Equal(t, "a1", rowsByKey(f)["transactions/t1"].Snapshot["account_id"], "frozen snapshot kept")
+}
+
+// A context object that is also a decision trigger expands its decision snapshot
+// (what will be stored), not the live ingested data.
+func TestAutoParents_TriggerContextExpandsDecisionSnapshot(t *testing.T) {
+	uc, f, declId := selSetup(t)
+	parentsModel(f)
+	now := time.Now()
+	f.Ingested.Put("persons", "p_old", map[string]any{"object_id": "p_old"}, now)
+	f.Ingested.Put("persons", "p_new", map[string]any{"object_id": "p_new"}, now)
+	f.Ingested.Put("accounts", "a1", map[string]any{"object_id": "a1", "person_id": "p_new"}, now)
+	f.Decisions.Add(f.OrgId, "accounts", map[string]any{"object_id": "a1", "person_id": "p_old"}, now)
+	addTrigger(f, "t1", "a1")
+
+	_, err := uc.UpdateSelection(f.Ctx, declId, 1, []core.SelectionAdd{{Ref: selRef("transactions", "t1")}}, nil)
+	require.NoError(t, err)
+	got := selectedTables(f)
+	assert.Contains(t, got, "persons/p_old", "expanded from decision snapshot")
+	assert.NotContains(t, got, "persons/p_new", "must not expand live data that differs from stored snapshot")
+}
+
+// Filling the 50-item cap with new analyst rows must not cut off traversal
+// before reaching an existing context object through an intermediate node.
+func TestAutoParents_CapCutoffDoesNotDropReachableExistingContext(t *testing.T) {
+	uc, f, declId := selSetup(t)
+	parentsModel(f)
+	now := time.Now()
+	// Analyst A (t_a -> a_a -> p_x) creates existing context p_x.
+	// Analyst S (t_s -> a_s) initially cannot reach a_s because a_s is not ingested yet.
+	f.Ingested.Put("persons", "p_x", map[string]any{"object_id": "p_x"}, now)
+	f.Ingested.Put("accounts", "a_a", map[string]any{"object_id": "a_a", "person_id": "p_x"}, now)
+	addTrigger(f, "t_a", "a_a")
+	addTrigger(f, "t_s", "a_s")
+
+	st, err := uc.UpdateSelection(f.Ctx, declId, 1, []core.SelectionAdd{
+		{Ref: selRef("transactions", "t_a")},
+		{Ref: selRef("transactions", "t_s")},
+	}, nil)
+	require.NoError(t, err)
+	require.Contains(t, selectedTables(f), "persons/p_x")
+
+	// Ingest a_s linking to p_x, remove t_a, and add 49 new analyst transactions
+	// whose new accounts fill the 50-item pending cap alongside a_s.
+	f.Ingested.Put("accounts", "a_s", map[string]any{"object_id": "a_s", "person_id": "p_x"}, now)
+	var adds []core.SelectionAdd
+	for i := 0; i < 49; i++ {
+		acc, id := fmt.Sprintf("a_new_%02d", i), fmt.Sprintf("t_new_%02d", i)
+		f.Ingested.Put("accounts", acc, map[string]any{"object_id": acc}, now)
+		addTrigger(f, id, acc)
+		adds = append(adds, core.SelectionAdd{Ref: selRef("transactions", id)})
+	}
+	_, err = uc.UpdateSelection(f.Ctx, declId, st.Declaration.Version, adds, []core.ObjectRef{selRef("transactions", "t_a")})
+	require.NoError(t, err)
+	assert.Contains(t, selectedTables(f), "persons/p_x", "existing context reachable via t_s -> a_s must survive")
+}

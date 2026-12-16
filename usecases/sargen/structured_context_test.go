@@ -120,6 +120,36 @@ func TestStructuredContext_ExtraInfoSavePreservesHydratedNarrativeDraft(t *testi
 	assert.Equal(t, "Drafted analysis.\n\nAccount frozen.", stExtra.Doc.Values[core.Path("analyse")].Value)
 }
 
+func TestStructuredContext_MixedProvenanceAndMarkReviewedSync(t *testing.T) {
+	uc, f := newTestUsecase(t)
+	st := createFresh(t, uc, f)
+
+	// Unreviewed LLM draft + manual Actions must keep LLM provenance (not human-confirmed yet).
+	require.NoError(t, f.Repo.UpdateSarDeclarationNarrative(f.Ctx, nil, st.Declaration.Id, "Drafted by agent."))
+	st, err := uc.UpdateStructuredContext(f.Ctx, st.Declaration.Id, st.Declaration.Version,
+		models.SarContextSectionActions, utils.Ptr("Account frozen."), nil)
+	require.NoError(t, err)
+	leaf := st.Doc.Values[core.Path("analyse")]
+	assert.Equal(t, core.OriginLLM, leaf.Origin)
+	assert.False(t, leaf.Reviewed)
+	assert.False(t, st.StructuredContext.Analysis.Reviewed)
+	assert.False(t, st.StructuredContext.Analysis.HumanValue)
+
+	// MarkReviewed on the analyst leaf syncs StructuredContext.Analysis.Reviewed.
+	st, err = uc.MarkReviewed(f.Ctx, st.Declaration.Id, st.Declaration.Version, []core.Path{"analyse"})
+	require.NoError(t, err)
+	assert.True(t, st.Doc.Values[core.Path("analyse")].Reviewed)
+	assert.True(t, st.StructuredContext.Analysis.Reviewed)
+	assert.True(t, st.StructuredContext.Analysis.HumanValue)
+
+	// A later edit to Actions preserves the review of the unchanged Analysis.
+	st, err = uc.UpdateStructuredContext(f.Ctx, st.Declaration.Id, st.Declaration.Version,
+		models.SarContextSectionActions, utils.Ptr("Account frozen and SAR prepared."), nil)
+	require.NoError(t, err)
+	assert.True(t, st.Doc.Values[core.Path("analyse")].Reviewed)
+	assert.True(t, st.StructuredContext.Analysis.Reviewed)
+}
+
 func TestStructuredContext_ValidationAndGuards(t *testing.T) {
 	uc, f := newTestUsecase(t)
 	st := createFresh(t, uc, f)
