@@ -177,13 +177,15 @@ func (f *format) Compute(doc *core.Document) core.ComputeResult {
 		// The transactions left out are inputs too: what the analyst said of the
 		// total (confirmed or corrected) holds while they are the same.
 		totalInputs = append(totalInputs, txAmounts(st.unknown.txs)...)
+		c := comp(totalInputs)
+		c.LeftOut = st.unknown.key()
 		if v := doc.Values[operationsTotal]; v.Origin == core.OriginComputed && v.Reviewed && v.Computation != nil &&
-			!slices.Equal(v.Computation.Inputs, totalInputs) {
-			// Same value or not, it was confirmed for other transactions: it is
-			// written again, unreviewed.
+			(!slices.Equal(v.Computation.Inputs, totalInputs) || v.Computation.LeftOut != c.LeftOut) {
+			// Same value or not, it was confirmed for other transactions, or for
+			// other amounts left out: it is written again, unreviewed.
 			res.RemoveItems = append(res.RemoveItems, operationsTotal)
 		}
-		put(operationsTotal, formatDecimal(total, totalFrac), totalInputs)
+		res.Fills = append(res.Fills, core.Fill{Path: operationsTotal, Value: formatDecimal(total, totalFrac), Origin: core.OriginComputed, Computation: c})
 	} else if v, ok := doc.Values[operationsTotal]; ok && v.Origin == core.OriginComputed {
 		// The direction is not determined (any more): a stale computed total goes
 		// away, the analyst is asked (see DocumentQuestions). A total the analyst
@@ -353,6 +355,20 @@ func (d *directionTotal) value() *big.Rat {
 		return new(big.Rat)
 	}
 	return d.sum
+}
+
+// key identifies the transactions and what they add up to, however the amounts are
+// written; empty when there is none.
+func (d *directionTotal) key() string {
+	if len(d.txs) == 0 {
+		return ""
+	}
+	parts := make([]string, len(d.txs))
+	for i, tx := range d.txs {
+		parts[i] = string(tx)
+	}
+	slices.Sort(parts)
+	return strings.Join(parts, " ") + " = " + d.value().RatString()
 }
 
 // stake is what the countable transactions add up to, by direction.
