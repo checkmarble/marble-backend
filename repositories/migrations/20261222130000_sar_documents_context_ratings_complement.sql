@@ -37,6 +37,16 @@ ALTER TABLE sar_declaration_exports
     ADD COLUMN documents jsonb NOT NULL DEFAULT '[]'::jsonb,
     ADD COLUMN artifacts jsonb NOT NULL DEFAULT '[]'::jsonb;
 
+-- Expose the downloadable XML artifact for exports created before this migration.
+UPDATE sar_declaration_exports
+SET artifacts = jsonb_build_array(jsonb_build_object(
+    'kind', 'xml',
+    'file_name', declaration_id::text || '-' || id::text || '.xml',
+    'download_path', '/sar-declarations/' || declaration_id::text || '/exports/' || id::text || '/download'
+))
+WHERE file_reference <> ''
+  AND artifacts = '[]'::jsonb;
+
 -- Per-section analyst and validator confidence ratings (never bumps SAR version).
 CREATE TABLE sar_confidence_ratings (
     declaration_id uuid NOT NULL REFERENCES sar_declarations(id) ON DELETE CASCADE,

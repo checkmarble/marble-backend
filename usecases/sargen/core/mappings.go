@@ -247,7 +247,7 @@ func inputPath(doc *Document, item Path, f *Node, counter *int) (path, slot Path
 		if i == len(segs)-1 && strings.HasSuffix(seg, "[]") {
 			container := p.Child(name)
 			for _, k := range doc.ItemKeys(container) {
-				if v, ok := doc.Values[Path(string(container)+"["+k+"]")]; ok && v.Value != "" {
+				if v, ok := doc.Values[Path(string(container)+"["+k+"]")]; ok && (v.Value != "" || isTombstone(v)) {
 					return "", "", false
 				}
 			}

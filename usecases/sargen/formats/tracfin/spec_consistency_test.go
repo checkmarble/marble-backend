@@ -429,6 +429,13 @@ func TestApplyMappings(t *testing.T) {
 	assert.False(t, core.ApplyMappings(s, doc, snapshots, mappings))
 	assert.Len(t, doc.ItemKeys(core.Path(string(pp)+".etatCivil.prenom")), 1)
 
+	// Clearing a repeatable field leaves a manual tombstone that mappings must not refill.
+	firstNamePath := core.Path(string(pp) + ".etatCivil.prenom[" + keys[0] + "]")
+	core.ApplyFills(s, doc, []core.Fill{{Path: firstNamePath, Value: "", Origin: core.OriginManual}}, core.ApplyOptions{Overwrite: core.OverwriteAll})
+	assert.False(t, core.ApplyMappings(s, doc, snapshots, mappings))
+	assert.Len(t, doc.ItemKeys(core.Path(string(pp)+".etatCivil.prenom")), 1)
+	assert.Empty(t, doc.Values[firstNamePath].Value)
+
 	// The Case Agent does not replace a mapped value (reports a conflict instead).
 	emailPath := core.Path(string(pp) + ".coordonnees.courriel")
 	res := core.ApplyFills(s, doc, []core.Fill{{

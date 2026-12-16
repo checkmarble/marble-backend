@@ -12,15 +12,25 @@ ALTER TABLE sar_declarations
     ADD COLUMN cancel_reason text;
 
 -- Before states, a case could hold several declarations: the newest stays
--- current, the others are cancelled.
-UPDATE sar_declarations d
-SET status = 'cancelled',
-    cancelled_at = now(),
-    cancel_reason = 'Replaced by a newer SAR on the same case.'
-WHERE EXISTS (
-    SELECT 1 FROM sar_declarations n
-    WHERE n.case_id = d.case_id AND (n.created_at, n.id) > (d.created_at, d.id)
-);
+-- current, the others are cancelled (and any active generation jobs on them
+-- are failed in the same statement so workers cannot write to cancelled rows).
+WITH cancelled AS (
+    UPDATE sar_declarations d
+    SET status = 'cancelled',
+        cancelled_at = now(),
+        cancel_reason = 'Replaced by a newer SAR on the same case.'
+    WHERE EXISTS (
+        SELECT 1 FROM sar_declarations n
+        WHERE n.case_id = d.case_id AND (n.created_at, n.id) > (d.created_at, d.id)
+    )
+    RETURNING d.id
+)
+UPDATE sar_generation_jobs
+SET status = 'failed',
+    error = 'Declaration cancelled during migration (replaced by a newer SAR on the same case).',
+    updated_at = now()
+WHERE declaration_id IN (SELECT id FROM cancelled)
+  AND status IN ('pending', 'running');
 
 -- At most one current (Pending or In review) SAR per case.
 CREATE UNIQUE INDEX sar_declarations_one_current_per_case

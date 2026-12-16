@@ -953,7 +953,7 @@ func (r *jobRun) applyOutput(ctx context.Context, tx repositories.Transaction, r
 				structuredRejected = append(structuredRejected, rejectedView{
 					Path: rt.spec.TargetPath, Code: core.CodeSourceOutOfScope,
 					Message: "structured output rejected: " + outsideSelectionMessage(bad)})
-			} else if manual := manualValuesChanged(doc, cand); len(manual) > 0 {
+			} else if manual := manualValuesChangedFor(rt.spec.Kind, r.format.Spec(), doc, cand); len(manual) > 0 {
 				structuredRejected = append(structuredRejected, rejectedView{
 					Path: rt.spec.TargetPath, Code: core.CodeOriginNotAllowed,
 					Message: manualValuesMessage(manual)})
@@ -978,6 +978,9 @@ func (r *jobRun) applyOutput(ctx context.Context, tx repositories.Transaction, r
 				if sq, ok := r.format.(core.StructuredQuestioner); ok {
 					out.Questions = append(slices.Clone(out.Questions), sq.StructuredQuestions(rt.spec.Kind, out.Structured, cand, sctx)...)
 				}
+			}
+			if rt.spec.Kind == core.TaskKindNarrative && len(structuredRejected) > 0 {
+				return false, errors.New(structuredRejected[0].Message)
 			}
 		}
 		fills := make([]core.Fill, len(out.Fills))

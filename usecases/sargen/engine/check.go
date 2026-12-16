@@ -888,7 +888,7 @@ func (c *checker) checkStructured(final json.RawMessage) (err error) {
 	if bad := sourcesOutsideSelection(c.tc.Doc, clone, c.sc); len(bad) > 0 {
 		return errors.New(outsideSelectionMessage(bad))
 	}
-	if changed := manualValuesChanged(c.tc.Doc, clone); len(changed) > 0 {
+	if changed := manualValuesChangedFor(c.spec.Kind, c.tc.Format.Spec(), c.tc.Doc, clone); len(changed) > 0 {
 		return errors.New(manualValuesMessage(changed))
 	}
 	return nil

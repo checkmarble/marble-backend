@@ -121,28 +121,29 @@ func newTestUsecase(t *testing.T) (*Usecase, *fakes) {
 	f.Ctx = context.WithValue(context.Background(), utils.ContextKeyCredentials,
 		models.Credentials{OrganizationId: f.OrgId})
 	uc := NewUsecase(Deps{
-		ExecutorFactory:     fakeExecFactory{},
-		TransactionFactory:  f.Tx,
-		EnforceCaseSecurity: f.Security,
-		Repository:          f.Repo,
-		CaseEvents:          f.Repo,
-		CaseReader:          fakeCaseReader{f},
-		CaseFiles:           f.CaseFiles,
-		InboxReader:         fakeInboxReader{f},
-		BlobRepository:      f.Blobs,
-		BucketUrl:           "mem://bucket",
-		SelectionRepo:       f.Selection,
-		MappingsRepo:        f.Mappings,
-		DecisionReader:      f.Decisions,
-		CaseEntityLister:    f.CaseEntities,
-		CaseEntityObjects:   f.CaseEntities,
-		IngestedReader:      f.Ingested,
-		DataModelReader:     f.DataModel,
-		Generation:          f.Gen,
-		Enqueuer:            f.Enqueuer,
-		AiAccess:            f.AI,
-		JobTimeout:          30 * time.Minute,
-		Now:                 f.Clock.Now,
+		ExecutorFactory:          fakeExecFactory{},
+		TransactionFactory:       f.Tx,
+		EnforceCaseSecurity:      f.Security,
+		EnforceDataModelSecurity: f.Security,
+		Repository:               f.Repo,
+		CaseEvents:               f.Repo,
+		CaseReader:               fakeCaseReader{f},
+		CaseFiles:                f.CaseFiles,
+		InboxReader:              fakeInboxReader{f},
+		BlobRepository:           f.Blobs,
+		BucketUrl:                "mem://bucket",
+		SelectionRepo:            f.Selection,
+		MappingsRepo:             f.Mappings,
+		DecisionReader:           f.Decisions,
+		CaseEntityLister:         f.CaseEntities,
+		CaseEntityObjects:        f.CaseEntities,
+		IngestedReader:           f.Ingested,
+		DataModelReader:          f.DataModel,
+		Generation:               f.Gen,
+		Enqueuer:                 f.Enqueuer,
+		AiAccess:                 f.AI,
+		JobTimeout:               30 * time.Minute,
+		Now:                      f.Clock.Now,
 	})
 	return uc, f
 }
@@ -208,17 +209,33 @@ func (r fakeInboxReader) ListInboxes(_ context.Context, _ repositories.Executor,
 }
 
 type fakeSecurity struct {
-	mu        sync.Mutex
-	forbidden bool
+	mu                   sync.Mutex
+	forbidden            bool
+	forbidDataModelWrite bool
 }
 
 func (s *fakeSecurity) Forbid() { s.mu.Lock(); s.forbidden = true; s.mu.Unlock() }
+
+func (s *fakeSecurity) ForbidDataModelWrite() {
+	s.mu.Lock()
+	s.forbidDataModelWrite = true
+	s.mu.Unlock()
+}
 
 func (s *fakeSecurity) ReadOrUpdateCase(_ models.CaseMetadata, _ []uuid.UUID) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.forbidden {
 		return errors.Wrap(models.ForbiddenError, "case not accessible")
+	}
+	return nil
+}
+
+func (s *fakeSecurity) WriteDataModel(_ uuid.UUID) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.forbidden || s.forbidDataModelWrite {
+		return errors.Wrap(models.ForbiddenError, "data model write forbidden")
 	}
 	return nil
 }

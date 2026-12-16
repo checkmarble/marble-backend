@@ -111,9 +111,11 @@ func (uc *Usecase) recomputeContext(ctx context.Context, orgId uuid.UUID, c sele
 
 	var newSeeds, oldSeeds []models.SarSelectedObject
 	byTable := map[string][]models.SarSelectedObject{}
+	existingAuto := 0
 	for _, o := range selected {
 		byTable[o.TableName] = append(byTable[o.TableName], o)
 		if o.AutoAdded {
+			existingAuto++
 			continue
 		}
 		if prev, existed := c.selected[rowRef(o)]; existed && !prev.AutoAdded {
@@ -125,6 +127,9 @@ func (uc *Usecase) recomputeContext(ctx context.Context, orgId uuid.UUID, c sele
 	byRef := func(a, b models.SarSelectedObject) int { return compareRefs(rowRef(a), rowRef(b)) }
 	slices.SortFunc(newSeeds, byRef)
 	slices.SortFunc(oldSeeds, byRef)
+	for table := range byTable {
+		slices.SortFunc(byTable[table], byRef)
+	}
 
 	reached := map[core.ObjectRef]bool{}
 	pending := map[core.ObjectRef]newContext{}
@@ -143,8 +148,8 @@ func (uc *Usecase) recomputeContext(ctx context.Context, orgId uuid.UUID, c sele
 	for depth := 1; depth <= maxContextDepth && len(frontier) > 0; depth++ {
 		var next []contextNode
 		for _, n := range frontier {
-			if n.pending && len(pending) >= maxAutoAddedPerDeclaration {
-				continue // the new objects cannot all fit: nothing more is read through them
+			if n.pending && len(pending) >= maxAutoAddedPerDeclaration && len(reached) >= existingAuto {
+				continue // the new objects cannot all fit and every existing context row is already reached
 			}
 			for _, l := range linksOf(dm, n.ref.Table) {
 				neighbours, err := uc.neighboursOf(ctx, orgId, dm, cache, budget, byTable, visited, excluded, n, l)
@@ -163,8 +168,19 @@ func (uc *Usecase) recomputeContext(ctx context.Context, orgId uuid.UUID, c sele
 						}
 						continue
 					}
+					// If this context object is a decision trigger, expand its decision
+					// snapshot so traversal matches what will be stored.
+					data := nb.obj.Data
+					if cand, direct := c.candidates[nb.ref]; direct && cand.reason == ReasonTriggerObject {
+						data = cand.data
+					}
 					if len(pending) >= maxAutoAddedPerDeclaration {
 						truncated = true
+						if depth < maxContextDepth && len(reached) < existingAuto {
+							// Keep traversing within the read budget so existing context
+							// reachable through this node is not wrongly marked dead.
+							next = append(next, contextNode{ref: nb.ref, data: data, pending: true})
+						}
 						continue
 					}
 					pending[nb.ref] = newContext{
@@ -172,7 +188,7 @@ func (uc *Usecase) recomputeContext(ctx context.Context, orgId uuid.UUID, c sele
 						from: models.SarReachedFrom{TableName: n.ref.Table, ObjectId: n.ref.ObjectID, Link: l.Name},
 					}
 					order = append(order, nb.ref)
-					next = append(next, contextNode{ref: nb.ref, data: nb.obj.Data, pending: true})
+					next = append(next, contextNode{ref: nb.ref, data: data, pending: true})
 				}
 			}
 		}
@@ -230,7 +246,12 @@ func (uc *Usecase) neighboursOf(ctx context.Context, orgId uuid.UUID, dm models.
 	visited, excluded map[core.ObjectRef]bool, n contextNode, l linkInfo,
 ) ([]parentRead, error) {
 	if l.single == nil {
-		return uc.readChildren(ctx, orgId, dm, cache, budget, n.data, l)
+		selectedKids := selectedChildren(byTable, n, l)
+		liveKids, err := uc.readChildren(ctx, orgId, dm, cache, budget, n.data, l)
+		if err != nil {
+			return nil, err
+		}
+		return append(selectedKids, liveKids...), nil
 	}
 	if _, known := dm.Tables[l.single.ParentTableName]; !known {
 		return nil, nil
@@ -310,6 +331,30 @@ func knownParentRef(data map[string]any, l linkInfo) (core.ObjectRef, bool) {
 		return core.ObjectRef{}, false
 	}
 	return core.ObjectRef{Table: l.single.ParentTableName, ObjectID: value}, true
+}
+
+// selectedChildren resolves the children reached from n through the to-many
+// link l among the selected rows (on their frozen snapshots), so that later
+// ingestion changes or live-query limits cannot drop existing context.
+func selectedChildren(byTable map[string][]models.SarSelectedObject, n contextNode, l linkInfo) []parentRead {
+	srcVal, ok := valueString(n.data[l.nav.SourceFieldName])
+	if l.nav.SourceFieldName == "object_id" {
+		srcVal, ok = n.ref.ObjectID, n.ref.ObjectID != ""
+	}
+	if !ok {
+		return nil
+	}
+	var out []parentRead
+	for _, o := range byTable[l.nav.TargetTableName] {
+		got, has := valueString(o.Snapshot[l.nav.FilterFieldName])
+		if l.nav.FilterFieldName == "object_id" {
+			got, has = o.ObjectId, o.ObjectId != ""
+		}
+		if has && got == srcVal {
+			out = append(out, parentRead{ref: rowRef(o), obj: models.ClientObjectDetail{Data: o.Snapshot}, found: true})
+		}
+	}
+	return out
 }
 
 // selectedParent resolves the parent reached from data through the to-single
