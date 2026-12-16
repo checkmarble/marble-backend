@@ -208,6 +208,9 @@ type QuestionView struct {
 	Paths        []Path                     `json:"paths"`
 	Text         string                     `json:"text"`
 	OptionLabels []string                   `json:"option_labels"`
+	// AnalystDecision marks a question that offers to remove an item: the analyst
+	// decides whether it stays, a finding never replaces it.
+	AnalystDecision bool `json:"analyst_decision,omitempty"`
 }
 
 // Tool is one LLM tool. Call never returns a Go error: any error is a JSON
