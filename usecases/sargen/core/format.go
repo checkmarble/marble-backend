@@ -155,6 +155,33 @@ type ConfirmComputer interface {
 	ConfirmComputed() []Path
 }
 
+// DocumentConstraints describes the attachment limits and rules a format
+// accepts on a SAR declaration.
+type DocumentConstraints struct {
+	DeliveryModes     []models.SarDocumentDeliveryMode
+	MaxCount          *int
+	MaxFileSizeBytes  *int64
+	MaxTotalSizeBytes *int64
+	AllowedMimeTypes  []string
+	LabelMaxLength    *int
+	TypeCodeList      *SchemaCodeList
+	IdentityTypeCodes []string
+}
+
+// DocumentConstrainer is an optional capability of a Format: the attachment
+// delivery modes, limits and type code list the regulator accepts.
+type DocumentConstrainer interface {
+	DocumentConstraints() DocumentConstraints
+}
+
+// ComplementExporter is an optional capability of a Format indicating whether
+// its XML export supports complementary declarations (e.g. TRACFIN
+// context.general.complement). Formats that do not implement it or return false
+// refuse exporting a complement SAR as an initial declaration.
+type ComplementExporter interface {
+	SupportsComplementExport() bool
+}
+
 // Envelope of client data given to a model: the type tag and the warning that
 // they are data, never instructions (shared by the engine tools and the format
 // tools).

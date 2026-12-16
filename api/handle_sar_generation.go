@@ -199,7 +199,8 @@ func handleCreateSarDeclaration(uc usecases.Usecases) gin.HandlerFunc {
 		if !sarBindJSON(c, &in) {
 			return
 		}
-		st, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().CreateDeclaration(c.Request.Context(), caseId, in.FormatKey)
+		st, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().CreateDeclarationWithComplement(
+			c.Request.Context(), caseId, in.FormatKey, in.ComplementOf)
 		sarState(c, http.StatusCreated, st, err)
 	}
 }
@@ -694,5 +695,74 @@ func handleGetSarExportSnapshot(uc usecases.Usecases) gin.HandlerFunc {
 			return
 		}
 		c.JSON(http.StatusOK, dto.AdaptSarExportSnapshotDto(s.Export, s.FormatKey, s.Doc))
+	}
+}
+
+func handleListSarDocuments(uc usecases.Usecases) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, ok := sarUuidParam(c, "id")
+		if !ok {
+			return
+		}
+		docs, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().ListDocuments(c.Request.Context(), id)
+		if presentSarError(c, err) {
+			return
+		}
+		c.JSON(http.StatusOK, dto.AdaptSarDocumentsResponseDto(docs))
+	}
+}
+
+func handleUpdateSarDocuments(uc usecases.Usecases) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, ok := sarUuidParam(c, "id")
+		if !ok {
+			return
+		}
+		var in dto.SarUpdateDocumentsInput
+		if !sarBindJSON(c, &in) {
+			return
+		}
+		st, docs, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().UpdateDocuments(
+			c.Request.Context(), id, in.Version, dto.AdaptSarDocumentUpdates(in.Updates))
+		if presentSarError(c, err) {
+			return
+		}
+		c.JSON(http.StatusOK, dto.SarUpdateDocumentsResponseDto{
+			Sar:       dto.AdaptSarDeclarationDto(st),
+			Documents: dto.AdaptSarDocumentsResponseDto(docs),
+		})
+	}
+}
+
+func handleUpdateSarStructuredContext(uc usecases.Usecases) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, ok := sarUuidParam(c, "id")
+		if !ok {
+			return
+		}
+		var in dto.SarUpdateStructuredContextInput
+		if !sarBindJSON(c, &in) {
+			return
+		}
+		st, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().UpdateStructuredContext(
+			c.Request.Context(), id, in.Version, models.SarStructuredContextSectionKey(in.Section), in.Text, in.Accept)
+		sarState(c, http.StatusOK, st, err)
+	}
+}
+
+func handlePutSarConfidenceRating(uc usecases.Usecases) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, ok := sarUuidParam(c, "id")
+		if !ok {
+			return
+		}
+		sectionKey := c.Param("section_key")
+		var in dto.SarPutConfidenceRatingInput
+		if !sarBindJSON(c, &in) {
+			return
+		}
+		st, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().PutConfidenceRating(
+			c.Request.Context(), id, sectionKey, models.SarConfidenceLevel(in.Rating), in.Note)
+		sarState(c, http.StatusOK, st, err)
 	}
 }

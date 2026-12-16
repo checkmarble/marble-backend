@@ -68,6 +68,19 @@ func (uc *Usecase) Export(ctx context.Context, id uuid.UUID, version int) (model
 			return models.NewSarError(models.BadParameterError, models.SarCodeFormatRetired,
 				"this format version is no longer accepted: export is impossible")
 		}
+		if d.ComplementOf != nil {
+			ce, ok := format.(core.ComplementExporter)
+			if !ok || !ce.SupportsComplementExport() {
+				return NewIssuesErrorWithMessage(models.SarCodeExportBlocked,
+					"export is impossible: this format version does not yet support complementary declarations",
+					[]core.Issue{{
+						Path:     "context.general",
+						Code:     "complement_not_supported",
+						Severity: core.SeverityBlocking,
+						Message:  "this format version does not yet support complementary declarations",
+					}})
+			}
+		}
 		doc, err := decodeDocument(d.Document)
 		if err != nil {
 			return err
@@ -98,6 +111,11 @@ func (uc *Usecase) Export(ctx context.Context, id uuid.UUID, version int) (model
 			return NewIssuesErrorWithMessage(models.SarCodeExportBlocked, "export is impossible: blocking issues remain", blocking)
 		}
 
+		exportDocs, err := uc.snapshotExportDocuments(ctx, tx, d)
+		if err != nil {
+			return err
+		}
+
 		var buf bytes.Buffer
 		if err := format.WriteXML(doc, &buf); err != nil {
 			// Validation passed, so a refusal of the writer is a gap between the
@@ -122,6 +140,8 @@ func (uc *Usecase) Export(ctx context.Context, id uuid.UUID, version int) (model
 		if err := w.Close(); err != nil {
 			return errors.Wrap(err, "cannot close export blob")
 		}
+		xmlSize := int64(buf.Len())
+		xmlDownloadPath := fmt.Sprintf("/sar-declarations/%s/exports/%s/download", d.Id, exportId)
 		out = models.SarDeclarationExport{
 			Id:                 exportId,
 			DeclarationId:      d.Id,
@@ -132,6 +152,13 @@ func (uc *Usecase) Export(ctx context.Context, id uuid.UUID, version int) (model
 			CreatedBy:          actorId(ctx),
 			// Postgres keeps microseconds: the returned date equals the stored one.
 			CreatedAt: time.Now().UTC().Truncate(time.Microsecond),
+			Documents: exportDocs,
+			Artifacts: []models.SarExportArtifact{{
+				Kind:         models.SarExportArtifactXML,
+				FileName:     fmt.Sprintf("%s-%s.xml", d.Id, exportId),
+				Size:         &xmlSize,
+				DownloadPath: &xmlDownloadPath,
+			}},
 		}
 		if err := uc.repository.CreateSarDeclarationExport(ctx, tx, out); err != nil {
 			return err

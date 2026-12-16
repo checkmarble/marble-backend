@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+
+	"github.com/checkmarble/marble-backend/models"
 )
 
 // Schema is the format-agnostic description of a format, built from its Spec:
@@ -239,6 +241,36 @@ func schemaSource(n Nature) SchemaSource {
 	default:
 		return SourceCopied
 	}
+}
+
+// SchemaCodeListOf converts a spec CodeList into a format-agnostic SchemaCodeList.
+func SchemaCodeListOf(l CodeList) SchemaCodeList { return schemaCodeList(l) }
+
+// RatingSections returns the exported top-level sections of a format for
+// confidence ratings, in format order, matching the frontend's schema sections.
+func RatingSections(spec *Spec) []models.SarRatingSection {
+	if spec == nil || spec.Root == nil {
+		return []models.SarRatingSection{}
+	}
+	out := make([]models.SarRatingSection, 0, len(spec.Root.Children))
+	for _, c := range spec.Root.Children {
+		if c.ExportID || !c.Export {
+			continue
+		}
+		key := c.Name
+		if key == "" {
+			key = c.Template
+		}
+		label, ok := FactLabel(c)
+		if !ok {
+			label = c.Label
+		}
+		if label == "" {
+			label = key
+		}
+		out = append(out, models.SarRatingSection{Key: key, Label: label})
+	}
+	return out
 }
 
 func schemaCodeList(l CodeList) SchemaCodeList {

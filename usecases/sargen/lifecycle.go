@@ -152,6 +152,15 @@ func (uc *Usecase) Transition(ctx context.Context, id uuid.UUID, version int,
 			return models.NewSarErrorf(models.ConflictError, models.SarCodeTransitionNotAllowed,
 				"this SAR is %s: this action is not possible", statusLabel(d.Status))
 		}
+		if uc.requireConfidenceRatings && action == models.SarActionSendForReview {
+			format, err := uc.formatOf(d)
+			if err != nil {
+				return err
+			}
+			if err := uc.checkConfidenceRatingsComplete(ctx, tx, format, d.Id, models.SarRatingRoleAnalyst); err != nil {
+				return err
+			}
+		}
 
 		now := uc.now().UTC().Truncate(time.Microsecond)
 		actor := actorId(ctx)

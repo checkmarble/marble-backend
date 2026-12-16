@@ -148,3 +148,105 @@ func TestSarDeclaration_StatesAndTransitions(t *testing.T) {
 
 	require.NoError(t, repo.CreateSarDeclaration(ctx, exec, second), "a new SAR once the current one is cancelled")
 }
+
+func TestSarDeclaration_DocumentsStructuredContextRatingsAndComplement(t *testing.T) {
+	ctx := t.Context()
+	orgID, caseID := sarTestFixture(t)
+	repo := repositories.NewMarbleDbRepository(false, 0)
+	exec := testUsecases.NewExecutorFactory().NewExecutor()
+
+	// Create a case file for document linking.
+	fileID := uuid.New()
+	_, err := repo.CreateDbCaseFile(ctx, exec, models.CreateDbCaseFileInput{
+		Id:            fileID.String(),
+		BucketName:    "mem://bucket",
+		CaseId:        caseID.String(),
+		FileName:      "passport.pdf",
+		FileReference: "ref/passport.pdf",
+	})
+	require.NoError(t, err)
+
+	decl := models.SarDeclaration{
+		Id: uuid.New(), OrganizationId: orgID, CaseId: caseID,
+		FormatKey: "tracfin:FR:1.4.0", Document: []byte(`{}`), Version: 1,
+	}
+	require.NoError(t, repo.CreateSarDeclaration(ctx, exec, decl))
+
+	// Structured context update.
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	sc := &models.SarStructuredContext{
+		Analysis: models.SarStructuredContextSection{Text: "Suspicious activity", Origin: "manual", Reviewed: true, UpdatedAt: &now},
+		Actions:  models.SarStructuredContextSection{Text: "Account frozen", Origin: "manual", Reviewed: true, UpdatedAt: &now},
+	}
+	v2, err := repo.UpdateSarDeclarationStructuredContext(ctx, exec, decl.Id, 1, []byte(`{"values":{}}`), "Suspicious activity", "", sc)
+	require.NoError(t, err)
+	require.Equal(t, 2, v2)
+
+	loaded, err := repo.GetSarDeclaration(ctx, exec, decl.Id)
+	require.NoError(t, err)
+	require.NotNil(t, loaded.StructuredContext)
+	assert.Equal(t, "Account frozen", loaded.StructuredContext.Actions.Text)
+
+	// Documents persistence + version bump.
+	size := int64(4096)
+	mode := models.SarDeliveryModeListedOnly
+	attType := "TA2"
+	label := "Client ID"
+	docNum := "ID-999"
+	require.NoError(t, repo.UpsertSarDeclarationDocument(ctx, exec, models.SarDeclarationDocument{
+		DeclarationId:  decl.Id,
+		CaseFileId:     fileID,
+		MimeType:       "application/pdf",
+		Size:           &size,
+		Source:         models.SarDocumentSourceCaseFile,
+		DeliveryMode:   &mode,
+		AttachmentType: &attType,
+		Label:          &label,
+		IdentityDetails: &models.SarDocumentIdentityDetails{
+			DocumentNumber: &docNum,
+		},
+	}))
+	count, err := repo.CountSarDeclarationDocuments(ctx, exec, decl.Id)
+	require.NoError(t, err)
+	assert.Equal(t, 1, count)
+	docs, err := repo.ListSarDeclarationDocuments(ctx, exec, decl.Id)
+	require.NoError(t, err)
+	require.Len(t, docs, 1)
+	assert.Equal(t, "ID-999", *docs[0].IdentityDetails.DocumentNumber)
+
+	v3, err := repo.BumpSarDeclarationVersion(ctx, exec, decl.Id, v2)
+	require.NoError(t, err)
+	assert.Equal(t, 3, v3)
+
+	// Confidence ratings persistence.
+	note := "Needs verification"
+	require.NoError(t, repo.UpsertSarConfidenceRating(ctx, exec, models.SarConfidenceRating{
+		DeclarationId: decl.Id, SectionKey: "analyse", Role: models.SarRatingRoleAnalyst,
+		Rating: models.SarConfidenceLow, Note: &note, UpdatedAt: now,
+	}))
+	ratings, err := repo.ListSarConfidenceRatings(ctx, exec, decl.Id)
+	require.NoError(t, err)
+	require.Len(t, ratings, 1)
+	assert.Equal(t, models.SarConfidenceLow, ratings[0].Rating)
+	assert.Equal(t, "Needs verification", *ratings[0].Note)
+
+	// Complement FK persistence.
+	loaded.Status = models.SarStatusFiled
+	require.NoError(t, repo.UpdateSarDeclarationStatus(ctx, exec, loaded, models.SarDeclarationTransition{
+		Id: uuid.New(), DeclarationId: decl.Id, Action: models.SarActionFile,
+		FromStatus: models.SarStatusPending, ToStatus: models.SarStatusFiled, Note: "RCP-1", CreatedAt: now,
+	}))
+	receiptRef := "RCP-1"
+	comp := models.SarDeclaration{
+		Id: uuid.New(), OrganizationId: orgID, CaseId: caseID,
+		FormatKey: "tracfin:FR:1.4.0", Document: []byte(`{}`), Version: 1,
+		ComplementOf: &decl.Id, ComplementOfReceiptReference: &receiptRef,
+	}
+	require.NoError(t, repo.CreateSarDeclaration(ctx, exec, comp))
+	loadedComp, err := repo.GetSarDeclaration(ctx, exec, comp.Id)
+	require.NoError(t, err)
+	require.NotNil(t, loadedComp.ComplementOf)
+	assert.Equal(t, decl.Id, *loadedComp.ComplementOf)
+	require.NotNil(t, loadedComp.ComplementOfReceiptReference)
+	assert.Equal(t, "RCP-1", *loadedComp.ComplementOfReceiptReference)
+}

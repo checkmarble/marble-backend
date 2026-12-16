@@ -16,6 +16,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/cockroachdb/errors"
 	"github.com/google/uuid"
@@ -923,6 +924,21 @@ func (r *jobRun) applyOutput(ctx context.Context, tx repositories.Transaction, r
 			sctx.AnalystText = analystText(decl)
 			if err := r.format.ApplyStructured(rt.spec.Kind, cand, out.Structured, sctx); err != nil {
 				return false, errors.Wrap(err, "invalid structured output")
+			}
+			// Preserve any existing StructuredContext.Actions when the Case Agent
+			// drafts the Analysis narrative so Actions is not erased from the leaf.
+			if rt.spec.Kind == core.TaskKindNarrative && decl.StructuredContext != nil &&
+				strings.TrimSpace(decl.StructuredContext.Actions.Text) != "" {
+				if leaf, err := r.format.Spec().AnalystLeaf(); err == nil && leaf != "" {
+					if v, ok := cand.Values[leaf]; ok {
+						composed := core.ComposeStructuredContext(v.Value, decl.StructuredContext.Actions.Text)
+						if maxLen := core.StructuredContextLimits(r.format.Spec()); maxLen != nil && utf8.RuneCountInString(composed) > *maxLen {
+							return false, errors.Newf("invalid structured output: composed narrative with existing actions exceeds %d characters", *maxLen)
+						}
+						v.Value = composed
+						cand.Values[leaf] = v
+					}
+				}
 			}
 			if bad := sourcesOutsideSelection(doc, cand, newScope(r.selection)); len(bad) > 0 {
 				structuredRejected = append(structuredRejected, rejectedView{

@@ -948,4 +948,42 @@ func TestRunJob_NarrativeDraft(t *testing.T) {
 		assert.Empty(t, f.Repo.decl.NarrativeDraft)
 		assert.Nil(t, f.Repo.decl.NarrativeDraftedAt)
 	})
+	t.Run("preserves existing structured actions", func(t *testing.T) {
+		o, f := newTestOrchestrator(t)
+		f.Repo.decl.StructuredContext = &models.SarStructuredContext{
+			Analysis: models.SarStructuredContextSection{Origin: string(core.OriginManual)},
+			Actions:  models.SarStructuredContextSection{Text: "Account frozen.", Origin: string(core.OriginManual), Reviewed: true},
+		}
+		f.Format.Waves = [][]core.TaskSpec{{Spec(core.TaskKindNarrative, "")}}
+		f.Format.StructuredFn = func(_ string, doc *core.Document, raw json.RawMessage) error {
+			n, _ := core.NarrativeOf(raw)
+			doc.Values[core.Path("analyse")] = core.Value{Value: n, Origin: core.OriginLLM}
+			return nil
+		}
+		f.Runner.On(core.TaskKindNarrative, "", Step{Out: core.TaskOutput{Structured: json.RawMessage(`{"narrative":"Drafted analysis."}`)}})
+
+		require.NoError(t, o.RunJob(ctx, f.JobId))
+
+		var doc core.Document
+		require.NoError(t, json.Unmarshal(f.Repo.decl.Document, &doc))
+		assert.Equal(t, "Drafted analysis.\n\nAccount frozen.", doc.Values[core.Path("analyse")].Value)
+		assert.Equal(t, "Drafted analysis.", f.Repo.decl.NarrativeDraft)
+	})
+	t.Run("rejects narrative whose composition with actions exceeds format limit", func(t *testing.T) {
+		o, f := newTestOrchestrator(t)
+		f.Repo.decl.StructuredContext = &models.SarStructuredContext{
+			Analysis: models.SarStructuredContextSection{Origin: string(core.OriginManual)},
+			Actions:  models.SarStructuredContextSection{Text: strings.Repeat("b", 4000), Origin: string(core.OriginManual), Reviewed: true},
+		}
+		f.Format.Waves = [][]core.TaskSpec{{Spec(core.TaskKindNarrative, "")}}
+		f.Format.StructuredFn = func(_ string, doc *core.Document, raw json.RawMessage) error {
+			n, _ := core.NarrativeOf(raw)
+			doc.Values[core.Path("analyse")] = core.Value{Value: n, Origin: core.OriginLLM}
+			return nil
+		}
+		f.Runner.On(core.TaskKindNarrative, "", Step{Out: core.TaskOutput{Structured: json.RawMessage(`{"narrative":"` + strings.Repeat("a", 19500) + `"}`)}})
+
+		require.Error(t, o.RunJob(ctx, f.JobId))
+		assert.Empty(t, f.Repo.decl.NarrativeDraft)
+	})
 }

@@ -192,6 +192,13 @@ type SarDeclarationDto struct {
 	CancelledAt    *time.Time `json:"cancelled_at"`
 	CancelledBy    *uuid.UUID `json:"cancelled_by"`
 	CancelReason   *string    `json:"cancel_reason"`
+
+	StructuredContext            *SarStructuredContextDto `json:"structured_context"`
+	ConfidenceRatings            []SarConfidenceRatingDto `json:"confidence_ratings"`
+	RatingSections               []SarRatingSectionDto    `json:"rating_sections"`
+	LinkedDocumentsCount         int                      `json:"linked_documents_count"`
+	ComplementOf                 *uuid.UUID               `json:"complement_of"`
+	ComplementOfReceiptReference *string                  `json:"complement_of_receipt_reference"`
 }
 
 func adaptSarValueDto(v core.Value) SarValueDto {
@@ -243,14 +250,16 @@ func AdaptSarDocumentDto(doc *core.Document) SarDocumentDto {
 
 // SarDeclarationSummaryDto is one row of the declarations list of a case.
 type SarDeclarationSummaryDto struct {
-	Id          uuid.UUID  `json:"id"`
-	CaseId      uuid.UUID  `json:"case_id"`
-	FormatKey   string     `json:"format_key"`
-	Version     int        `json:"version"`
-	CreatedAt   time.Time  `json:"created_at"`
-	UpdatedAt   time.Time  `json:"updated_at"`
-	Status      string     `json:"status"`
-	CancelledAt *time.Time `json:"cancelled_at"`
+	Id                           uuid.UUID  `json:"id"`
+	CaseId                       uuid.UUID  `json:"case_id"`
+	FormatKey                    string     `json:"format_key"`
+	Version                      int        `json:"version"`
+	CreatedAt                    time.Time  `json:"created_at"`
+	UpdatedAt                    time.Time  `json:"updated_at"`
+	Status                       string     `json:"status"`
+	CancelledAt                  *time.Time `json:"cancelled_at"`
+	ComplementOf                 *uuid.UUID `json:"complement_of"`
+	ComplementOfReceiptReference *string    `json:"complement_of_receipt_reference"`
 }
 
 func AdaptSarDeclarationSummaryDto(d models.SarDeclaration) SarDeclarationSummaryDto {
@@ -258,6 +267,8 @@ func AdaptSarDeclarationSummaryDto(d models.SarDeclaration) SarDeclarationSummar
 		Id: d.Id, CaseId: d.CaseId, FormatKey: d.FormatKey,
 		Version: d.Version, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt,
 		Status: string(d.Status), CancelledAt: d.CancelledAt,
+		ComplementOf:                 d.ComplementOf,
+		ComplementOfReceiptReference: d.ComplementOfReceiptReference,
 	}
 }
 
@@ -300,7 +311,8 @@ func AdaptSarTransitionDto(t models.SarDeclarationTransition) SarTransitionDto {
 // ---- requests ----
 
 type SarCreateDeclarationInput struct {
-	FormatKey string `json:"format_key" binding:"required"`
+	FormatKey    string     `json:"format_key" binding:"required"`
+	ComplementOf *uuid.UUID `json:"complement_of"`
 }
 
 // SarFieldInput carries only a path and a value: the client never sets
@@ -372,13 +384,32 @@ type SarAnswerQuestionInput struct {
 
 // ---- exports ----
 
+type SarExportDocumentDto struct {
+	CaseFileId     uuid.UUID `json:"case_file_id"`
+	FileName       string    `json:"file_name"`
+	MimeType       string    `json:"mime_type"`
+	Size           *int64    `json:"size"`
+	AttachmentType *string   `json:"attachment_type"`
+	Label          *string   `json:"label"`
+	DeliveryMode   *string   `json:"delivery_mode"`
+}
+
+type SarExportArtifactDto struct {
+	Kind         string  `json:"kind"`
+	FileName     string  `json:"file_name"`
+	Size         *int64  `json:"size"`
+	DownloadPath *string `json:"download_path"`
+}
+
 type SarExportDto struct {
-	Id                 uuid.UUID  `json:"id"`
-	DeclarationId      uuid.UUID  `json:"declaration_id"`
-	DeclarationVersion int        `json:"declaration_version"`
-	Sha256             string     `json:"sha256"`
-	CreatedBy          *uuid.UUID `json:"created_by"`
-	CreatedAt          time.Time  `json:"created_at"`
+	Id                 uuid.UUID              `json:"id"`
+	DeclarationId      uuid.UUID              `json:"declaration_id"`
+	DeclarationVersion int                    `json:"declaration_version"`
+	Sha256             string                 `json:"sha256"`
+	CreatedBy          *uuid.UUID             `json:"created_by"`
+	CreatedAt          time.Time              `json:"created_at"`
+	Documents          []SarExportDocumentDto `json:"documents"`
+	Artifacts          []SarExportArtifactDto `json:"artifacts"`
 }
 
 // SarExportSnapshotDto is the document saved with an export, for the Report
@@ -398,9 +429,26 @@ func AdaptSarExportSnapshotDto(e models.SarDeclarationExport, formatKey string, 
 }
 
 func AdaptSarExportDto(e models.SarDeclarationExport) SarExportDto {
+	docs := pure_utils.Map(e.Documents, func(d models.SarExportDocument) SarExportDocumentDto {
+		var mode *string
+		if d.DeliveryMode != nil {
+			m := string(*d.DeliveryMode)
+			mode = &m
+		}
+		return SarExportDocumentDto{
+			CaseFileId: d.CaseFileId, FileName: d.FileName, MimeType: d.MimeType,
+			Size: d.Size, AttachmentType: d.AttachmentType, Label: d.Label, DeliveryMode: mode,
+		}
+	})
+	artifacts := pure_utils.Map(e.Artifacts, func(a models.SarExportArtifact) SarExportArtifactDto {
+		return SarExportArtifactDto{
+			Kind: string(a.Kind), FileName: a.FileName, Size: a.Size, DownloadPath: a.DownloadPath,
+		}
+	})
 	return SarExportDto{
 		Id: e.Id, DeclarationId: e.DeclarationId, DeclarationVersion: e.DeclarationVersion,
 		Sha256: e.Sha256, CreatedBy: e.CreatedBy, CreatedAt: e.CreatedAt,
+		Documents: docs, Artifacts: artifacts,
 	}
 }
 
@@ -597,8 +645,14 @@ func AdaptSarDeclarationDto(st core.DeclarationState) SarDeclarationDto {
 		AllowedActions:  pure_utils.Map(st.AllowedActions, func(a models.SarDeclarationAction) string { return string(a) }),
 		SubmittedAt:     d.SubmittedAt, SubmittedBy: d.SubmittedBy,
 		CancelledAt: d.CancelledAt, CancelledBy: d.CancelledBy, CancelReason: d.CancelReason,
-		Document: AdaptSarDocumentDto(st.Doc),
-		Issues:   pure_utils.Map(st.Issues, AdaptSarIssueDto),
+		StructuredContext:            AdaptSarStructuredContextDto(st.StructuredContext),
+		ConfidenceRatings:            pure_utils.Map(st.ConfidenceRatings, AdaptSarConfidenceRatingDto),
+		RatingSections:               pure_utils.Map(st.RatingSections, AdaptSarRatingSectionDto),
+		LinkedDocumentsCount:         st.LinkedDocumentsCount,
+		ComplementOf:                 d.ComplementOf,
+		ComplementOfReceiptReference: d.ComplementOfReceiptReference,
+		Document:                     AdaptSarDocumentDto(st.Doc),
+		Issues:                       pure_utils.Map(st.Issues, AdaptSarIssueDto),
 		Todo: pure_utils.Map(st.Todo, func(t core.TodoItem) SarTodoDto {
 			return SarTodoDto{
 				Kind: string(t.Kind), Severity: string(t.Severity), Code: t.Code, Message: t.Message, Params: t.Params, RefId: t.RefId,
@@ -745,4 +799,243 @@ func AdaptSarOrgSettingsDto(s models.SarOrgFormatSettings, issues []core.Issue, 
 		Values: values, Issues: pure_utils.Map(issues, AdaptSarIssueDto),
 		Missing: paths(ready.Missing), Invalid: paths(ready.Invalid), Complete: ready.Complete,
 	}
+}
+
+// ---- Structured context ----
+
+type SarStructuredContextSectionDto struct {
+	Text       string     `json:"text"`
+	DraftText  *string    `json:"draft_text"`
+	Origin     string     `json:"origin"`
+	Reviewed   bool       `json:"reviewed"`
+	HumanValue bool       `json:"human_value"`
+	MaxLength  *int       `json:"max_length"`
+	UpdatedAt  *time.Time `json:"updated_at"`
+}
+
+type SarStructuredContextDto struct {
+	Analysis          SarStructuredContextSectionDto `json:"analysis"`
+	Actions           SarStructuredContextSectionDto `json:"actions"`
+	ComposedMaxLength *int                           `json:"composed_max_length"`
+	ComposedLength    *int                           `json:"composed_length"`
+	RewriteSupported  bool                           `json:"rewrite_supported"`
+}
+
+func AdaptSarStructuredContextDto(sc *core.StructuredContextView) *SarStructuredContextDto {
+	if sc == nil {
+		return nil
+	}
+	adapt := func(s core.StructuredContextSectionView) SarStructuredContextSectionDto {
+		return SarStructuredContextSectionDto{
+			Text: s.Text, DraftText: s.DraftText, Origin: s.Origin,
+			Reviewed: s.Reviewed, HumanValue: s.HumanValue,
+			MaxLength: s.MaxLength, UpdatedAt: s.UpdatedAt,
+		}
+	}
+	return &SarStructuredContextDto{
+		Analysis:          adapt(sc.Analysis),
+		Actions:           adapt(sc.Actions),
+		ComposedMaxLength: sc.ComposedMaxLength,
+		ComposedLength:    sc.ComposedLength,
+		RewriteSupported:  sc.RewriteSupported,
+	}
+}
+
+type SarUpdateStructuredContextInput struct {
+	Version int     `json:"version" binding:"required,min=1"`
+	Section string  `json:"section" binding:"required"`
+	Text    *string `json:"text"`
+	Accept  *bool   `json:"accept"`
+}
+
+// ---- Confidence ratings ----
+
+type SarConfidenceRatingDto struct {
+	SectionKey string     `json:"section_key"`
+	Role       string     `json:"role"`
+	UserId     *uuid.UUID `json:"user_id"`
+	Rating     string     `json:"rating"`
+	Note       *string    `json:"note"`
+	UpdatedAt  time.Time  `json:"updated_at"`
+}
+
+func AdaptSarConfidenceRatingDto(r models.SarConfidenceRating) SarConfidenceRatingDto {
+	return SarConfidenceRatingDto{
+		SectionKey: r.SectionKey, Role: string(r.Role), UserId: r.UserId,
+		Rating: string(r.Rating), Note: r.Note, UpdatedAt: r.UpdatedAt,
+	}
+}
+
+type SarRatingSectionDto struct {
+	Key   string `json:"key"`
+	Label string `json:"label"`
+}
+
+func AdaptSarRatingSectionDto(s models.SarRatingSection) SarRatingSectionDto {
+	return SarRatingSectionDto{Key: s.Key, Label: s.Label}
+}
+
+type SarPutConfidenceRatingInput struct {
+	Rating string  `json:"rating" binding:"required"`
+	Note   *string `json:"note"`
+}
+
+// ---- Documents ----
+
+type SarDocumentIdentityDetailsDto struct {
+	DocumentNumber   *string `json:"document_number"`
+	IssuingAuthority *string `json:"issuing_authority"`
+	IssuingCountry   *string `json:"issuing_country"`
+	IssueDate        *string `json:"issue_date"`
+	ExpiryDate       *string `json:"expiry_date"`
+}
+
+func adaptSarIdentityDetailsDto(d *models.SarDocumentIdentityDetails) *SarDocumentIdentityDetailsDto {
+	if d == nil {
+		return nil
+	}
+	return &SarDocumentIdentityDetailsDto{
+		DocumentNumber: d.DocumentNumber, IssuingAuthority: d.IssuingAuthority,
+		IssuingCountry: d.IssuingCountry, IssueDate: d.IssueDate, ExpiryDate: d.ExpiryDate,
+	}
+}
+
+type SarDocumentConstraintsDto struct {
+	MaxCount          *int                 `json:"max_count"`
+	MaxFileSizeBytes  *int64               `json:"max_file_size_bytes"`
+	MaxTotalSizeBytes *int64               `json:"max_total_size_bytes"`
+	AllowedMimeTypes  []string             `json:"allowed_mime_types"`
+	LabelMaxLength    *int                 `json:"label_max_length"`
+	TypeCodeList      *core.SchemaCodeList `json:"type_code_list"`
+	IdentityTypeCodes []string             `json:"identity_type_codes"`
+}
+
+type SarDeclarationDocumentDto struct {
+	CaseFileId      uuid.UUID                      `json:"case_file_id"`
+	FileName        string                         `json:"file_name"`
+	MimeType        string                         `json:"mime_type"`
+	Size            *int64                         `json:"size"`
+	Source          string                         `json:"source"`
+	SourceLabel     *string                        `json:"source_label"`
+	CreatedAt       time.Time                      `json:"created_at"`
+	Selected        bool                           `json:"selected"`
+	DeliveryMode    *string                        `json:"delivery_mode"`
+	AttachmentType  *string                        `json:"attachment_type"`
+	Label           *string                        `json:"label"`
+	IdentityDetails *SarDocumentIdentityDetailsDto `json:"identity_details"`
+}
+
+type SarDocumentsResponseDto struct {
+	Version           int                         `json:"version"`
+	Frozen            bool                        `json:"frozen"`
+	DeliveryModes     []string                    `json:"delivery_modes"`
+	Constraints       SarDocumentConstraintsDto   `json:"constraints"`
+	Documents         []SarDeclarationDocumentDto `json:"documents"`
+	ExportInvalidated bool                        `json:"export_invalidated"`
+}
+
+func AdaptSarDocumentsResponseDto(st core.DocumentsState) SarDocumentsResponseDto {
+	modes := pure_utils.Map(st.DeliveryModes, func(m models.SarDocumentDeliveryMode) string { return string(m) })
+	allowed := st.Constraints.AllowedMimeTypes
+	if allowed == nil {
+		allowed = []string{}
+	}
+	idCodes := st.Constraints.IdentityTypeCodes
+	if idCodes == nil {
+		idCodes = []string{}
+	}
+	docs := pure_utils.Map(st.Documents, func(d core.DeclarationDocumentView) SarDeclarationDocumentDto {
+		var mode *string
+		if d.DeliveryMode != nil {
+			m := string(*d.DeliveryMode)
+			mode = &m
+		}
+		return SarDeclarationDocumentDto{
+			CaseFileId: d.CaseFileId, FileName: d.FileName, MimeType: d.MimeType, Size: d.Size,
+			Source: string(d.Source), SourceLabel: d.SourceLabel, CreatedAt: d.CreatedAt,
+			Selected: d.Selected, DeliveryMode: mode, AttachmentType: d.AttachmentType,
+			Label: d.Label, IdentityDetails: adaptSarIdentityDetailsDto(d.IdentityDetails),
+		}
+	})
+	return SarDocumentsResponseDto{
+		Version: st.Version, Frozen: st.Frozen, DeliveryModes: modes,
+		Constraints: SarDocumentConstraintsDto{
+			MaxCount:          st.Constraints.MaxCount,
+			MaxFileSizeBytes:  st.Constraints.MaxFileSizeBytes,
+			MaxTotalSizeBytes: st.Constraints.MaxTotalSizeBytes,
+			AllowedMimeTypes:  allowed,
+			LabelMaxLength:    st.Constraints.LabelMaxLength,
+			TypeCodeList:      st.Constraints.TypeCodeList,
+			IdentityTypeCodes: idCodes,
+		},
+		Documents:         docs,
+		ExportInvalidated: st.ExportInvalidated,
+	}
+}
+
+// SarPatchField distinguishes an omitted JSON property (Set=false) from an
+// explicit null or value (Set=true).
+type SarPatchField[T any] struct {
+	Set   bool
+	Value *T
+}
+
+func (f *SarPatchField[T]) UnmarshalJSON(data []byte) error {
+	f.Set = true
+	if string(data) == "null" {
+		f.Value = nil
+		return nil
+	}
+	var v T
+	if err := json.Unmarshal(data, &v); err != nil {
+		return err
+	}
+	f.Value = &v
+	return nil
+}
+
+type SarDocumentUpdateInput struct {
+	CaseFileId      uuid.UUID                                    `json:"case_file_id" binding:"required"`
+	Selected        *bool                                        `json:"selected" binding:"required"`
+	DeliveryMode    SarPatchField[string]                        `json:"delivery_mode"`
+	AttachmentType  SarPatchField[string]                        `json:"attachment_type"`
+	Label           SarPatchField[string]                        `json:"label"`
+	IdentityDetails SarPatchField[SarDocumentIdentityDetailsDto] `json:"identity_details"`
+}
+
+type SarUpdateDocumentsInput struct {
+	Version int                      `json:"version" binding:"required,min=1"`
+	Updates []SarDocumentUpdateInput `json:"updates" binding:"required,min=1,max=200,dive"`
+}
+
+type SarUpdateDocumentsResponseDto struct {
+	Sar       SarDeclarationDto       `json:"sar"`
+	Documents SarDocumentsResponseDto `json:"documents"`
+}
+
+func AdaptSarDocumentUpdates(in []SarDocumentUpdateInput) []core.DocumentUpdate {
+	return pure_utils.Map(in, func(u SarDocumentUpdateInput) core.DocumentUpdate {
+		out := core.DocumentUpdate{
+			CaseFileId:         u.CaseFileId,
+			Selected:           u.Selected != nil && *u.Selected,
+			DeliveryModeSet:    u.DeliveryMode.Set,
+			AttachmentTypeSet:  u.AttachmentType.Set,
+			AttachmentType:     u.AttachmentType.Value,
+			LabelSet:           u.Label.Set,
+			Label:              u.Label.Value,
+			IdentityDetailsSet: u.IdentityDetails.Set,
+		}
+		if u.DeliveryMode.Value != nil {
+			m := models.SarDocumentDeliveryMode(*u.DeliveryMode.Value)
+			out.DeliveryMode = &m
+		}
+		if u.IdentityDetails.Value != nil {
+			d := u.IdentityDetails.Value
+			out.IdentityDetails = &models.SarDocumentIdentityDetails{
+				DocumentNumber: d.DocumentNumber, IssuingAuthority: d.IssuingAuthority,
+				IssuingCountry: d.IssuingCountry, IssueDate: d.IssueDate, ExpiryDate: d.ExpiryDate,
+			}
+		}
+		return out
+	})
 }

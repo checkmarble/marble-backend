@@ -37,6 +37,8 @@ const (
 	SarCodeTransitionNotAllowed      SarErrorCode = "sar_transition_not_allowed"
 	SarCodeLocked                    SarErrorCode = "sar_locked"
 	SarCodeCurrentExists             SarErrorCode = "sar_current_exists"
+	SarCodeDocumentsInvalid          SarErrorCode = "sar_documents_invalid"
+	SarCodeRatingsIncomplete         SarErrorCode = "sar_ratings_incomplete"
 )
 
 // SarError is a refusal of a SAR generation operation: a stable Code the front
@@ -99,6 +101,15 @@ type SarDeclaration struct {
 	CancelledAt  *time.Time
 	CancelledBy  *uuid.UUID
 	CancelReason *string
+
+	// StructuredContext holds the two-section Analysis and Actions narrative.
+	// Nil for legacy declarations until written through structured-context.
+	StructuredContext *SarStructuredContext
+
+	// ComplementOf links a complement SAR to the source Filed SAR on the same
+	// case; ComplementOfReceiptReference snapshots the source SAR's receipt.
+	ComplementOf                 *uuid.UUID
+	ComplementOfReceiptReference *string
 }
 
 // SarDeclarationStatus is the life cycle state of a SAR. Pending and In review
@@ -122,11 +133,12 @@ func (s SarDeclarationStatus) IsCurrent() bool {
 type SarDeclarationAction string
 
 const (
-	SarActionSendForReview SarDeclarationAction = "send_for_review"
-	SarActionRecall        SarDeclarationAction = "recall"
-	SarActionSendBack      SarDeclarationAction = "send_back"
-	SarActionFile          SarDeclarationAction = "file"
-	SarActionCancel        SarDeclarationAction = "cancel"
+	SarActionSendForReview   SarDeclarationAction = "send_for_review"
+	SarActionRecall          SarDeclarationAction = "recall"
+	SarActionSendBack        SarDeclarationAction = "send_back"
+	SarActionFile            SarDeclarationAction = "file"
+	SarActionCancel          SarDeclarationAction = "cancel"
+	SarActionDraftComplement SarDeclarationAction = "draft_complement"
 )
 
 // SarDeclarationTransition records one state change. Note is the note sent for
@@ -144,12 +156,41 @@ type SarDeclarationTransition struct {
 }
 
 // AnalystText is the text the generation reads as the analyst's analysis: what
-// the analyst wrote, else the narrative the Case Agent drafted.
+// the analyst wrote (including structured Actions when Analysis is present),
+// else the narrative the Case Agent drafted. An explicit manual clear of
+// structured Analysis prevents falling back to an older NarrativeDraft.
 func (d SarDeclaration) AnalystText() string {
-	if a := strings.TrimSpace(d.Analysis); a != "" {
-		return a
+	var analysis, actions string
+	var explicitlyCleared bool
+	if d.StructuredContext != nil {
+		analysis = strings.TrimSpace(d.StructuredContext.Analysis.Text)
+		actions = strings.TrimSpace(d.StructuredContext.Actions.Text)
+		if analysis == "" && d.StructuredContext.Analysis.Origin == "manual" && d.StructuredContext.Analysis.Reviewed {
+			// Only treat as explicitly cleared when no newer narrative draft
+			// was generated after the clear.
+			if d.NarrativeDraftedAt == nil ||
+				(d.StructuredContext.Analysis.UpdatedAt != nil && !d.NarrativeDraftedAt.After(*d.StructuredContext.Analysis.UpdatedAt)) {
+				explicitlyCleared = true
+			}
+		}
 	}
-	return strings.TrimSpace(d.NarrativeDraft)
+	if analysis == "" && !explicitlyCleared {
+		analysis = strings.TrimSpace(d.Analysis)
+	}
+	if analysis != "" {
+		if actions != "" {
+			return analysis + "\n\n" + actions
+		}
+		return analysis
+	}
+	if explicitlyCleared {
+		return actions
+	}
+	draft := strings.TrimSpace(d.NarrativeDraft)
+	if draft != "" && actions != "" {
+		return draft + "\n\n" + actions
+	}
+	return draft
 }
 
 type SarOrgFormatSettings struct {
@@ -168,6 +209,133 @@ type SarDeclarationExport struct {
 	Sha256             string
 	CreatedBy          *uuid.UUID
 	CreatedAt          time.Time
+	Documents          []SarExportDocument
+	Artifacts          []SarExportArtifact
+}
+
+// ---- Structured context (Analysis & Actions) ----
+
+type SarStructuredContextSectionKey string
+
+const (
+	SarContextSectionAnalysis SarStructuredContextSectionKey = "analysis"
+	SarContextSectionActions  SarStructuredContextSectionKey = "actions"
+)
+
+type SarStructuredContextSection struct {
+	Text      string     `json:"text"`
+	DraftText *string    `json:"draft_text,omitempty"`
+	Origin    string     `json:"origin"` // "llm" | "manual"
+	Reviewed  bool       `json:"reviewed"`
+	UpdatedAt *time.Time `json:"updated_at,omitempty"`
+}
+
+type SarStructuredContext struct {
+	Analysis SarStructuredContextSection `json:"analysis"`
+	Actions  SarStructuredContextSection `json:"actions"`
+}
+
+// ---- Documents (attachments linked to a SAR) ----
+
+type SarDocumentDeliveryMode string
+
+const (
+	SarDeliveryModeEmbeddedXML SarDocumentDeliveryMode = "embedded_xml"
+	SarDeliveryModeZipPackage  SarDocumentDeliveryMode = "zip_package"
+	SarDeliveryModeListedOnly  SarDocumentDeliveryMode = "listed_only"
+)
+
+type SarDocumentSource string
+
+const (
+	SarDocumentSourceCaseFile  SarDocumentSource = "case_file"
+	SarDocumentSourceComment   SarDocumentSource = "comment"
+	SarDocumentSourceScreening SarDocumentSource = "screening"
+	SarDocumentSourceUploaded  SarDocumentSource = "uploaded"
+)
+
+type SarDocumentIdentityDetails struct {
+	DocumentNumber   *string `json:"document_number,omitempty"`
+	IssuingAuthority *string `json:"issuing_authority,omitempty"`
+	IssuingCountry   *string `json:"issuing_country,omitempty"`
+	IssueDate        *string `json:"issue_date,omitempty"`
+	ExpiryDate       *string `json:"expiry_date,omitempty"`
+}
+
+type SarDeclarationDocument struct {
+	DeclarationId   uuid.UUID
+	CaseFileId      uuid.UUID
+	MimeType        string
+	Size            *int64
+	Source          SarDocumentSource
+	SourceLabel     *string
+	DeliveryMode    *SarDocumentDeliveryMode
+	AttachmentType  *string
+	Label           *string
+	IdentityDetails *SarDocumentIdentityDetails
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+}
+
+type SarExportDocument struct {
+	CaseFileId     uuid.UUID                `json:"case_file_id"`
+	FileName       string                   `json:"file_name"`
+	MimeType       string                   `json:"mime_type"`
+	Size           *int64                   `json:"size,omitempty"`
+	AttachmentType *string                  `json:"attachment_type,omitempty"`
+	Label          *string                  `json:"label,omitempty"`
+	DeliveryMode   *SarDocumentDeliveryMode `json:"delivery_mode,omitempty"`
+}
+
+type SarExportArtifactKind string
+
+const (
+	SarExportArtifactXML      SarExportArtifactKind = "xml"
+	SarExportArtifactPackage  SarExportArtifactKind = "package"
+	SarExportArtifactManifest SarExportArtifactKind = "manifest"
+)
+
+type SarExportArtifact struct {
+	Kind         SarExportArtifactKind `json:"kind"`
+	FileName     string                `json:"file_name"`
+	Size         *int64                `json:"size,omitempty"`
+	DownloadPath *string               `json:"download_path,omitempty"`
+}
+
+// ---- Confidence ratings ----
+
+type SarConfidenceLevel string
+
+const (
+	SarConfidenceHigh   SarConfidenceLevel = "high"
+	SarConfidenceMedium SarConfidenceLevel = "medium"
+	SarConfidenceLow    SarConfidenceLevel = "low"
+)
+
+func (l SarConfidenceLevel) Valid() bool {
+	return l == SarConfidenceHigh || l == SarConfidenceMedium || l == SarConfidenceLow
+}
+
+type SarConfidenceRatingRole string
+
+const (
+	SarRatingRoleAnalyst   SarConfidenceRatingRole = "analyst"
+	SarRatingRoleValidator SarConfidenceRatingRole = "validator"
+)
+
+type SarConfidenceRating struct {
+	DeclarationId uuid.UUID
+	SectionKey    string
+	Role          SarConfidenceRatingRole
+	UserId        *uuid.UUID
+	Rating        SarConfidenceLevel
+	Note          *string
+	UpdatedAt     time.Time
+}
+
+type SarRatingSection struct {
+	Key   string
+	Label string
 }
 
 // SarFieldMapping maps a field of a data-model table to a fact of a SAR: the

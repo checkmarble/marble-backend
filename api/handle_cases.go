@@ -475,7 +475,7 @@ func handlePostCaseFile(uc usecases.Usecases) func(c *gin.Context) {
 		}
 
 		usecase := usecasesWithCreds(ctx, uc).NewCaseUseCase()
-		cs, _, err := usecase.CreateCaseFiles(ctx, models.CreateCaseFilesInput{
+		cs, createdFiles, err := usecase.CreateCaseFiles(ctx, models.CreateCaseFilesInput{
 			CaseId: caseInput.Id,
 			Files:  form.Files,
 		})
@@ -483,7 +483,10 @@ func handlePostCaseFile(uc usecases.Usecases) func(c *gin.Context) {
 			return
 		}
 
-		c.JSON(http.StatusCreated, gin.H{"case": dto.AdaptCaseWithDetailsDto(cs)})
+		c.JSON(http.StatusCreated, gin.H{
+			"case":  dto.AdaptCaseWithDetailsDto(cs),
+			"files": pure_utils.Map(createdFiles, dto.NewAPICaseFile),
+		})
 	}
 }
 
