@@ -163,3 +163,36 @@ func TestEdit_DoesNotAskAgainWhatTheAnalystSetAside(t *testing.T) {
 		assert.Empty(t, openOn(f, txs[0].Child("emetteurPersonne")))
 	})
 }
+
+// The same transfers now match the account of somebody else: the option that links
+// them to the first person must not be left to choose.
+func TestEdit_ReplacesAnOptionThatNoLongerMatches(t *testing.T) {
+	const iban, other = "FR1420041010050500013M02606", "GB82WEST12345698765432"
+	uc, f, d, txs := generatedWith(t, map[string]string{"montant": "10", "sens": "credit", "refEmission": iban})
+	var persons, ibans []core.Path
+	genEditDoc(t, f, d.Id, func(doc *core.Document) {
+		for _, v := range []string{iban, other} {
+			p := doc.AddItem("personnes.pp", "pp")
+			doc.Values[p.Child("etatCivil.nomNaissance")] = core.Value{Value: "Martin", Origin: core.OriginLLM}
+			ref := doc.AddItem(p.Child("referencesFinancieres.referenceFinanciereIban"), "referenceFinanciereIban")
+			doc.Values[ref.Child("iban")] = core.Value{Value: v, Origin: core.OriginLLM}
+			persons, ibans = append(persons, p), append(ibans, ref.Child("iban"))
+		}
+	})
+	issuer := txs[0].Child("emetteurPersonne")
+	seedDocumentQuestions(t, uc, f, d)
+	first := openOn(f, issuer)
+	require.Len(t, first, 1)
+
+	editFields(t, uc, f, d, map[core.Path]string{"context.general.refInterne": "REF-2"})
+	require.Equal(t, models.SarQuestionStatusOpen, f.Gen.Questions[first[0].Id].Status, "nothing changed for this question")
+
+	editFields(t, uc, f, d, map[core.Path]string{ibans[0]: other, ibans[1]: iban})
+	assert.Equal(t, models.SarQuestionStatusReplaced, f.Gen.Questions[first[0].Id].Status)
+	now := openOn(f, issuer)
+	require.Len(t, now, 1)
+	chooseFirst(t, uc, f, d, now[0])
+	doc := decodeDoc(t, f.Repo.Declarations[d.Id].Document)
+	assert.Equal(t, string(persons[1]), doc.Values[issuer].Value)
+	assert.Equal(t, iban, doc.Values[core.Path(doc.Values[txs[0].Child("refEmission")].Value).Child("iban")].Value)
+}
