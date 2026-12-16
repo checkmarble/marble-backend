@@ -2,10 +2,10 @@ package engine
 
 import (
 	"context"
-	"fmt"
 	"slices"
 
 	"github.com/cockroachdb/errors"
+	"github.com/google/uuid"
 
 	"github.com/checkmarble/marble-backend/models"
 	"github.com/checkmarble/marble-backend/pure_utils"
@@ -16,60 +16,87 @@ import (
 
 // backendQuestions returns the questions the backend raises from the document,
 // before the final review and again at the end of a job (idempotent): the
-// questions of the format (core.DocumentQuestioner: a match to confirm, a choice
-// the data do not make) and the questions about the required coded fields left
-// empty. A question is never asked twice: a draft whose paths already have a
-// question of the declaration, open or closed, is dropped. Nothing is written.
+// questions of the format (FormatQuestions) and the questions about the required
+// coded fields left empty. Nothing is written.
 func (r *jobRun) backendQuestions(ctx context.Context, tx repositories.Transaction, doc *core.Document) ([]models.SarQuestion, error) {
 	all, err := r.o.generation.ListSarQuestions(ctx, tx, r.declId, "")
 	if err != nil {
 		return nil, errors.Wrap(err, "cannot list questions")
 	}
-	asked := map[string]bool{}
+	out := FormatQuestions(r.format, doc, r.declId, all)
 	// skip: every path that already has a question (any status, a replaced one
 	// included) or an open finding, for the questions about single fields.
 	skip := map[string]bool{}
-	for _, q := range all {
-		switch {
-		case q.Kind == models.SarQuestionKindQuestion:
-			asked[pathsKey(q.Paths)] = true
-		case q.Kind == models.SarQuestionKindReviewFinding && q.Status == models.SarQuestionStatusOpen:
-		default:
+	for _, q := range slices.Concat(all, out) {
+		if q.Kind != models.SarQuestionKindQuestion && q.Status != models.SarQuestionStatusOpen {
 			continue
 		}
 		for _, p := range q.Paths {
 			skip[p] = true
 		}
 	}
-	var out []models.SarQuestion
-	if dq, ok := r.format.(core.DocumentQuestioner); ok {
-		for _, d := range dq.DocumentQuestions(doc) {
-			paths := make([]string, len(d.Paths))
-			for i, p := range d.Paths {
-				paths[i] = string(p)
-			}
-			if asked[pathsKey(paths)] {
-				continue
-			}
-			q, ok := r.questionFromDraft(doc, d, paths)
-			if !ok {
-				continue
-			}
-			asked[pathsKey(paths)] = true
-			out = append(out, q)
-			for _, p := range paths {
-				skip[p] = true
-			}
-		}
-	}
-	out = append(out, missingCodeQuestions(r.format, doc, r.declId, skip)...)
-	return out, nil
+	return append(out, missingCodeQuestions(r.format, doc, r.declId, skip)...), nil
 }
 
-func pathsKey(paths []string) string {
-	sorted := slices.Clone(paths)
-	slices.Sort(sorted)
-	return fmt.Sprint(sorted)
+// FormatQuestions returns, ready to store, what the format asks about the
+// document (core.DocumentQuestioner: a match to confirm, a choice the data do not
+// make, a value nothing establishes) and the declaration does not already have
+// (existing: its questions and findings, any status). It serves the jobs and the
+// edits of the analyst alike. Nothing is written.
+func FormatQuestions(format core.Format, doc *core.Document, declarationId uuid.UUID, existing []models.SarQuestion) []models.SarQuestion {
+	dq, ok := format.(core.DocumentQuestioner)
+	if !ok {
+		return nil
+	}
+	var out []models.SarQuestion
+	for _, d := range dq.DocumentQuestions(doc) {
+		paths := make([]string, len(d.Paths))
+		for i, p := range d.Paths {
+			paths[i] = string(p)
+		}
+		if alreadyAsked(d, paths, existing) || alreadyAsked(d, paths, out) {
+			continue
+		}
+		if q, ok := questionFromDraft(format, doc, declarationId, d, paths); ok {
+			out = append(out, q)
+		}
+	}
+	return out
+}
+
+// alreadyAsked reports whether a question or finding that covers the paths of a
+// draft makes it useless. An open one does. So does one the analyst
+// dismissed or settled (leave as it is): it is not asked again, even when fewer fields
+// are left. Exceptions:
+//   - a question of the model without any option does not stand for a draft that
+//     has some: the analyst who does not know has nothing to choose there;
+//   - a blocking draft is raised only while the document cannot be exported
+//     without an answer: only an open question on the same paths, or an open
+//     blocking item, stands for it;
+//   - a settled question on an item to add (a code to choose) is answered by
+//     that item: if the document asks again, it is for another one;
+//   - a replaced question stands for nothing: what replaced it does.
+func alreadyAsked(d core.QuestionDraft, paths []string, existing []models.SarQuestion) bool {
+	adds := slices.ContainsFunc(d.Paths, core.Path.HasProvisionalKey)
+	return slices.ContainsFunc(existing, func(q models.SarQuestion) bool {
+		if slices.ContainsFunc(paths, func(p string) bool { return !slices.Contains(q.Paths, p) }) {
+			return false
+		}
+		if q.Kind == models.SarQuestionKindQuestion && q.TaskId != nil && len(q.Options) == 0 && len(d.Options) > 0 {
+			return false
+		}
+		switch q.Status {
+		case models.SarQuestionStatusOpen:
+			return !d.Blocking || q.Severity == models.SarQuestionSeverityBlocking ||
+				(q.Kind == models.SarQuestionKindQuestion && len(q.Paths) == len(paths))
+		case models.SarQuestionStatusDismissed:
+			return !d.Blocking
+		case models.SarQuestionStatusResolved:
+			return !d.Blocking && !adds
+		default:
+			return false
+		}
+	})
 }
 
 // questionFromDraft turns a question of the format into a stored one. Each
@@ -78,7 +105,7 @@ func pathsKey(paths []string) string {
 // option that does not pass is dropped; the options that write nothing (leave as
 // it is) stay only when a writing option stays. A draft whose writing options all
 // failed is dropped.
-func (r *jobRun) questionFromDraft(doc *core.Document, d core.QuestionDraft, paths []string) (models.SarQuestion, bool) {
+func questionFromDraft(format core.Format, doc *core.Document, declarationId uuid.UUID, d core.QuestionDraft, paths []string) (models.SarQuestion, bool) {
 	var opts []core.QuestionOption
 	wrote, hadWriting := false, false
 	for _, op := range d.Options {
@@ -88,7 +115,7 @@ func (r *jobRun) questionFromDraft(doc *core.Document, d core.QuestionDraft, pat
 			continue
 		}
 		hadWriting = true
-		if r.optionWritesCleanly(doc, op, d.Paths) {
+		if optionWritesCleanly(format, doc, op, d.Paths) {
 			opts = append(opts, op)
 			wrote = true
 		}
@@ -99,12 +126,12 @@ func (r *jobRun) questionFromDraft(doc *core.Document, d core.QuestionDraft, pat
 	if !wrote {
 		opts = nil // only « leave as it is » options: nothing to choose
 	}
-	if d.Blocking && len(opts) == 0 && !slices.ContainsFunc(d.Paths, func(p core.Path) bool { return core.FieldAnswerable(r.format, p) }) {
+	if d.Blocking && len(opts) == 0 && !slices.ContainsFunc(d.Paths, func(p core.Path) bool { return core.FieldAnswerable(format, p) }) {
 		// A blocking question nobody can answer would close the export for good.
 		return models.SarQuestion{}, false
 	}
 	q := models.SarQuestion{
-		Id: pure_utils.NewId(), DeclarationId: r.declId, Kind: models.SarQuestionKindQuestion,
+		Id: pure_utils.NewId(), DeclarationId: declarationId, Kind: models.SarQuestionKindQuestion,
 		Paths: paths, Text: d.Text, Status: models.SarQuestionStatusOpen,
 	}
 	if d.Blocking {
@@ -124,8 +151,8 @@ func (r *jobRun) questionFromDraft(doc *core.Document, d core.QuestionDraft, pat
 // choosing it will write it: clears deleted, fills with the manual origin over
 // any value, within the paths of the question, never on a setting or a computed
 // field.
-func (r *jobRun) optionWritesCleanly(doc *core.Document, op core.QuestionOption, paths []core.Path) bool {
-	spec := r.format.Spec()
+func optionWritesCleanly(format core.Format, doc *core.Document, op core.QuestionOption, paths []core.Path) bool {
+	spec := format.Spec()
 	writable := func(p core.Path) bool {
 		if !core.PathAllowed(p, paths) {
 			return false
