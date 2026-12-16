@@ -68,6 +68,9 @@ type StructuredContext struct {
 	// LinkedObjects returns the selected objects linked to ref by a data-model
 	// link (one hop, either direction). Nil: no link is known.
 	LinkedObjects func(ref ObjectRef) []ObjectRef
+	// ChildrenOf returns the selected objects that hold a belongs-to link to ref.
+	// Nil: not known.
+	ChildrenOf func(ref ObjectRef) []ObjectRef
 	// Selection is the frozen selection (the objects a structured output may
 	// designate). Empty: none is known.
 	Selection []ObjectRef
@@ -103,19 +106,26 @@ func (sc StructuredContext) CanCarryEntity(ref ObjectRef) bool {
 	return false
 }
 
-// ChoiceBehind returns the analyst choice an auto-added object was added as a
-// direct parent of (its reached-from): auto-added objects never bring their own
-// parents, so there is no longer chain. ok is false when ref is not auto-added,
-// or when its reached-from is unknown, auto-added or not selected.
-func (sc StructuredContext) ChoiceBehind(ref ObjectRef) (choice ObjectRef, ok bool) {
+// ChoicesBehind returns the analyst choices an auto-added object is a direct parent
+// of (it was added for one of them, others may lead to it too). Auto-added objects
+// never bring their own parents, so there is no longer chain. None when ref is not
+// auto-added, or when no object chosen by the analyst and still selected leads to it.
+func (sc StructuredContext) ChoicesBehind(ref ObjectRef) []ObjectRef {
 	if !sc.IsAutoAdded(ref) {
-		return ObjectRef{}, false
+		return nil
 	}
-	from, known := sc.ReachedFrom[ref]
-	if !known || sc.IsAutoAdded(from) || !slices.Contains(sc.Selection, from) {
-		return ObjectRef{}, false
+	var out []ObjectRef
+	if from, known := sc.ReachedFrom[ref]; known {
+		out = append(out, from)
 	}
-	return from, true
+	if sc.ChildrenOf != nil {
+		for _, o := range sc.ChildrenOf(ref) {
+			if !slices.Contains(out, o) {
+				out = append(out, o)
+			}
+		}
+	}
+	return slices.DeleteFunc(out, func(o ObjectRef) bool { return sc.IsAutoAdded(o) || !slices.Contains(sc.Selection, o) })
 }
 
 // IsAutoAdded tells whether ref is a selected object the server added on its

@@ -331,3 +331,62 @@ func TestContextPerson_CapKeepsTheLowestObjectIDs(t *testing.T) {
 	}
 	assert.ElementsMatch(t, []string{"p-1", "p-2", "p-3", "p-4", "p-5"}, kept)
 }
+
+// Both transactions link to the holder, which the selection records as reached from
+// t-1: declaring only t-2 involves it all the same.
+func TestContextPerson_AnyDeclaredObjectThatLeadsToItInvolvesIt(t *testing.T) {
+	sc := caseACtx()
+	sc.ChildrenOf = func(ref core.ObjectRef) []core.ObjectRef {
+		if ref == obj("persons", "p-A") {
+			return []core.ObjectRef{obj("transactions", "t-1"), obj("transactions", "t-2")}
+		}
+		return nil
+	}
+	doc, qs := placeAndAsk(t, `{"persons":[{"kind":"pp","objects":[{"table":"persons","object_id":"p-A"}]}],"financial_refs":[],
+	 "transactions":[{"object":{"table":"transactions","object_id":"t-2"}}]}`, sc)
+	assert.Len(t, doc.ItemKeys("personnes.pp"), 1)
+	require.Len(t, qs, 1)
+	assert.True(t, qs[0].Blocking)
+}
+
+// The data link the account to one of the two holders the model lists (many data
+// models record a single holder): the other is kept and the analyst asked.
+func TestPlacement_AHolderTheDataDoNotLinkIsKeptAndAsked(t *testing.T) {
+	account := obj("accounts", "a-1")
+	raw := `{"persons":[{"kind":"pp","objects":[{"table":"clients","object_id":"A"}]},{"kind":"pp","objects":[{"table":"clients","object_id":"B"}]}],
+	 "financial_refs":[{"ref_kind":"Iban","owners":[{"person_index":0,"lien":"titulaire"},{"person_index":1,"lien":"co-titulaire"}],
+	  "objects":[{"table":"accounts","object_id":"a-1"}]}],"transactions":[]}`
+	for name, tc := range map[string]struct {
+		linked []core.ObjectRef
+		asked  int
+	}{
+		"one of them is linked":      {[]core.ObjectRef{obj("clients", "A")}, 1},
+		"both are linked":            {[]core.ObjectRef{obj("clients", "A"), obj("clients", "B")}, 0},
+		"the data link none of them": {nil, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			doc, qs := placeAndAsk(t, raw, core.StructuredContext{
+				Selection: []core.ObjectRef{obj("clients", "A"), obj("clients", "B"), account},
+				LinkedObjects: func(ref core.ObjectRef) []core.ObjectRef {
+					if ref == account {
+						return tc.linked
+					}
+					return nil
+				},
+			})
+			const ofB = core.Path("personnes.pp[pp-2].referencesFinancieres.referenceFinanciereIban")
+			require.Len(t, doc.ItemKeys(ofB), 1, "kept")
+			require.Len(t, qs, tc.asked)
+			if tc.asked == 0 {
+				return
+			}
+			item := ofB.Key(doc.ItemKeys(ofB)[0])
+			assert.False(t, qs[0].Blocking)
+			assert.Equal(t, []core.Path{item}, qs[0].Paths)
+			assert.Contains(t, qs[0].Text, "clients/B")
+			require.Len(t, qs[0].Options, 2)
+			assert.Empty(t, qs[0].Options[0].RemoveItem, "keeping it writes nothing")
+			assert.Equal(t, item, qs[0].Options[1].RemoveItem)
+		})
+	}
+}
