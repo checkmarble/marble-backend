@@ -632,6 +632,30 @@ func TestPlan_ResumeWithTheNoteIsDeterministic(t *testing.T) {
 	assert.Equal(t, string(a), string(b))
 }
 
+// A correction of the wave failed while the other one was done: it is tried again
+// before the computation, or the last wave would give it up.
+func TestPlan_AHalfDoneCorrectionWaveIsFinishedFirst(t *testing.T) {
+	f := planFormat(t)
+	issue := func(person string) core.Issue {
+		return core.Issue{Path: itemOf("personnes.pp", person).Child("etatCivil.dateNaissance"), Code: core.CodeBadDate, Severity: core.SeverityBlocking}
+	}
+	st := planUntil(t, f, core.PlanState{JobKind: models.SarJobKindGenerate, Doc: planDoc(2, 0), Done: planPlacementDone()}, core.TaskKindReview)
+	st.Issues = []core.Issue{issue("pp-1"), issue("pp-2")}
+	for range 2 {
+		wave := f.Plan(st)
+		require.Equal(t, []core.TaskKind{stepCorrection, stepCorrection}, planKinds(asBatch(wave)))
+		half := st
+		half.Done = append(slices.Clip(st.Done), planDone(wave[0])...)
+		// pp-1 is not corrected again, even when its issue is still there.
+		assert.Equal(t, wave[1:], f.Plan(half), "the task left is the same one")
+
+		st.Done = append(slices.Clip(st.Done), planDone(wave...)...)
+		compute := f.Plan(st)
+		require.Equal(t, []core.TaskKind{core.TaskKindCompute}, planKinds(asBatch(compute)))
+		st.Done = append(slices.Clip(st.Done), planDone(compute...)...)
+	}
+}
+
 // ---- Resume after the analyst changed the selection or the analysis ----
 
 // stateAfterJudgment is the state of a job whose fills, computation and
