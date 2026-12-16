@@ -131,8 +131,14 @@ func (f *format) Plan(st core.PlanState) []core.TaskSpec {
 
 	n := done.correctionWaves()
 	if n > 0 && done.computeWave < n {
-		// A correction wave is done: recompute before the next wave and the
-		// review, which must not see stale computed values.
+		// A correction of the wave that failed is tried again first: skipped, it
+		// would be lost after the last wave.
+		left := slices.DeleteFunc(f.correctionSpecs(st, n), func(s core.TaskSpec) bool { return done.corrected[s.TargetPath] == n })
+		if len(left) > 0 {
+			return left
+		}
+		// The wave is done: recompute before the next wave and the review, which
+		// must not see stale computed values.
 		return []core.TaskSpec{computeAfterCorrectionSpec(n)}
 	}
 	if n < maxCorrectionWaves {
@@ -156,6 +162,8 @@ type doneSet struct {
 	persons map[core.Path]bool
 	covered map[core.Path]bool
 	waves   int
+	// corrected is the last wave each root has a done correction in.
+	corrected map[core.Path]int
 	// computeWave is the highest correction wave a done compute task followed.
 	computeWave int
 }
@@ -163,7 +171,7 @@ type doneSet struct {
 func newDoneSet(tasks []models.SarGenerationTask) doneSet {
 	d := doneSet{
 		kinds: map[core.TaskKind]bool{}, specs: map[string]bool{},
-		persons: map[core.Path]bool{}, covered: map[core.Path]bool{},
+		persons: map[core.Path]bool{}, covered: map[core.Path]bool{}, corrected: map[core.Path]int{},
 	}
 	for _, t := range tasks {
 		kind := core.TaskKind(t.Kind)
@@ -187,6 +195,7 @@ func newDoneSet(tasks []models.SarGenerationTask) doneSet {
 		switch kind {
 		case StepCorrection:
 			d.waves = max(d.waves, waveOf(spec))
+			d.corrected[spec.TargetPath] = max(d.corrected[spec.TargetPath], waveOf(spec))
 		case core.TaskKindCompute:
 			d.computeWave = max(d.computeWave, waveOf(spec))
 		}
