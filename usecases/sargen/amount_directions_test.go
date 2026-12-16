@@ -84,3 +84,35 @@ func TestExport_AnotherTransactionWithoutDirectionReopensTheTotal(t *testing.T) 
 		})
 	}
 }
+
+// Nor does it hold once what the total leaves out has changed, though the total
+// and the transactions it was computed from are the same.
+func TestExport_ChangingWhatTheTotalLeavesOutReopensIt(t *testing.T) {
+	edits := map[string]func(txs []core.Path) map[core.Path]string{
+		"the amount left out": func(txs []core.Path) map[core.Path]string {
+			return map[core.Path]string{txs[0].Child("montant"): "500000"}
+		},
+		"the transaction left out": func(txs []core.Path) map[core.Path]string {
+			return map[core.Path]string{txs[0].Child("sens"): "credit", txs[1].Child("sens"): ""}
+		},
+	}
+	for name, edit := range edits {
+		for said, value := range map[string]string{"confirmed": "", "corrected": "100"} {
+			t.Run(name+", "+said, func(t *testing.T) {
+				uc, f, d, txs := generatedWith(t, map[string]string{"montant": "50"}, map[string]string{"montant": "50", "sens": "credit"})
+				if value == "" {
+					_, err := uc.MarkReviewed(f.Ctx, d.Id, f.Repo.Declarations[d.Id].Version, []core.Path{amountTotal})
+					require.NoError(t, err)
+				} else {
+					editFields(t, uc, f, d, map[core.Path]string{amountTotal: value})
+				}
+				editFields(t, uc, f, d, map[core.Path]string{txs[0].Child("montant"): "50.00"}) // the same amount: what was said stays
+				_, err := uc.Export(f.Ctx, d.Id, f.Repo.Declarations[d.Id].Version)
+				require.NoError(t, err)
+
+				editFields(t, uc, f, d, edit(txs))
+				requireIncompleteTotal(t, uc, f, d)
+			})
+		}
+	}
+}

@@ -57,6 +57,10 @@ type Computation struct {
 	// same value from the same Inputs keeps the correction; another value or
 	// other inputs replace it.
 	Result string `json:"result,omitempty"`
+	// LeftOut identifies what the computation read but left out of the value (the
+	// transactions without a direction and what they add up to). Opaque: what the
+	// analyst said of the value, confirmed or corrected, holds while it is the same.
+	LeftOut string `json:"left_out,omitempty"`
 }
 
 // Value is the content of one document path, with how it was obtained.

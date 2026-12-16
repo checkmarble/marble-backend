@@ -271,7 +271,7 @@ func refreshComputation(doc *Document, p Path, before Value, f Fill) bool {
 		return false
 	}
 	if before.Computation != nil && before.Computation.Name == f.Computation.Name &&
-		sameInputs(before.Computation.Inputs, f.Computation.Inputs) {
+		sameInputs(before.Computation.Inputs, f.Computation.Inputs) && before.Computation.LeftOut == f.Computation.LeftOut {
 		return false
 	}
 	before.Computation = cloneComputation(f.Computation)
@@ -312,19 +312,20 @@ func protected(v Value, f Fill, policy OverwritePolicy, computedField bool) bool
 
 // keepsCorrection reports a recompute of a computed field that the analyst
 // corrected by hand, giving the value the computation gave at correction time
-// from the same inputs (the same paths, in any order): the correction was made
-// for this state of the data and stays. Another value, or the same value from
-// other inputs (a transaction added or removed), replaces it.
+// from the same inputs (the same paths, in any order), leaving the same out: the
+// correction was made for this state of the data and stays. Another value, or the
+// same value from other inputs (a transaction added or removed) or leaving
+// something else out, replaces it.
 func keepsCorrection(before Value, f Fill) bool {
 	if f.Origin != OriginComputed || before.Origin != OriginManual || before.Computation == nil ||
 		before.Computation.Result != f.Value {
 		return false
 	}
-	var inputs []Path
+	var now Computation
 	if f.Computation != nil {
-		inputs = f.Computation.Inputs
+		now = *f.Computation
 	}
-	return sameInputs(before.Computation.Inputs, inputs)
+	return sameInputs(before.Computation.Inputs, now.Inputs) && before.Computation.LeftOut == now.LeftOut
 }
 
 // sameInputs compares two lists of input paths as sets: order and repeats
