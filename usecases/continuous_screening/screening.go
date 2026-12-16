@@ -525,7 +525,7 @@ func (uc *ContinuousScreeningUsecase) DismissContinuousScreening(ctx context.Con
 //
 // 1. Validates that the continuous screening exists, is in "in_review" status and has partial results
 // 2. Verifies permissions: requires WriteContinuousScreeningHit permission
-// 3. Fetches the screening configuration
+// 3. Fetches the version of the configuration that the screening ran with, even if it was updated since
 // 4. Reads the schema and properties searched by the screening from its stored search input, so that all its
 // matches come from the same search even if the object or the entity changed since
 // 5. Re-runs that search excluding the entities already stored and the whitelisted ones.
@@ -575,9 +575,9 @@ func (uc *ContinuousScreeningUsecase) LoadMoreContinuousScreeningMatches(
 			)
 		}
 
-		// Fetch the configuration
-		config, err := uc.repository.GetContinuousScreeningConfigByStableId(ctx, tx,
-			continuousScreening.ContinuousScreeningConfigStableId)
+		// Not the latest version, so that all the matches come from the same search
+		config, err := uc.repository.GetContinuousScreeningConfig(ctx, tx,
+			continuousScreening.ContinuousScreeningConfigId)
 		if err != nil {
 			return err
 		}
