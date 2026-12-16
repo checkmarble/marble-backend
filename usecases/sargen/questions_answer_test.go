@@ -44,11 +44,21 @@ func TestAnswerQuestion_MultiPath(t *testing.T) {
 		st, err := uc.AnswerQuestion(f.Ctx, q.Id, version, "12", "context.general.motifRequisition")
 		require.NoError(t, err)
 		assert.Equal(t, "12", st.Doc.Values["context.general.motifRequisition"].Value)
-		assert.Equal(t, models.SarQuestionStatusResolved, f.Gen.Questions[q.Id].Status, "the answered question is closed even if another of its paths is empty")
+		assert.Equal(t, models.SarQuestionStatusOpen, f.Gen.Questions[q.Id].Status, "its other field is still empty")
 		assert.Equal(t, models.SarQuestionStatusResolved, f.Gen.Questions[other.Id].Status, "a question whose paths are now all filled is closed")
 	})
 
-	t.Run("without a path it is refused", func(t *testing.T) {
+	t.Run("until its last field is filled", func(t *testing.T) {
+		uc, f, declId := genReady(t, false)
+		q := f.SeedQuestion(t, declId, paths, "Identité ?", nil)
+		for _, p := range paths {
+			_, err := uc.AnswerQuestion(f.Ctx, q.Id, f.Repo.Declarations[declId].Version, "12", p)
+			require.NoError(t, err)
+		}
+		assert.Equal(t, models.SarQuestionStatusResolved, f.Gen.Questions[q.Id].Status)
+	})
+
+	t.Run("without a path, different fields are refused", func(t *testing.T) {
 		uc, f, declId := genReady(t, false)
 		q := f.SeedQuestion(t, declId, paths, "Identité ?", nil)
 		version := f.Repo.Declarations[declId].Version
@@ -66,6 +76,26 @@ func TestAnswerQuestion_MultiPath(t *testing.T) {
 		requireSarCode(t, err, models.SarCodeInvalidRequest)
 		assert.Equal(t, models.SarQuestionStatusOpen, f.Gen.Questions[q.Id].Status)
 	})
+}
+
+// One answer for the same field of several items (the currency of five
+// transactions) fills the empty ones and leaves what is already known.
+func TestAnswerQuestion_OneValueForTheSameFieldOfSeveralItems(t *testing.T) {
+	uc, f := newTestUsecase(t)
+	d := seedValidDeclaration(t, uc, f)
+	txs := seedTransactions(t, uc, f, d, map[string]string{"devise": ""}, map[string]string{"devise": "USD"}, map[string]string{"devise": ""})
+	var paths []core.Path
+	for _, tx := range txs {
+		paths = append(paths, tx.Child("devise"))
+	}
+	q := f.SeedQuestion(t, d.Id, paths, "Devise ?", nil)
+
+	st, err := uc.AnswerQuestion(f.Ctx, q.Id, f.Repo.Declarations[d.Id].Version, "EUR", "")
+	require.NoError(t, err)
+	assert.Equal(t, "EUR", st.Doc.Values[paths[0]].Value)
+	assert.Equal(t, "USD", st.Doc.Values[paths[1]].Value)
+	assert.Equal(t, "EUR", st.Doc.Values[paths[2]].Value)
+	assert.Equal(t, models.SarQuestionStatusResolved, f.Gen.Questions[q.Id].Status)
 }
 
 func TestAnswerQuestion_NotAPlainField(t *testing.T) {

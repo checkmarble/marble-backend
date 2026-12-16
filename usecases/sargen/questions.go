@@ -82,6 +82,15 @@ func (uc *Usecase) DismissQuestion(ctx context.Context, questionId uuid.UUID) er
 // resolveOpenQuestion re-reads the question in the transaction and closes it
 // as resolved: 409 when it was closed meanwhile.
 func (uc *Usecase) resolveOpenQuestion(ctx context.Context, tx repositories.Transaction, questionId uuid.UUID) error {
+	if err := uc.requireOpenQuestion(ctx, tx, questionId); err != nil {
+		return err
+	}
+	return uc.generation.CloseSarQuestions(ctx, tx, []uuid.UUID{questionId}, models.SarQuestionStatusResolved, actorId(ctx))
+}
+
+// requireOpenQuestion re-reads the question in the transaction: 409 when it was
+// closed meanwhile.
+func (uc *Usecase) requireOpenQuestion(ctx context.Context, tx repositories.Transaction, questionId uuid.UUID) error {
 	cur, err := uc.generation.GetSarQuestion(ctx, tx, questionId)
 	if err != nil {
 		return err
@@ -89,7 +98,7 @@ func (uc *Usecase) resolveOpenQuestion(ctx context.Context, tx repositories.Tran
 	if cur.Status != models.SarQuestionStatusOpen {
 		return models.NewSarError(models.ConflictError, models.SarCodeQuestionClosed, "this question is already closed")
 	}
-	return uc.generation.CloseSarQuestions(ctx, tx, []uuid.UUID{questionId}, models.SarQuestionStatusResolved, actorId(ctx))
+	return nil
 }
 
 // ChooseQuestionOption applies option optionIndex of an open question without
@@ -242,11 +251,13 @@ func (uc *Usecase) ChooseQuestionOption(ctx context.Context, questionId uuid.UUI
 // manual edit (origin manual, same validation: a refused value is an
 // sar_invalid_field with its issues), and not marked reviewed: answering is not
 // reviewing. path must be one of the question's
-// paths; it may be empty when the question has a single path. The target must
+// paths. It may be empty when the question has a single path, or asks for the
+// same field of several items (the currency of five transactions): the value is
+// then written on each of them that is still empty. The target must
 // be a plain field the analyst may edit: not a list item or a group, not a
 // setting, not a computed field, not an analyst text. The question is closed
-// (resolved), and so are the other open questions whose paths are now all
-// filled. Checks: question open, declaration version
+// (resolved) once all its fields are filled (answerSettles), and so are the other
+// open questions whose paths are now all filled. Checks: question open, declaration version
 // (models.ErrSarVersionConflict), no active job. Blocking questions and review
 // findings can be answered. Returns the new declaration state.
 func (uc *Usecase) AnswerQuestion(ctx context.Context, questionId uuid.UUID, version int, value string, path core.Path) (core.DeclarationState, error) {
@@ -265,18 +276,23 @@ func (uc *Usecase) AnswerQuestion(ctx context.Context, questionId uuid.UUID, ver
 	if q.Status != models.SarQuestionStatusOpen {
 		return core.DeclarationState{}, models.NewSarError(models.ConflictError, models.SarCodeQuestionClosed, "this question is already closed")
 	}
-	target, err := answerTarget(q, path)
-	if err != nil {
-		return core.DeclarationState{}, err
-	}
 	return uc.editDeclaration(ctx, q.DeclarationId, version,
 		func(e *declarationEdit) error {
+			targets, err := answerTargets(q, path, e.Doc)
+			if err != nil {
+				return err
+			}
 			e.AfterSave = func(tx repositories.Transaction) error {
-				if err := uc.resolveOpenQuestion(ctx, tx, questionId); err != nil {
+				settle := uc.resolveOpenQuestion
+				if !answerSettles(q, e.Format, e.Doc) {
+					settle = uc.requireOpenQuestion
+				}
+				if err := settle(ctx, tx, questionId); err != nil {
 					return err
 				}
-				return uc.resolveAnsweredQuestions(ctx, tx, q.DeclarationId, e.Format.Spec(), e.Doc, []core.Path{target})
+				return uc.resolveAnsweredQuestions(ctx, tx, q.DeclarationId, e.Format.Spec(), e.Doc, targets)
 			}
+			target := targets[0] // the others are the same field of another item
 			n := e.Format.Spec().NodeAt(target.Template())
 			if n == nil || n.Kind != core.NodeField || n.IsRepeatable() {
 				return models.NewSarError(models.BadParameterError, models.SarCodeInvalidRequest,
@@ -286,31 +302,60 @@ func (uc *Usecase) AnswerQuestion(ctx context.Context, questionId uuid.UUID, ver
 				return models.NewSarError(models.BadParameterError, models.SarCodeInvalidRequest,
 					"this field is a setting, a computed field or an analysis text: it is not filled by answering a question")
 			}
-			_, err := uc.applyManualFills(ctx, e.Format, e.Doc, []core.Fill{{Path: target, Value: value}})
+			fills := make([]core.Fill, len(targets))
+			for i, t := range targets {
+				fills[i] = core.Fill{Path: t, Value: value}
+			}
+			_, err = uc.applyManualFills(ctx, e.Format, e.Doc, fills)
 			return err
 		})
 }
 
-// answerTarget picks the field a free answer writes: path when given (it must
-// be one of the question's paths), the only path of the question otherwise.
-func answerTarget(q core.Question, path core.Path) (core.Path, error) {
+// answerSettles reports whether a free answer, once written in doc, leaves
+// nothing of the question to answer: every field it asks about has a value. A
+// question on one field is settled by any answer. So is a blocking one, which
+// nobody could dismiss: left open, it would keep the export closed.
+func answerSettles(q core.Question, format core.Format, doc *core.Document) bool {
+	if len(q.Paths) == 1 || q.Severity == models.SarQuestionSeverityBlocking {
+		return true
+	}
+	return !slices.ContainsFunc(q.Paths, func(p core.Path) bool {
+		return doc.Values[p].Value == "" && core.FieldAnswerable(format, p)
+	})
+}
+
+// answerTargets picks the fields a free answer writes: path when given (it must
+// be one of the question's paths), otherwise the only path of the question, or,
+// when its paths are the same field of several items, those still empty in doc (all
+// of them when none is).
+func answerTargets(q core.Question, path core.Path, doc *core.Document) ([]core.Path, error) {
 	if path == "" {
-		switch len(q.Paths) {
-		case 1:
-			return q.Paths[0], nil
-		case 0:
-			return "", models.NewSarError(models.BadParameterError, models.SarCodeInvalidRequest,
+		switch {
+		case len(q.Paths) == 1:
+			return q.Paths, nil
+		case len(q.Paths) == 0:
+			return nil, models.NewSarError(models.BadParameterError, models.SarCodeInvalidRequest,
 				"this question targets no field: it cannot take a free answer")
-		default:
-			return "", models.NewSarError(models.BadParameterError, models.SarCodeInvalidRequest,
+		case slices.ContainsFunc(q.Paths, func(p core.Path) bool { return p.Template() != q.Paths[0].Template() }):
+			return nil, models.NewSarError(models.BadParameterError, models.SarCodeInvalidRequest,
 				"this question covers several fields: specify the one to answer")
 		}
+		var empty []core.Path
+		for _, p := range q.Paths {
+			if doc.Values[p].Value == "" {
+				empty = append(empty, p)
+			}
+		}
+		if len(empty) == 0 {
+			return q.Paths, nil
+		}
+		return empty, nil
 	}
 	if !slices.Contains(q.Paths, path) {
-		return "", models.NewSarError(models.BadParameterError, models.SarCodeInvalidRequest,
+		return nil, models.NewSarError(models.BadParameterError, models.SarCodeInvalidRequest,
 			"this field is not one of the question's fields")
 	}
-	return path, nil
+	return []core.Path{path}, nil
 }
 
 // chooseRemoval applies an option that removes an item of the question. In one
