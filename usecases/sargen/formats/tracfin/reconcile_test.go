@@ -2,6 +2,7 @@ package tracfin_test
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -54,7 +55,7 @@ func snapshot(t *testing.T, doc *core.Document) string {
 func reconciliationOnly(qs []core.QuestionDraft) []core.QuestionDraft {
 	var out []core.QuestionDraft
 	for _, q := range qs {
-		if !q.Blocking {
+		if slices.ContainsFunc(q.Options, func(o core.QuestionOption) bool { return o.Label == "Leave as free text" }) {
 			out = append(out, q)
 		}
 	}
