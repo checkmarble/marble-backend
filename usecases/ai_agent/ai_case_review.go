@@ -1349,38 +1349,37 @@ func (uc *AiAgentUsecase) HasAiCaseReviewEnabled(ctx context.Context, orgId uuid
 	return featureAccess.CaseAiAssist.IsAllowed(), nil
 }
 
-func errSarAiNotConfigured() error {
-	return models.NewSarError(models.ForbiddenError, models.SarCodeAiUnavailable,
-		"AI generation is not configured on this server")
-}
-
-// CheckSarGenerationConfigured refuses (ForbiddenError, code sar_ai_unavailable) when the AI
-// configuration cannot run a SAR generation: no usable provider, no model
-// resolved for one of the two tiers, or a prompt file missing. It reads the server
-// configuration only.
+// CheckSarGenerationConfigured refuses (a SarError of kind BadParameterError, code
+// SarCodeAiNotConfigured) when the AI configuration cannot run a SAR generation: no
+// usable provider, no model resolved for one of the two tiers, or a generation prompt
+// missing. It reads the server configuration only.
 func (uc *AiAgentUsecase) CheckSarGenerationConfigured() error {
 	switch uc.config.MainAgentProviderType {
 	case infra.AIAgentProviderTypeOpenAI, infra.AIAgentProviderTypeAIStudio:
 	default:
-		return errSarAiNotConfigured()
+		return sarNotConfigured("AI is not configured on this server: no model provider")
 	}
 	if uc.aiAgentModelConfig == nil ||
 		uc.aiAgentModelConfig.GetModel(models.AiFeatureSarGeneration, models.AiModelTierLight) == "" ||
 		uc.aiAgentModelConfig.GetModel(models.AiFeatureSarGeneration, models.AiModelTierHeavy) == "" {
-		return errSarAiNotConfigured()
+		return sarNotConfigured("AI is not configured on this server: no model for declaration generation")
 	}
 	for _, name := range models.AiAgentOptionalFiles {
 		if !strings.HasPrefix(name, "sar_generation/") {
 			continue
 		}
 		if uc.promptsFS == nil {
-			return errors.Wrap(errSarAiNotConfigured(), "no prompt files")
+			return sarNotConfigured("declaration generation prompts missing")
 		}
 		if _, err := fs.Stat(uc.promptsFS, name); err != nil {
-			return errors.Wrapf(errSarAiNotConfigured(), "prompt file %s missing", name)
+			return sarNotConfigured("declaration generation prompts missing")
 		}
 	}
 	return nil
+}
+
+func sarNotConfigured(message string) error {
+	return models.NewSarError(models.BadParameterError, models.SarCodeAiNotConfigured, message)
 }
 
 var templateFuncMap = template.FuncMap{

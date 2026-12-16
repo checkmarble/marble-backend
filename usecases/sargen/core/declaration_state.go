@@ -80,6 +80,65 @@ type DeclarationState struct {
 	// Resolved). Set by UpdateFields only. AddItem returns the created item path itself,
 	// so it needs no mapping.
 	Resolved map[Path]Path
+	// ContextTruncated: the context-only objects of the declaration stopped
+	// growing because the cap (or the read budget) was reached, so some objects
+	// within reach were left out. Set by UpdateSelection only.
+	ContextTruncated bool
+	// AllowedActions are the state changes the current user may make now (set
+	// by buildState).
+	AllowedActions []models.SarDeclarationAction
+
+	// StructuredContext holds the two-section Analysis + Actions view.
+	StructuredContext *StructuredContextView
+	// ConfidenceRatings are the recorded analyst/validator ratings per section.
+	ConfidenceRatings []models.SarConfidenceRating
+	// RatingSections lists the exported sections of the format that can be rated.
+	RatingSections []models.SarRatingSection
+	// LinkedDocumentsCount is the number of case files linked to this SAR.
+	LinkedDocumentsCount int
+}
+
+// DeclarationDocumentView is one case file on a SAR's Documents tab, combining
+// the case file metadata with its SAR attachment selection and details.
+type DeclarationDocumentView struct {
+	CaseFileId      uuid.UUID
+	FileName        string
+	MimeType        string
+	Size            *int64
+	Source          models.SarDocumentSource
+	SourceLabel     *string
+	CreatedAt       time.Time
+	Selected        bool
+	DeliveryMode    *models.SarDocumentDeliveryMode
+	AttachmentType  *string
+	Label           *string
+	IdentityDetails *models.SarDocumentIdentityDetails
+}
+
+// DocumentsState is returned by GET and PATCH /sar-declarations/:id/documents.
+type DocumentsState struct {
+	Version           int
+	Frozen            bool
+	DeliveryModes     []models.SarDocumentDeliveryMode
+	Constraints       DocumentConstraints
+	Documents         []DeclarationDocumentView
+	ExportInvalidated bool
+}
+
+// DocumentUpdate represents one item in PATCH /sar-declarations/:id/documents.
+// Each *Set flag distinguishes omitted fields (keep stored value) from explicit
+// null/values (replace stored value).
+type DocumentUpdate struct {
+	CaseFileId         uuid.UUID
+	Selected           bool
+	DeliveryModeSet    bool
+	DeliveryMode       *models.SarDocumentDeliveryMode
+	AttachmentTypeSet  bool
+	AttachmentType     *string
+	LabelSet           bool
+	Label              *string
+	IdentityDetailsSet bool
+	IdentityDetails    *models.SarDocumentIdentityDetails
 }
 
 // Candidate is an object the analyst may select.

@@ -374,7 +374,8 @@ func TestDownloadExport_OtherDeclarationExportForbidden(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, blob.ReadCloser)
 
-	other := createFresh(t, uc, f)
+	other, err := uc.CreateDeclaration(f.Ctx, f.SiblingCaseId, tracfinFormatKey)
+	require.NoError(t, err)
 	_, err = uc.DownloadExport(f.Ctx, other.Declaration.Id, expA.Id)
 	require.Error(t, err)
 	require.True(t, isForbiddenOrNotFound(err), "got %v", err)

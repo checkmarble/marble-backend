@@ -199,30 +199,29 @@ func TestStartGeneration_RefusedWithoutAiAccess(t *testing.T) {
 	assert.Empty(t, f.Enqueuer.Calls)
 }
 
-func TestStartGeneration_RefusedWithoutAnalysisOrSelection(t *testing.T) {
-	t.Run("empty analysis", func(t *testing.T) {
-		uc, f := newTestUsecase(t)
-		genSetSettings(f, genCompleteSettings())
-		declId := createFresh(t, uc, f).Declaration.Id
-		genSelect(t, uc, f, declId, "t1")
+// An empty analysis is not a precondition: the Case Agent drafts the narrative.
+func TestStartGeneration_StartsWithoutAnalysis(t *testing.T) {
+	uc, f := newTestUsecase(t)
+	genSetSettings(f, genCompleteSettings())
+	declId := createFresh(t, uc, f).Declaration.Id
+	genSelect(t, uc, f, declId, "t1")
 
-		_, err := uc.StartGeneration(f.Ctx, declId)
-		require.ErrorIs(t, err, models.BadParameterError)
-		assert.Zero(t, f.Gen.JobCreates)
-		assert.Empty(t, f.Enqueuer.Calls)
-	})
+	job, err := uc.StartGeneration(f.Ctx, declId)
+	require.NoError(t, err)
+	assert.Equal(t, models.SarJobKindGenerate, job.Kind)
+	assert.NotEmpty(t, f.Enqueuer.Calls)
+}
 
-	t.Run("empty selection", func(t *testing.T) {
-		uc, f := newTestUsecase(t)
-		genSetSettings(f, genCompleteSettings())
-		declId := createFresh(t, uc, f).Declaration.Id
-		genAnalyse(t, uc, f, declId)
+func TestStartGeneration_RefusedWithoutSelection(t *testing.T) {
+	uc, f := newTestUsecase(t)
+	genSetSettings(f, genCompleteSettings())
+	declId := createFresh(t, uc, f).Declaration.Id
+	genAnalyse(t, uc, f, declId)
 
-		_, err := uc.StartGeneration(f.Ctx, declId)
-		require.ErrorIs(t, err, models.BadParameterError)
-		assert.Zero(t, f.Gen.JobCreates)
-		assert.Empty(t, f.Enqueuer.Calls)
-	})
+	_, err := uc.StartGeneration(f.Ctx, declId)
+	require.ErrorIs(t, err, models.BadParameterError)
+	assert.Zero(t, f.Gen.JobCreates)
+	assert.Empty(t, f.Enqueuer.Calls)
 }
 
 func TestStartGeneration_RefusedWhenOrgSettingsIncomplete(t *testing.T) {

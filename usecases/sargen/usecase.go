@@ -30,14 +30,37 @@ type SarDeclarationRepository interface {
 	// UpdateSarDeclarationDocument returns the new version, or models.ErrSarVersionConflict.
 	UpdateSarDeclarationDocument(ctx context.Context, exec repositories.Executor, id uuid.UUID,
 		expectedVersion int, document []byte, analysis string) (int, error)
+	UpdateSarDeclarationStructuredContext(ctx context.Context, exec repositories.Executor, id uuid.UUID,
+		expectedVersion int, document []byte, analysis string, sc *models.SarStructuredContext) (int, error)
+	BumpSarDeclarationVersion(ctx context.Context, exec repositories.Executor, id uuid.UUID,
+		expectedVersion int) (int, error)
 	GetSarOrgFormatSettings(ctx context.Context, exec repositories.Executor, orgId uuid.UUID,
 		family string) (*models.SarOrgFormatSettings, error)
 	UpsertSarOrgFormatSettings(ctx context.Context, exec repositories.Executor, s models.SarOrgFormatSettings) error
 	CreateSarDeclarationExport(ctx context.Context, exec repositories.Executor, e models.SarDeclarationExport) error
 	GetSarDeclarationExport(ctx context.Context, exec repositories.Executor, id uuid.UUID) (models.SarDeclarationExport, error)
 	ListSarDeclarationExports(ctx context.Context, exec repositories.Executor, declarationId uuid.UUID) ([]models.SarDeclarationExport, error)
+	GetLatestSarDeclarationExportMeta(ctx context.Context, exec repositories.Executor, declarationId uuid.UUID) (*models.SarDeclarationExport, error)
 	GetSarDeclarationExportsSummary(ctx context.Context, exec repositories.Executor,
 		declarationId uuid.UUID) (int, *time.Time, error)
+	// UpdateSarDeclarationStatus saves the life cycle columns of d and records
+	// t; it never changes the version.
+	UpdateSarDeclarationStatus(ctx context.Context, exec repositories.Executor,
+		d models.SarDeclaration, t models.SarDeclarationTransition) error
+	ListSarDeclarationTransitions(ctx context.Context, exec repositories.Executor,
+		declarationId uuid.UUID) ([]models.SarDeclarationTransition, error)
+	ListSarDeclarationDocuments(ctx context.Context, exec repositories.Executor,
+		declarationId uuid.UUID) ([]models.SarDeclarationDocument, error)
+	CountSarDeclarationDocuments(ctx context.Context, exec repositories.Executor,
+		declarationId uuid.UUID) (int, error)
+	UpsertSarDeclarationDocument(ctx context.Context, exec repositories.Executor,
+		doc models.SarDeclarationDocument) error
+	DeleteSarDeclarationDocument(ctx context.Context, exec repositories.Executor,
+		declarationId, caseFileId uuid.UUID) error
+	ListSarConfidenceRatings(ctx context.Context, exec repositories.Executor,
+		declarationId uuid.UUID) ([]models.SarConfidenceRating, error)
+	UpsertSarConfidenceRating(ctx context.Context, exec repositories.Executor,
+		r models.SarConfidenceRating) error
 }
 
 // CaseReader loads a case (not filtered by organization: callers must check).
@@ -73,10 +96,13 @@ type Usecase struct {
 	transactionFactory  executor_factory.TransactionFactory
 	enforceCaseSecurity CaseSecurity
 	repository          SarDeclarationRepository
+	caseEvents          CaseEventWriter
 	caseReader          CaseReader
+	caseFiles           CaseFileReader
 	inboxReader         InboxReader
 	blobRepository      BlobStore
 	selectionRepo       SarSelectionRepository
+	mappingsRepo        SarMappingsRepository
 	decisionReader      DecisionReader
 	caseEntityLister    CaseEntityLister
 	caseEntityObjects   CaseEntityObjectReader
@@ -94,6 +120,9 @@ type Usecase struct {
 	// formatGetter resolves a format key; defaults to formats.Get. Tests inject
 	// deprecated/retired fake formats through it.
 	formatGetter func(core.FormatKey) (core.Format, bool)
+	// requireConfidenceRatings gates send-for-review (and future filing) on
+	// complete section ratings when enabled.
+	requireConfidenceRatings bool
 }
 
 // Deps groups the collaborators of Usecase.
@@ -102,12 +131,16 @@ type Deps struct {
 	TransactionFactory  executor_factory.TransactionFactory
 	EnforceCaseSecurity CaseSecurity
 	Repository          SarDeclarationRepository
-	CaseReader          CaseReader
-	InboxReader         InboxReader
-	BlobRepository      BlobStore
+	// CaseEvents records the sar_declaration_* events on the case.
+	CaseEvents     CaseEventWriter
+	CaseReader     CaseReader
+	CaseFiles      CaseFileReader
+	InboxReader    InboxReader
+	BlobRepository BlobStore
 	// BucketUrl is the case manager bucket (caseManagerBucketUrl).
 	BucketUrl         string
 	SelectionRepo     SarSelectionRepository
+	MappingsRepo      SarMappingsRepository
 	DecisionReader    DecisionReader
 	CaseEntityLister  CaseEntityLister
 	CaseEntityObjects CaseEntityObjectReader
@@ -122,6 +155,9 @@ type Deps struct {
 	JobTimeout time.Duration
 	// Now is the clock (nil -> time.Now).
 	Now func() time.Time
+	// RequireConfidenceRatings gates send-for-review on complete analyst
+	// confidence ratings when true.
+	RequireConfidenceRatings bool
 }
 
 func NewUsecase(d Deps) *Usecase {
@@ -132,26 +168,30 @@ func NewUsecase(d Deps) *Usecase {
 		d.Now = time.Now
 	}
 	return &Usecase{
-		generation:          d.Generation,
-		enqueuer:            d.Enqueuer,
-		aiAccess:            d.AiAccess,
-		jobTimeout:          d.JobTimeout,
-		now:                 d.Now,
-		executorFactory:     d.ExecutorFactory,
-		transactionFactory:  d.TransactionFactory,
-		enforceCaseSecurity: d.EnforceCaseSecurity,
-		repository:          d.Repository,
-		caseReader:          d.CaseReader,
-		inboxReader:         d.InboxReader,
-		blobRepository:      d.BlobRepository,
-		bucketUrl:           d.BucketUrl,
-		selectionRepo:       d.SelectionRepo,
-		decisionReader:      d.DecisionReader,
-		caseEntityLister:    d.CaseEntityLister,
-		caseEntityObjects:   d.CaseEntityObjects,
-		ingestedReader:      d.IngestedReader,
-		dataModelReader:     d.DataModelReader,
-		formatGetter:        formats.Get,
+		generation:               d.Generation,
+		enqueuer:                 d.Enqueuer,
+		aiAccess:                 d.AiAccess,
+		jobTimeout:               d.JobTimeout,
+		now:                      d.Now,
+		executorFactory:          d.ExecutorFactory,
+		transactionFactory:       d.TransactionFactory,
+		enforceCaseSecurity:      d.EnforceCaseSecurity,
+		repository:               d.Repository,
+		caseEvents:               d.CaseEvents,
+		caseReader:               d.CaseReader,
+		caseFiles:                d.CaseFiles,
+		inboxReader:              d.InboxReader,
+		blobRepository:           d.BlobRepository,
+		bucketUrl:                d.BucketUrl,
+		selectionRepo:            d.SelectionRepo,
+		mappingsRepo:             d.MappingsRepo,
+		decisionReader:           d.DecisionReader,
+		caseEntityLister:         d.CaseEntityLister,
+		caseEntityObjects:        d.CaseEntityObjects,
+		ingestedReader:           d.IngestedReader,
+		dataModelReader:          d.DataModelReader,
+		formatGetter:             formats.Get,
+		requireConfidenceRatings: d.RequireConfidenceRatings,
 	}
 }
 
@@ -287,17 +327,47 @@ func (uc *Usecase) buildState(ctx context.Context, exec repositories.Executor, d
 	if err != nil {
 		return core.DeclarationState{}, err
 	}
+	ratings, err := uc.repository.ListSarConfidenceRatings(ctx, exec, d.Id)
+	if err != nil {
+		return core.DeclarationState{}, err
+	}
+	linkedDocsCount, err := uc.repository.CountSarDeclarationDocuments(ctx, exec, d.Id)
+	if err != nil {
+		return core.DeclarationState{}, err
+	}
+	actions := allowedActions(d.Status)
+	if d.Status == models.SarStatusFiled {
+		siblings, err := uc.repository.ListSarDeclarationsByCase(ctx, exec, d.CaseId)
+		if err != nil {
+			return core.DeclarationState{}, err
+		}
+		hasCurrent := false
+		for _, s := range siblings {
+			if s.Status.IsCurrent() {
+				hasCurrent = true
+				break
+			}
+		}
+		if !hasCurrent {
+			actions = append(actions, models.SarActionDraftComplement)
+		}
+	}
 	return core.DeclarationState{
-		Declaration:     d,
-		Format:          format,
-		Doc:             doc,
-		Issues:          issues,
-		Todo:            withComputedNotes(todo, format, doc),
-		ExportsCount:    count,
-		LastExportAt:    last,
-		ActiveJobId:     activeJobId,
-		SelectionFrozen: frozen,
-		Generation:      uc.lastGeneration(jobs, now),
+		Declaration:          d,
+		Format:               format,
+		Doc:                  doc,
+		Issues:               issues,
+		Todo:                 withComputedNotes(todo, format, doc),
+		ExportsCount:         count,
+		LastExportAt:         last,
+		ActiveJobId:          activeJobId,
+		SelectionFrozen:      frozen,
+		Generation:           uc.lastGeneration(jobs, now),
+		AllowedActions:       actions,
+		StructuredContext:    core.BuildStructuredContextView(d, doc, format.Spec()),
+		ConfidenceRatings:    ratings,
+		RatingSections:       core.RatingSections(format.Spec()),
+		LinkedDocumentsCount: linkedDocsCount,
 	}, nil
 }
 
@@ -305,6 +375,14 @@ func (uc *Usecase) buildState(ctx context.Context, exec repositories.Executor, d
 // status other than active -> BadParameterError, sar_format_not_active), creates the empty document, applies Spec.Defaults (OriginComputed; the marker `{case_id}`
 // is replaced by the case id), then the org settings (OriginOrgSetting).
 func (uc *Usecase) CreateDeclaration(ctx context.Context, caseId uuid.UUID, formatKey string) (core.DeclarationState, error) {
+	return uc.CreateDeclarationWithComplement(ctx, caseId, formatKey, nil)
+}
+
+// CreateDeclarationWithComplement creates a new Pending declaration, optionally
+// pre-filled as a complement of an existing Filed SAR on the same case.
+func (uc *Usecase) CreateDeclarationWithComplement(
+	ctx context.Context, caseId uuid.UUID, formatKey string, complementOf *uuid.UUID,
+) (core.DeclarationState, error) {
 	orgId, err := credsOrg(ctx)
 	if err != nil {
 		return core.DeclarationState{}, err
@@ -380,15 +458,147 @@ func (uc *Usecase) CreateDeclaration(ctx context.Context, caseId uuid.UUID, form
 		Document:       raw,
 		Version:        1,
 		CreatedBy:      actorId(ctx),
+		Status:         models.SarStatusPending,
 	}
 	// Create and read back in one transaction: a failed read-back rolls the
 	// creation back, so a retry of the caller never makes a second declaration.
 	var state core.DeclarationState
 	err = uc.transactionFactory.Transaction(ctx, func(tx repositories.Transaction) error {
-		if err := uc.repository.CreateSarDeclaration(ctx, tx, d); err != nil {
+		decl := d
+		var source *models.SarDeclaration
+		if complementOf != nil {
+			src, err := uc.repository.GetSarDeclaration(ctx, tx, *complementOf)
+			if err != nil {
+				return err
+			}
+			if src.OrganizationId != orgId {
+				return models.NewSarError(models.ForbiddenError, models.SarCodeForbidden, "this declaration does not belong to your organization")
+			}
+			if src.CaseId != caseId {
+				return models.NewSarError(models.BadParameterError, models.SarCodeInvalidRequest, "the source SAR does not belong to this case")
+			}
+			if src.Status != models.SarStatusFiled {
+				return models.NewSarErrorf(models.ConflictError, models.SarCodeTransitionNotAllowed,
+					"only a filed SAR can be complemented (current status: %s)", statusLabel(src.Status))
+			}
+			source = &src
+		}
+
+		// One current SAR per case (backed by a unique index for concurrent
+		// creations): a new one waits until the current one is filed or cancelled.
+		existing, err := uc.repository.ListSarDeclarationsByCase(ctx, tx, caseId)
+		if err != nil {
 			return err
 		}
-		created, err := uc.repository.GetSarDeclaration(ctx, tx, d.Id)
+		for _, e := range existing {
+			if e.Status.IsCurrent() {
+				return models.ErrSarCurrentExists
+			}
+		}
+
+		if source != nil {
+			srcId := source.Id
+			decl.ComplementOf = &srcId
+			decl.Analysis = source.Analysis
+
+			srcDoc, err := decodeDocument(source.Document)
+			if err != nil {
+				return err
+			}
+			var srcSpec *core.Spec
+			if srcFormat, fmtErr := uc.formatOf(*source); fmtErr == nil {
+				srcSpec = srcFormat.Spec()
+			}
+			effectiveSC := core.EffectiveStructuredContext(*source, srcDoc, srcSpec)
+			if source.StructuredContext != nil || strings.TrimSpace(effectiveSC.Analysis.Text) != "" ||
+				strings.TrimSpace(effectiveSC.Actions.Text) != "" {
+				scCopy := effectiveSC
+				decl.StructuredContext = &scCopy
+			}
+
+			if source.FormatKey == key.String() && len(source.Document) > 0 {
+				decl.Document = append([]byte(nil), source.Document...)
+			} else if decl.StructuredContext != nil {
+				// Complementing onto a different format version starts from fresh
+				// defaults/org settings; compose the copied StructuredContext into
+				// the new format's analyst leaf so document and UI stay in sync.
+				newDoc, err := decodeDocument(decl.Document)
+				if err != nil {
+					return err
+				}
+				composed := core.ComposeStructuredContext(decl.StructuredContext.Analysis.Text, decl.StructuredContext.Actions.Text)
+				if composed != "" {
+					if err := applyComposedContextToDocument(spec, newDoc, *decl.StructuredContext, composed); err != nil {
+						return err
+					}
+					updatedRaw, err := json.Marshal(newDoc)
+					if err != nil {
+						return errors.Wrap(err, "cannot encode declaration document")
+					}
+					decl.Document = updatedRaw
+				}
+			}
+
+			// Snapshot the receipt reference from the source SAR's file transition
+			// note (until the filing switch adds a dedicated receipt_reference column).
+			ts, err := uc.repository.ListSarDeclarationTransitions(ctx, tx, source.Id)
+			if err != nil {
+				return err
+			}
+			for i := len(ts) - 1; i >= 0; i-- {
+				if ts[i].Action == models.SarActionFile && strings.TrimSpace(ts[i].Note) != "" {
+					ref := strings.TrimSpace(ts[i].Note)
+					decl.ComplementOfReceiptReference = &ref
+					break
+				}
+			}
+		}
+
+		if err := uc.repository.CreateSarDeclaration(ctx, tx, decl); err != nil {
+			return err
+		}
+		if source != nil {
+			if uc.selectionRepo != nil {
+				srcSelection, err := uc.selectionRepo.ListSarSelection(ctx, tx, source.Id)
+				if err != nil {
+					return err
+				}
+				if len(srcSelection) > 0 {
+					copied := make([]models.SarSelectedObject, 0, len(srcSelection))
+					for _, obj := range srcSelection {
+						obj.Id = pure_utils.NewId()
+						obj.DeclarationId = decl.Id
+						copied = append(copied, obj)
+					}
+					if err := uc.selectionRepo.AddSarSelection(ctx, tx, copied); err != nil {
+						return err
+					}
+				}
+				srcExclusions, err := uc.selectionRepo.ListSarSelectionExclusions(ctx, tx, source.Id)
+				if err != nil {
+					return err
+				}
+				if len(srcExclusions) > 0 {
+					if err := uc.selectionRepo.AddSarSelectionExclusions(ctx, tx, decl.Id, srcExclusions); err != nil {
+						return err
+					}
+				}
+			}
+			srcDocs, err := uc.repository.ListSarDeclarationDocuments(ctx, tx, source.Id)
+			if err != nil {
+				return err
+			}
+			for _, docRow := range srcDocs {
+				docRow.DeclarationId = decl.Id
+				if err := uc.repository.UpsertSarDeclarationDocument(ctx, tx, docRow); err != nil {
+					return err
+				}
+			}
+		}
+		if err := uc.recordCaseEvent(ctx, tx, decl, models.SarDeclarationCreated, decl.FormatKey); err != nil {
+			return err
+		}
+		created, err := uc.repository.GetSarDeclaration(ctx, tx, decl.Id)
 		if err != nil {
 			return err
 		}
@@ -438,14 +648,20 @@ func (uc *Usecase) ListDeclarations(ctx context.Context, caseId uuid.UUID) ([]mo
 // once the row is saved, or left as is when nothing changed (closing the
 // questions a value answers, for example).
 type declarationEdit struct {
-	Format    core.Format
-	Doc       *core.Document
-	Analysis  string
-	AfterSave func(tx repositories.Transaction) error
+	Format            core.Format
+	Doc               *core.Document
+	Analysis          string
+	StructuredContext *models.SarStructuredContext
+	// NarrativeDraft and NarrativeDraftedAt are the stored draft of the Case
+	// Agent (read-only here).
+	NarrativeDraft     string
+	NarrativeDraftedAt *time.Time
+	AfterSave          func(tx repositories.Transaction) error
 }
 
 // editDeclaration loads the declaration, checks access, locks the row, refuses
-// the edit while a generation job is active (ErrGenerationInProgress, checked
+// the edit of a SAR that is not Pending (sar_locked), refuses it while a
+// generation job is active (ErrGenerationInProgress, checked
 // under the row lock) and checks the version (a stale one returns
 // models.ErrSarVersionConflict), then lets fn change the document and/or the
 // texts. fn returns an error to abort: nothing is written. A change is saved
@@ -469,6 +685,9 @@ func (uc *Usecase) editDeclaration(ctx context.Context, id uuid.UUID, version in
 		if err := uc.checkDeclarationAccess(ctx, tx, d); err != nil {
 			return err
 		}
+		if err := requirePending(d); err != nil {
+			return err
+		}
 		if err := uc.requireNoActiveJob(ctx, tx, id); err != nil {
 			return err
 		}
@@ -488,7 +707,23 @@ func (uc *Usecase) editDeclaration(ctx context.Context, id uuid.UUID, version in
 			return errors.Wrap(err, "cannot encode declaration document")
 		}
 		raised := documentQuestions(format, doc)
-		e := declarationEdit{Format: format, Doc: doc, Analysis: d.Analysis}
+		var beforeSC []byte
+		if d.StructuredContext != nil {
+			beforeSC, err = json.Marshal(d.StructuredContext)
+			if err != nil {
+				return errors.Wrap(err, "cannot encode structured context")
+			}
+		}
+		var scCopy *models.SarStructuredContext
+		if d.StructuredContext != nil {
+			c := *d.StructuredContext
+			scCopy = &c
+		}
+		e := declarationEdit{
+			Format: format, Doc: doc, Analysis: d.Analysis,
+			StructuredContext: scCopy, NarrativeDraft: d.NarrativeDraft,
+			NarrativeDraftedAt: d.NarrativeDraftedAt,
+		}
 		if err := fn(&e); err != nil {
 			return err
 		}
@@ -496,14 +731,28 @@ func (uc *Usecase) editDeclaration(ctx context.Context, id uuid.UUID, version in
 		if err != nil {
 			return errors.Wrap(err, "cannot encode declaration document")
 		}
-		if !bytes.Equal(raw, before) || e.Analysis != d.Analysis {
+		var afterSC []byte
+		if e.StructuredContext != nil {
+			afterSC, err = json.Marshal(e.StructuredContext)
+			if err != nil {
+				return errors.Wrap(err, "cannot encode structured context")
+			}
+		}
+		scChanged := !bytes.Equal(afterSC, beforeSC)
+		if !bytes.Equal(raw, before) || e.Analysis != d.Analysis || scChanged {
 			// Something changed (otherwise no write and no version bump: a bump
 			// would make a colleague's next write fail with a version conflict).
-			newVersion, err := uc.repository.UpdateSarDeclarationDocument(ctx, tx, id, version, raw, e.Analysis)
+			var newVersion int
+			if scChanged {
+				newVersion, err = uc.repository.UpdateSarDeclarationStructuredContext(
+					ctx, tx, id, version, raw, e.Analysis, e.StructuredContext)
+			} else {
+				newVersion, err = uc.repository.UpdateSarDeclarationDocument(ctx, tx, id, version, raw, e.Analysis)
+			}
 			if err != nil {
 				return err
 			}
-			d.Document, d.Analysis, d.Version = raw, e.Analysis, newVersion
+			d.Document, d.Analysis, d.StructuredContext, d.Version = raw, e.Analysis, e.StructuredContext, newVersion
 		}
 		if e.AfterSave != nil {
 			if err := e.AfterSave(tx); err != nil {
@@ -655,7 +904,7 @@ func (uc *Usecase) AddItem(ctx context.Context, id uuid.UUID, version int, conta
 		if n == nil || !n.IsRepeatable() {
 			return models.NewSarErrorf(models.BadParameterError, models.SarCodeInvalidRequest, "%s is not a list", container)
 		}
-		if onlyComputed(n) {
+		if n.OnlyComputed() {
 			return models.NewSarErrorf(models.BadParameterError, models.SarCodeInvalidRequest,
 				"%s is computed: items cannot be added by hand", container)
 		}
@@ -696,7 +945,7 @@ func (uc *Usecase) RemoveItem(ctx context.Context, id uuid.UUID, version int, it
 		if n == nil || !n.IsRepeatable() {
 			return models.NewSarErrorf(models.BadParameterError, models.SarCodeInvalidRequest, "%s is not a list item", item)
 		}
-		if onlyComputed(n) {
+		if n.OnlyComputed() {
 			return models.NewSarErrorf(models.BadParameterError, models.SarCodeInvalidRequest,
 				"%s is computed: items cannot be removed by hand", item)
 		}
@@ -716,32 +965,7 @@ func (uc *Usecase) MarkReviewed(ctx context.Context, id uuid.UUID, version int, 
 	})
 }
 
-// analystLeaf returns the path of the single non-repeatable field of the spec
-// whose nature is NatureAnalyst, "" if there is none, an error if several.
-func analystLeaf(spec *core.Spec) (core.Path, error) {
-	var found []string
-	var walk func(n *core.Node)
-	walk = func(n *core.Node) {
-		if n == nil {
-			return
-		}
-		if n.Kind == core.NodeField && n.EffectiveNature() == core.NatureAnalyst && !strings.Contains(n.Template, "[]") {
-			found = append(found, n.Template)
-		}
-		for _, c := range n.Children {
-			walk(c)
-		}
-	}
-	walk(spec.Root)
-	switch len(found) {
-	case 0:
-		return "", nil
-	case 1:
-		return core.Path(found[0]), nil
-	default:
-		return "", errors.Newf("the format declares several analysis fields: %s", strings.Join(found, ", "))
-	}
-}
+func analystLeaf(spec *core.Spec) (core.Path, error) { return spec.AnalystLeaf() }
 
 // keyedAncestors lists every keyed item prefix of a path, outermost first:
 // `a[x].b[y].c` -> `a[x]`, `a[x].b[y]`.
@@ -758,29 +982,6 @@ func keyedAncestors(p core.Path) []core.Path {
 		out = out[:len(out)-1]
 	}
 	return out
-}
-
-// onlyComputed reports whether every value field under n is NatureComputed
-// (such items, e.g. operation lines, are derived by the backend).
-func onlyComputed(n *core.Node) bool {
-	found := false
-	var walk func(x *core.Node) bool
-	walk = func(x *core.Node) bool {
-		if x.Kind == core.NodeField {
-			if x.ExportID {
-				return true
-			}
-			found = true
-			return x.EffectiveNature() == core.NatureComputed
-		}
-		for _, c := range x.Children {
-			if !walk(c) {
-				return false
-			}
-		}
-		return true
-	}
-	return walk(n) && found
 }
 
 // ListExports returns the exports of a declaration, newest first. The stored

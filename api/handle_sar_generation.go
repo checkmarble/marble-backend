@@ -130,19 +130,30 @@ func handleListSarFormats(_ usecases.Usecases) gin.HandlerFunc {
 	}
 }
 
+func sarFormatParam(c *gin.Context) (core.Format, bool) {
+	key, err := core.ParseFormatKey(c.Param("format_key"))
+	if err == nil {
+		if f, ok := formats.Get(key); ok {
+			return f, true
+		}
+	}
+	presentSarError(c, models.NewSarError(models.NotFoundError, models.SarCodeUnknownFormat, "unknown format"))
+	return nil, false
+}
+
 func handleGetSarFormatSpec(_ usecases.Usecases) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		key, err := core.ParseFormatKey(c.Param("format_key"))
-		var f core.Format
-		ok := false
-		if err == nil {
-			f, ok = formats.Get(key)
+		if f, ok := sarFormatParam(c); ok {
+			c.JSON(http.StatusOK, dto.AdaptSarSpecDto(f))
 		}
-		if !ok {
-			presentSarError(c, models.NewSarError(models.NotFoundError, models.SarCodeUnknownFormat, "unknown format"))
-			return
+	}
+}
+
+func handleGetSarFormatSchema(_ usecases.Usecases) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if f, ok := sarFormatParam(c); ok {
+			c.JSON(http.StatusOK, core.BuildSchema(f.Spec()))
 		}
-		c.JSON(http.StatusOK, dto.AdaptSarSpecDto(f))
 	}
 }
 
@@ -188,7 +199,8 @@ func handleCreateSarDeclaration(uc usecases.Usecases) gin.HandlerFunc {
 		if !sarBindJSON(c, &in) {
 			return
 		}
-		st, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().CreateDeclaration(c.Request.Context(), caseId, in.FormatKey)
+		st, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().CreateDeclarationWithComplement(
+			c.Request.Context(), caseId, in.FormatKey, in.ComplementOf)
 		sarState(c, http.StatusCreated, st, err)
 	}
 }
@@ -417,6 +429,40 @@ func handleUpdateSarSelection(uc usecases.Usecases) gin.HandlerFunc {
 	}
 }
 
+func handleGetSarDataModelMappings(uc usecases.Usecases) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		tables, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().GetDataModelMappings(c.Request.Context())
+		if presentSarError(c, err) {
+			return
+		}
+		c.JSON(http.StatusOK, dto.AdaptSarMappingsDto(tables))
+	}
+}
+
+func handlePutSarDataModelMappings(uc usecases.Usecases) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var body dto.SarMappingsDto
+		if !sarBindJSON(c, &body) {
+			return
+		}
+		tables, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().PutDataModelMappings(c.Request.Context(), dto.AdaptSarMappingsInput(body))
+		if presentSarError(c, err) {
+			return
+		}
+		c.JSON(http.StatusOK, dto.AdaptSarMappingsDto(tables))
+	}
+}
+
+func handleDeleteSarDataModelMapping(uc usecases.Usecases) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		tables, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().DeleteDataModelMapping(c.Request.Context(), c.Param("table"))
+		if presentSarError(c, err) {
+			return
+		}
+		c.JSON(http.StatusOK, dto.AdaptSarMappingsDto(tables))
+	}
+}
+
 func sarJob(c *gin.Context, j models.SarGenerationJob, err error) {
 	if presentSarError(c, err) {
 		return
@@ -538,5 +584,170 @@ func handleDismissSarQuestion(uc usecases.Usecases) gin.HandlerFunc {
 			return
 		}
 		c.Status(http.StatusNoContent)
+	}
+}
+
+func handleSarTransition(c *gin.Context, uc usecases.Usecases, id uuid.UUID, version int,
+	action models.SarDeclarationAction, note string,
+) {
+	st, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().Transition(
+		c.Request.Context(), id, version, action, note)
+	sarState(c, http.StatusOK, st, err)
+}
+
+func handleSendSarForReview(uc usecases.Usecases) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, ok := sarUuidParam(c, "id")
+		if !ok {
+			return
+		}
+		var in dto.SarSendForReviewInput
+		if !sarBindJSON(c, &in) {
+			return
+		}
+		handleSarTransition(c, uc, id, in.Version, models.SarActionSendForReview, in.Note)
+	}
+}
+
+func handleRecallSar(uc usecases.Usecases) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, ok := sarUuidParam(c, "id")
+		if !ok {
+			return
+		}
+		var in dto.SarVersionInput
+		if !sarBindJSON(c, &in) {
+			return
+		}
+		handleSarTransition(c, uc, id, in.Version, models.SarActionRecall, "")
+	}
+}
+
+func handleSendSarBack(uc usecases.Usecases) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, ok := sarUuidParam(c, "id")
+		if !ok {
+			return
+		}
+		var in dto.SarSendBackInput
+		if !sarBindJSON(c, &in) {
+			return
+		}
+		handleSarTransition(c, uc, id, in.Version, models.SarActionSendBack, in.Comment)
+	}
+}
+
+func handleCancelSar(uc usecases.Usecases) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, ok := sarUuidParam(c, "id")
+		if !ok {
+			return
+		}
+		var in dto.SarCancelInput
+		if !sarBindJSON(c, &in) {
+			return
+		}
+		handleSarTransition(c, uc, id, in.Version, models.SarActionCancel, in.Reason)
+	}
+}
+
+func handleListSarTransitions(uc usecases.Usecases) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, ok := sarUuidParam(c, "id")
+		if !ok {
+			return
+		}
+		ts, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().ListTransitions(c.Request.Context(), id)
+		if presentSarError(c, err) {
+			return
+		}
+		c.JSON(http.StatusOK, pure_utils.Map(ts, dto.AdaptSarTransitionDto))
+	}
+}
+
+func handleGetSarExportSnapshot(uc usecases.Usecases) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, ok := sarUuidParam(c, "id")
+		if !ok {
+			return
+		}
+		exportId, ok := sarUuidParam(c, "export_id")
+		if !ok {
+			return
+		}
+		s, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().GetExportSnapshot(c.Request.Context(), id, exportId)
+		if presentSarError(c, err) {
+			return
+		}
+		c.JSON(http.StatusOK, dto.AdaptSarExportSnapshotDto(s.Export, s.FormatKey, s.Doc))
+	}
+}
+
+func handleListSarDocuments(uc usecases.Usecases) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, ok := sarUuidParam(c, "id")
+		if !ok {
+			return
+		}
+		docs, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().ListDocuments(c.Request.Context(), id)
+		if presentSarError(c, err) {
+			return
+		}
+		c.JSON(http.StatusOK, dto.AdaptSarDocumentsResponseDto(docs))
+	}
+}
+
+func handleUpdateSarDocuments(uc usecases.Usecases) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, ok := sarUuidParam(c, "id")
+		if !ok {
+			return
+		}
+		var in dto.SarUpdateDocumentsInput
+		if !sarBindJSON(c, &in) {
+			return
+		}
+		st, docs, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().UpdateDocuments(
+			c.Request.Context(), id, in.Version, dto.AdaptSarDocumentUpdates(in.Updates))
+		if presentSarError(c, err) {
+			return
+		}
+		c.JSON(http.StatusOK, dto.SarUpdateDocumentsResponseDto{
+			Sar:       dto.AdaptSarDeclarationDto(st),
+			Documents: dto.AdaptSarDocumentsResponseDto(docs),
+		})
+	}
+}
+
+func handleUpdateSarStructuredContext(uc usecases.Usecases) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, ok := sarUuidParam(c, "id")
+		if !ok {
+			return
+		}
+		var in dto.SarUpdateStructuredContextInput
+		if !sarBindJSON(c, &in) {
+			return
+		}
+		st, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().UpdateStructuredContext(
+			c.Request.Context(), id, in.Version, models.SarStructuredContextSectionKey(in.Section), in.Text, in.Accept)
+		sarState(c, http.StatusOK, st, err)
+	}
+}
+
+func handlePutSarConfidenceRating(uc usecases.Usecases) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, ok := sarUuidParam(c, "id")
+		if !ok {
+			return
+		}
+		sectionKey := c.Param("section_key")
+		var in dto.SarPutConfidenceRatingInput
+		if !sarBindJSON(c, &in) {
+			return
+		}
+		st, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().PutConfidenceRating(
+			c.Request.Context(), id, sectionKey, models.SarConfidenceLevel(in.Rating), in.Note)
+		sarState(c, http.StatusOK, st, err)
 	}
 }

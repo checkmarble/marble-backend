@@ -81,7 +81,8 @@ type StructuredContext struct {
 	// cited field exists. Nil: not known, the check is skipped.
 	Snapshots map[ObjectRef]map[string]any
 	// AutoAdded holds the selected objects the server added on its own as
-	// direct parents of the analyst's choices. They are context: readable and
+	// context of the analyst's choices (up to three links away, in both
+	// directions; the API calls them context-only). They are context: readable and
 	// citable like any selected object, but a format must not declare an entity
 	// from one alone (it asks the analyst instead). Nil: none.
 	AutoAdded map[ObjectRef]bool
@@ -106,10 +107,12 @@ func (sc StructuredContext) CanCarryEntity(ref ObjectRef) bool {
 	return false
 }
 
-// ChoicesBehind returns the analyst choices an auto-added object is a direct parent
-// of (it was added for one of them, others may lead to it too). Auto-added objects
-// never bring their own parents, so there is no longer chain. None when ref is not
-// auto-added, or when no object chosen by the analyst and still selected leads to it.
+// ChoicesBehind returns the analyst choices an auto-added object is a direct
+// neighbour of: its reached-from, and the selected objects holding a belongs-to
+// link to it (it was added for one of them, others may lead to it too). Only an
+// object reached straight from an analyst choice qualifies, one reached through
+// another auto-added object is further away. None when ref is not auto-added,
+// or when no object chosen by the analyst and still selected leads to it.
 func (sc StructuredContext) ChoicesBehind(ref ObjectRef) []ObjectRef {
 	if !sc.IsAutoAdded(ref) {
 		return nil
@@ -163,6 +166,33 @@ type StructuredCleaner interface {
 // list until reviewed). Formats without it ask for none.
 type ConfirmComputer interface {
 	ConfirmComputed() []Path
+}
+
+// DocumentConstraints describes the attachment limits and rules a format
+// accepts on a SAR declaration.
+type DocumentConstraints struct {
+	DeliveryModes     []models.SarDocumentDeliveryMode
+	MaxCount          *int
+	MaxFileSizeBytes  *int64
+	MaxTotalSizeBytes *int64
+	AllowedMimeTypes  []string
+	LabelMaxLength    *int
+	TypeCodeList      *SchemaCodeList
+	IdentityTypeCodes []string
+}
+
+// DocumentConstrainer is an optional capability of a Format: the attachment
+// delivery modes, limits and type code list the regulator accepts.
+type DocumentConstrainer interface {
+	DocumentConstraints() DocumentConstraints
+}
+
+// ComplementExporter is an optional capability of a Format indicating whether
+// its XML export supports complementary declarations (e.g. TRACFIN
+// context.general.complement). Formats that do not implement it or return false
+// refuse exporting a complement SAR as an initial declaration.
+type ComplementExporter interface {
+	SupportsComplementExport() bool
 }
 
 // Envelope of client data given to a model: the type tag and the warning that
