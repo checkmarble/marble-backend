@@ -99,6 +99,20 @@ func linkedObjects(sc scope, dm models.DataModel, ref core.ObjectRef) []models.S
 					}
 				}
 			}
+		}
+	}
+	return append(out, childObjects(sc, dm, ref)...)
+}
+
+// childObjects returns the selected objects that hold a belongs-to link to ref.
+func childObjects(sc scope, dm models.DataModel, ref core.ObjectRef) []models.SarSelectedObject {
+	src, ok := sc.get(ref.Table, ref.ObjectID)
+	if !ok {
+		return nil
+	}
+	var out []models.SarSelectedObject
+	for _, table := range dm.Tables {
+		for _, link := range table.LinksToSingle {
 			if link.ParentTableName == src.TableName {
 				value, has := valueString(src.Snapshot[link.ParentFieldName])
 				if link.ParentFieldName == "object_id" {
@@ -138,13 +152,18 @@ func StructuredContextFor(selection []models.SarSelectedObject, dm models.DataMo
 			auto[refs[i]] = true
 		}
 	}
-	return core.StructuredContext{Selection: refs, Snapshots: snapshots, AutoAdded: auto, ReachedFrom: reachedFrom, Semantics: semantics, LinkedObjects: func(ref core.ObjectRef) []core.ObjectRef {
+	refsOf := func(objs []models.SarSelectedObject) []core.ObjectRef {
 		var out []core.ObjectRef
-		for _, o := range linkedObjects(sc, dm, ref) {
+		for _, o := range objs {
 			out = append(out, core.ObjectRef{Table: o.TableName, ObjectID: o.ObjectId})
 		}
 		return out
-	}}
+	}
+	return core.StructuredContext{
+		Selection: refs, Snapshots: snapshots, AutoAdded: auto, ReachedFrom: reachedFrom, Semantics: semantics,
+		LinkedObjects: func(ref core.ObjectRef) []core.ObjectRef { return refsOf(linkedObjects(sc, dm, ref)) },
+		ChildrenOf:    func(ref core.ObjectRef) []core.ObjectRef { return refsOf(childObjects(sc, dm, ref)) },
+	}
 }
 
 // analystText is what the analyst wrote: the analysis and the additional

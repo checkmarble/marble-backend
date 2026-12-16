@@ -83,3 +83,28 @@ func TestApplyPlacement_SameObjectsUnderTwoOwnersStayTwoReferences(t *testing.T)
 	assert.Len(t, doc.ItemKeys("personnes.pp[pp-1].referencesFinancieres.referenceFinanciereIban"), 1)
 	assert.Len(t, doc.ItemKeys("personnes.pp[pp-2].referencesFinancieres.referenceFinanciereIban"), 1)
 }
+
+// An object listed twice does not make another list the same one, whatever the order.
+func TestApplyPlacement_AnObjectListedTwiceHidesNoOther(t *testing.T) {
+	repeated := `{"kind":"pp","objects":[{"table":"clients","object_id":"A"},{"table":"clients","object_id":"A"}]}`
+	both := `{"kind":"pp","objects":[{"table":"clients","object_id":"A"},{"table":"clients","object_id":"B"}]}`
+	for _, persons := range []string{repeated + "," + both, both + "," + repeated} {
+		doc := core.NewDocument()
+		raw := json.RawMessage(`{"persons":[` + persons + `],"financial_refs":[],"transactions":[]}`)
+		require.NoError(t, planFormat(t).ApplyStructured(stepPlacement, doc, raw, core.StructuredContext{}))
+		assert.Len(t, doc.ItemKeys("personnes.pp"), 2)
+	}
+}
+
+// A list the model forgot is not an empty list: nothing would say that the
+// transactions are missing, and the generation cannot be run again.
+func TestApplyPlacement_AMissingListIsRefused(t *testing.T) {
+	for raw, ok := range map[string]bool{
+		`{"persons":[],"financial_refs":[],"transactions":[]}`:   true,
+		`{"persons":[],"financial_refs":[]}`:                     false,
+		`{"persons":[],"financial_refs":[],"transactions":null}`: false,
+	} {
+		err := planFormat(t).ApplyStructured(stepPlacement, core.NewDocument(), json.RawMessage(raw), core.StructuredContext{})
+		assert.Equal(t, ok, err == nil, "%s: %v", raw, err)
+	}
+}

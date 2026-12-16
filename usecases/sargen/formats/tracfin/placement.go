@@ -1,7 +1,6 @@
 package tracfin
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -139,8 +138,17 @@ const maxContextPersons = 5
 //     data links one of them to an object of one of its owners; otherwise it is
 //     dropped and the analyst is asked.
 func (f *format) parsePlacement(raw json.RawMessage, sc core.StructuredContext) (out placementOutput, dropped []droppedRef, left placementLeftOut, err error) {
-	if err := json.NewDecoder(bytes.NewReader(raw)).Decode(&out); err != nil {
+	if err := json.Unmarshal(raw, &out); err != nil {
 		return out, nil, left, errors.Wrap(err, "unreadable placement output")
+	}
+	// A list the model forgot is refused: read as empty, the declaration would
+	// silently miss what it should hold.
+	for name, missing := range map[string]bool{
+		"persons": out.Persons == nil, "financial_refs": out.FinancialRefs == nil, "transactions": out.Transactions == nil,
+	} {
+		if missing {
+			return out, nil, left, errors.Newf("placement output without the list %q (an empty list when there is nothing to place)", name)
+		}
 	}
 	refKinds := f.referenceKinds()
 	for i, p := range out.Persons {
@@ -307,8 +315,7 @@ func directlyInvolved(objs []core.ObjectRef, usedAsReference, declared map[core.
 		if usedAsReference[o] || !sc.CanCarryEntity(o) {
 			return false
 		}
-		choice, ok := sc.ChoiceBehind(o)
-		return ok && declared[choice]
+		return slices.ContainsFunc(sc.ChoicesBehind(o), func(choice core.ObjectRef) bool { return declared[choice] })
 	})
 }
 
@@ -327,15 +334,20 @@ func (f *format) referenceAttached(objs []core.ObjectRef, owners []struct {
 		return true
 	}
 	for _, ow := range owners {
-		for _, po := range persons[*ow.PersonIndex].Objects {
-			for _, o := range objs {
-				if slices.Contains(sc.Linked(o), po) || slices.Contains(sc.Linked(po), o) {
-					return true
-				}
-			}
+		if dataLink(objs, persons[*ow.PersonIndex].Objects, sc) {
+			return true
 		}
 	}
 	return false
+}
+
+// dataLink tells whether the data link one object of a to one of b.
+func dataLink(a, b []core.ObjectRef, sc core.StructuredContext) bool {
+	return slices.ContainsFunc(a, func(o core.ObjectRef) bool {
+		return slices.ContainsFunc(b, func(p core.ObjectRef) bool {
+			return slices.Contains(sc.Linked(o), p) || slices.Contains(sc.Linked(p), o)
+		})
+	})
 }
 
 // droppedRef is a financial reference left out (wholly: no valid owner, or
@@ -355,7 +367,7 @@ func (f *format) StructuredQuestions(kind core.TaskKind, raw json.RawMessage, ap
 	if kind != StepPlacement {
 		return nil
 	}
-	_, dropped, left, err := f.parsePlacement(raw, sc)
+	placed, dropped, left, err := f.parsePlacement(raw, sc)
 	if err != nil {
 		return nil
 	}
@@ -386,8 +398,67 @@ func (f *format) StructuredQuestions(kind core.TaskKind, raw json.RawMessage, ap
 			out = append(out, core.QuestionDraft{Text: fmt.Sprintf("financial reference: %d undeclared holder(s) ignored: %s", d.lostOwners, list)})
 		}
 	}
+	out = append(out, holderQuestions(placed, applied, sc, names)...)
 	out = append(out, f.contextPersonQuestions(left.contextPersons, applied, names)...)
 	out = append(out, f.mixedUseQuestions(raw, applied)...)
+	return out
+}
+
+// holderQuestions asks the analyst to check each holder of a financial reference
+// that the data do not link to it while they link another one: many data models
+// record a single holder, so a joint holder is kept, not dropped, but nothing in the
+// data supports it. Not blocking. The options keep the reference under that person
+// (nothing is written) or remove it there.
+func holderQuestions(placed placementOutput, applied *core.Document, sc core.StructuredContext, names func([]core.ObjectRef) string) []core.QuestionDraft {
+	if applied == nil {
+		return nil
+	}
+	// find returns the item of a container that stands for these objects.
+	find := func(container core.Path, objs []core.ObjectRef) (core.Path, bool) {
+		for _, k := range applied.ItemKeys(container) {
+			if item := container.Key(k); sameObjects(applied.ItemSources(item), objs) {
+				return item, true
+			}
+		}
+		return "", false
+	}
+	var out []core.QuestionDraft
+	asked := map[core.Path]bool{}
+	for _, r := range placed.FinancialRefs {
+		var linked, unlinked []int
+		for _, o := range r.Owners {
+			if dataLink(r.Objects, placed.Persons[*o.PersonIndex].Objects, sc) {
+				linked = append(linked, *o.PersonIndex)
+			} else {
+				unlinked = append(unlinked, *o.PersonIndex)
+			}
+		}
+		if len(linked) == 0 {
+			continue
+		}
+		for _, i := range unlinked {
+			p := placed.Persons[i]
+			person, ok := find(core.Path("personnes."+p.Kind), p.Objects)
+			if !ok {
+				continue
+			}
+			item, ok := find(person.Child("referencesFinancieres").Child(referenceContainerPrefix+r.RefKind), r.Objects)
+			if !ok || asked[item] {
+				continue
+			}
+			asked[item] = true
+			who, ref := names(p.Objects), names(r.Objects)
+			out = append(out, core.QuestionDraft{
+				Paths: []core.Path{item},
+				Text: fmt.Sprintf("The data link the financial reference %s to %s, not to %s, declared as a holder too. Is %s a holder of it?",
+					ref, names(placed.Persons[linked[0]].Objects), who, who),
+				Options: []core.QuestionOption{
+					{Label: "Keep " + who + " as a holder"},
+					{Label: "Remove it from " + who, RemoveItem: item},
+				},
+			})
+		}
+	}
 	return out
 }
 
@@ -481,9 +552,12 @@ func (f *format) mixedUseQuestions(raw json.RawMessage, applied *core.Document) 
 }
 
 // sameObjects tells whether two object lists hold the same objects, in any
-// order.
+// order and however many times each is listed.
 func sameObjects(a, b []core.ObjectRef) bool {
-	return len(a) == len(b) && !slices.ContainsFunc(a, func(o core.ObjectRef) bool { return !slices.Contains(b, o) })
+	within := func(a, b []core.ObjectRef) bool {
+		return !slices.ContainsFunc(a, func(o core.ObjectRef) bool { return !slices.Contains(b, o) })
+	}
+	return within(a, b) && within(b, a)
 }
 
 // ApplyStructured applies the output of the placement step (the understanding
