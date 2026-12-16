@@ -5,6 +5,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/checkmarble/marble-backend/models"
 	"github.com/checkmarble/marble-backend/usecases/sargen/core"
@@ -16,6 +17,13 @@ const TodoCodeComputedToConfirm = "computed_to_confirm"
 
 // TodoCodeLowConfidence is the stable Code of the low-confidence value item.
 const TodoCodeLowConfidence = "low_confidence"
+
+// TodoCodeShortAnalysis is the stable Code of the nearly empty analysis item.
+const TodoCodeShortAnalysis = "short_analysis"
+
+// minAnalysisLength is the length (in characters) below which an analysis says
+// next to nothing: one short sentence is about twice as long.
+const minAnalysisLength = 40
 
 // buildTodoBase: issues and low-confidence values, sorted blocking, review, warning.
 func buildTodoBase(issues []core.Issue, doc *core.Document) []core.TodoItem {
@@ -111,6 +119,23 @@ func buildTodo(spec *core.Spec, confirm []core.Path, issues []core.Issue, doc *c
 	rank := map[core.TodoSeverity]int{core.TodoBlocking: 0, core.TodoReview: 1, core.TodoWarning: 2}
 	slices.SortStableFunc(todo, func(a, b core.TodoItem) int { return cmp.Compare(rank[a.Severity], rank[b.Severity]) })
 	return todo
+}
+
+// withShortAnalysis adds a warning when the analysis, sent as it is, holds only
+// a few characters. It never blocks: the analyst decides.
+func withShortAnalysis(todo []core.TodoItem, spec *core.Spec, analysis string) ([]core.TodoItem, error) {
+	n := utf8.RuneCountInString(strings.TrimSpace(analysis))
+	if n == 0 || n >= minAnalysisLength {
+		return todo, nil
+	}
+	path, err := analystLeaf(spec)
+	if err != nil || path == "" {
+		return todo, err
+	}
+	return append(todo, core.TodoItem{
+		Kind: core.TodoIssue, Severity: core.TodoWarning, Code: TodoCodeShortAnalysis, Paths: []core.Path{path},
+		Message: "the analysis is very short and goes into the declaration as it is: check that it explains the suspicion",
+	}), nil
 }
 
 // computedNoter is an optional capability of a Format: the analyst message that
