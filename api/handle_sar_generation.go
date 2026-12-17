@@ -429,13 +429,17 @@ func handleUpdateSarSelection(uc usecases.Usecases) gin.HandlerFunc {
 	}
 }
 
+func sarMappings(c *gin.Context, tables []models.SarTableMapping, err error) {
+	if presentSarError(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, dto.AdaptSarMappingsDto(tables))
+}
+
 func handleGetSarDataModelMappings(uc usecases.Usecases) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		tables, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().GetDataModelMappings(c.Request.Context())
-		if presentSarError(c, err) {
-			return
-		}
-		c.JSON(http.StatusOK, dto.AdaptSarMappingsDto(tables))
+		sarMappings(c, tables, err)
 	}
 }
 
@@ -446,20 +450,14 @@ func handlePutSarDataModelMappings(uc usecases.Usecases) gin.HandlerFunc {
 			return
 		}
 		tables, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().PutDataModelMappings(c.Request.Context(), dto.AdaptSarMappingsInput(body))
-		if presentSarError(c, err) {
-			return
-		}
-		c.JSON(http.StatusOK, dto.AdaptSarMappingsDto(tables))
+		sarMappings(c, tables, err)
 	}
 }
 
 func handleDeleteSarDataModelMapping(uc usecases.Usecases) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		tables, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().DeleteDataModelMapping(c.Request.Context(), c.Param("table"))
-		if presentSarError(c, err) {
-			return
-		}
-		c.JSON(http.StatusOK, dto.AdaptSarMappingsDto(tables))
+		sarMappings(c, tables, err)
 	}
 }
 
@@ -587,68 +585,47 @@ func handleDismissSarQuestion(uc usecases.Usecases) gin.HandlerFunc {
 	}
 }
 
-func handleSarTransition(c *gin.Context, uc usecases.Usecases, id uuid.UUID, version int,
-	action models.SarDeclarationAction, note string,
-) {
-	st, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().Transition(
-		c.Request.Context(), id, version, action, note)
-	sarState(c, http.StatusOK, st, err)
+func sarTransitionHandler[T any](uc usecases.Usecases, action models.SarDeclarationAction,
+	extract func(T) (version int, note string),
+) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, ok := sarUuidParam(c, "id")
+		if !ok {
+			return
+		}
+		var in T
+		if !sarBindJSON(c, &in) {
+			return
+		}
+		version, note := extract(in)
+		st, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().Transition(
+			c.Request.Context(), id, version, action, note)
+		sarState(c, http.StatusOK, st, err)
+	}
 }
 
 func handleSendSarForReview(uc usecases.Usecases) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		id, ok := sarUuidParam(c, "id")
-		if !ok {
-			return
-		}
-		var in dto.SarSendForReviewInput
-		if !sarBindJSON(c, &in) {
-			return
-		}
-		handleSarTransition(c, uc, id, in.Version, models.SarActionSendForReview, in.Note)
-	}
+	return sarTransitionHandler(uc, models.SarActionSendForReview, func(in dto.SarSendForReviewInput) (int, string) {
+		return in.Version, in.Note
+	})
 }
 
 func handleRecallSar(uc usecases.Usecases) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		id, ok := sarUuidParam(c, "id")
-		if !ok {
-			return
-		}
-		var in dto.SarVersionInput
-		if !sarBindJSON(c, &in) {
-			return
-		}
-		handleSarTransition(c, uc, id, in.Version, models.SarActionRecall, "")
-	}
+	return sarTransitionHandler(uc, models.SarActionRecall, func(in dto.SarVersionInput) (int, string) {
+		return in.Version, ""
+	})
 }
 
 func handleSendSarBack(uc usecases.Usecases) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		id, ok := sarUuidParam(c, "id")
-		if !ok {
-			return
-		}
-		var in dto.SarSendBackInput
-		if !sarBindJSON(c, &in) {
-			return
-		}
-		handleSarTransition(c, uc, id, in.Version, models.SarActionSendBack, in.Comment)
-	}
+	return sarTransitionHandler(uc, models.SarActionSendBack, func(in dto.SarSendBackInput) (int, string) {
+		return in.Version, in.Comment
+	})
 }
 
 func handleCancelSar(uc usecases.Usecases) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		id, ok := sarUuidParam(c, "id")
-		if !ok {
-			return
-		}
-		var in dto.SarCancelInput
-		if !sarBindJSON(c, &in) {
-			return
-		}
-		handleSarTransition(c, uc, id, in.Version, models.SarActionCancel, in.Reason)
-	}
+	return sarTransitionHandler(uc, models.SarActionCancel, func(in dto.SarCancelInput) (int, string) {
+		return in.Version, in.Reason
+	})
 }
 
 func handleListSarTransitions(uc usecases.Usecases) gin.HandlerFunc {

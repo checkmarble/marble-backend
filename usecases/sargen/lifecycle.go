@@ -222,12 +222,10 @@ func (uc *Usecase) recordCaseEvent(ctx context.Context, tx repositories.Transact
 		EventType:    event,
 		ResourceType: utils.Ptr(models.SarDeclarationResourceType),
 		ResourceId:   utils.Ptr(d.Id.String()),
+		NewValue:     pure_utils.NilIfZero(value),
 	}
 	if actor := actorId(ctx); actor != nil {
 		attrs.UserId = utils.Ptr(actor.String())
-	}
-	if value != "" {
-		attrs.NewValue = &value
 	}
 	_, err := uc.caseEvents.CreateCaseEvent(ctx, tx, attrs)
 	return err

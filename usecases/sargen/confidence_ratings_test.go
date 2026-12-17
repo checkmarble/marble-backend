@@ -53,23 +53,24 @@ func TestConfidenceRatings_ValidationAndLockedStates(t *testing.T) {
 	st := createFresh(t, uc, f)
 	firstSection := st.RatingSections[0].Key
 
-	t.Run("low rating requires a note", func(t *testing.T) {
-		_, err := uc.PutConfidenceRating(f.Ctx, st.Declaration.Id, firstSection, models.SarConfidenceLow, nil)
-		requireSarCode(t, err, models.SarCodeRatingsIncomplete)
-
-		_, err = uc.PutConfidenceRating(f.Ctx, st.Declaration.Id, firstSection, models.SarConfidenceLow, utils.Ptr("   "))
-		requireSarCode(t, err, models.SarCodeRatingsIncomplete)
-	})
-
-	t.Run("unknown section rejected", func(t *testing.T) {
-		_, err := uc.PutConfidenceRating(f.Ctx, st.Declaration.Id, "nonexistent", models.SarConfidenceHigh, nil)
-		requireSarCode(t, err, models.SarCodeInvalidRequest)
-	})
-
-	t.Run("invalid rating value rejected", func(t *testing.T) {
-		_, err := uc.PutConfidenceRating(f.Ctx, st.Declaration.Id, firstSection, "extreme", nil)
-		requireSarCode(t, err, models.SarCodeInvalidRequest)
-	})
+	invalidCases := []struct {
+		name    string
+		section string
+		rating  models.SarConfidenceLevel
+		note    *string
+		code    models.SarErrorCode
+	}{
+		{"low rating without note", firstSection, models.SarConfidenceLow, nil, models.SarCodeRatingsIncomplete},
+		{"low rating with blank note", firstSection, models.SarConfidenceLow, utils.Ptr("   "), models.SarCodeRatingsIncomplete},
+		{"unknown section", "nonexistent", models.SarConfidenceHigh, nil, models.SarCodeInvalidRequest},
+		{"invalid rating value", firstSection, "extreme", nil, models.SarCodeInvalidRequest},
+	}
+	for _, tc := range invalidCases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := uc.PutConfidenceRating(f.Ctx, st.Declaration.Id, tc.section, tc.rating, tc.note)
+			requireSarCode(t, err, tc.code)
+		})
+	}
 
 	t.Run("cancelled and filed SARs refuse ratings with sar_locked", func(t *testing.T) {
 		_, err := uc.Transition(f.Ctx, st.Declaration.Id, st.Declaration.Version, models.SarActionCancel, "wrong case")

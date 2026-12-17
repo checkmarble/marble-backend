@@ -257,6 +257,7 @@ type SarDeclarationSummaryDto struct {
 	UpdatedAt                    time.Time  `json:"updated_at"`
 	Status                       string     `json:"status"`
 	CancelledAt                  *time.Time `json:"cancelled_at"`
+	CancelReason                 *string    `json:"cancel_reason"`
 	ComplementOf                 *uuid.UUID `json:"complement_of"`
 	ComplementOfReceiptReference *string    `json:"complement_of_receipt_reference"`
 }
@@ -265,7 +266,7 @@ func AdaptSarDeclarationSummaryDto(d models.SarDeclaration) SarDeclarationSummar
 	return SarDeclarationSummaryDto{
 		Id: d.Id, CaseId: d.CaseId, FormatKey: d.FormatKey,
 		Version: d.Version, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt,
-		Status: string(d.Status), CancelledAt: d.CancelledAt,
+		Status: string(d.Status), CancelledAt: d.CancelledAt, CancelReason: d.CancelReason,
 		ComplementOf:                 d.ComplementOf,
 		ComplementOfReceiptReference: d.ComplementOfReceiptReference,
 	}
@@ -420,16 +421,20 @@ func AdaptSarExportSnapshotDto(e models.SarDeclarationExport, formatKey string, 
 	}
 }
 
+func adaptSarDeliveryMode(m *models.SarDocumentDeliveryMode) *string {
+	if m == nil {
+		return nil
+	}
+	s := string(*m)
+	return &s
+}
+
 func AdaptSarExportDto(e models.SarDeclarationExport) SarExportDto {
 	docs := pure_utils.Map(e.Documents, func(d models.SarExportDocument) SarExportDocumentDto {
-		var mode *string
-		if d.DeliveryMode != nil {
-			m := string(*d.DeliveryMode)
-			mode = &m
-		}
 		return SarExportDocumentDto{
 			CaseFileId: d.CaseFileId, FileName: d.FileName, MimeType: d.MimeType,
-			Size: d.Size, AttachmentType: d.AttachmentType, Label: d.Label, DeliveryMode: mode,
+			Size: d.Size, AttachmentType: d.AttachmentType, Label: d.Label,
+			DeliveryMode: adaptSarDeliveryMode(d.DeliveryMode),
 		}
 	})
 	artifacts := pure_utils.Map(e.Artifacts, func(a models.SarExportArtifact) SarExportArtifactDto {
@@ -929,15 +934,10 @@ func AdaptSarDocumentsResponseDto(st core.DocumentsState) SarDocumentsResponseDt
 		idCodes = []string{}
 	}
 	docs := pure_utils.Map(st.Documents, func(d core.DeclarationDocumentView) SarDeclarationDocumentDto {
-		var mode *string
-		if d.DeliveryMode != nil {
-			m := string(*d.DeliveryMode)
-			mode = &m
-		}
 		return SarDeclarationDocumentDto{
 			CaseFileId: d.CaseFileId, FileName: d.FileName, MimeType: d.MimeType, Size: d.Size,
 			Source: string(d.Source), SourceLabel: d.SourceLabel, CreatedAt: d.CreatedAt,
-			Selected: d.Selected, DeliveryMode: mode, AttachmentType: d.AttachmentType,
+			Selected: d.Selected, DeliveryMode: adaptSarDeliveryMode(d.DeliveryMode), AttachmentType: d.AttachmentType,
 			Label: d.Label, IdentityDetails: adaptSarIdentityDetailsDto(d.IdentityDetails),
 		}
 	})

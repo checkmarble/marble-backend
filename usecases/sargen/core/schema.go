@@ -1,11 +1,13 @@
 package core
 
 import (
+	"cmp"
 	"encoding/json"
 	"slices"
 	"strings"
 
 	"github.com/checkmarble/marble-backend/models"
+	"github.com/checkmarble/marble-backend/pure_utils"
 )
 
 // Schema is the format-agnostic description of a format, built from its Spec:
@@ -164,17 +166,19 @@ func BuildSchema(spec *Spec) Schema {
 	return out
 }
 
-func schemaNode(n *Node, spec *Spec, mappable map[*Node]FactTarget, codeLists map[string]SchemaCodeList) (SchemaNode, bool) {
-	if n.ExportID {
-		return SchemaNode{}, false
-	}
+func nodeLabel(n *Node, fallback string) string {
 	label, ok := FactLabel(n)
 	if !ok {
 		label = n.Label
 	}
-	if label == "" {
-		label = n.Name
+	return cmp.Or(label, fallback)
+}
+
+func schemaNode(n *Node, spec *Spec, mappable map[*Node]FactTarget, codeLists map[string]SchemaCodeList) (SchemaNode, bool) {
+	if n.ExportID {
+		return SchemaNode{}, false
 	}
+	label := nodeLabel(n, n.Name)
 	var max *int
 	if n.Max >= 0 {
 		m := n.Max
@@ -257,38 +261,24 @@ func RatingSections(spec *Spec) []models.SarRatingSection {
 		if c.ExportID || !c.Export {
 			continue
 		}
-		key := c.Name
-		if key == "" {
-			key = c.Template
-		}
-		label, ok := FactLabel(c)
-		if !ok {
-			label = c.Label
-		}
-		if label == "" {
-			label = key
-		}
-		out = append(out, models.SarRatingSection{Key: key, Label: label})
+		key := cmp.Or(c.Name, c.Template)
+		out = append(out, models.SarRatingSection{Key: key, Label: nodeLabel(c, key)})
 	}
 	return out
 }
 
 func schemaCodeList(l CodeList) SchemaCodeList {
-	out := SchemaCodeList{
-		Name: l.Name, Codes: make([]SchemaCode, 0, len(l.Codes)),
-		OtherCodes: slices.Clone(l.OtherCodes), Unavailable: l.Unavailable,
+	otherCodes := slices.Clone(l.OtherCodes)
+	if otherCodes == nil {
+		otherCodes = []string{}
 	}
-	if out.OtherCodes == nil {
-		out.OtherCodes = []string{}
+	return SchemaCodeList{
+		Name:        l.Name,
+		Codes:       pure_utils.Map(l.Codes, func(c Code) SchemaCode { return SchemaCode{Code: c.Value, Label: c.Label} }),
+		UnknownCode: pure_utils.NilIfZero(l.UnknownCode),
+		OtherCodes:  otherCodes,
+		Unavailable: l.Unavailable,
 	}
-	if l.UnknownCode != "" {
-		u := l.UnknownCode
-		out.UnknownCode = &u
-	}
-	for _, c := range l.Codes {
-		out.Codes = append(out.Codes, SchemaCode{Code: c.Value, Label: c.Label})
-	}
-	return out
 }
 
 // OnlyComputed reports whether every value field under n is NatureComputed

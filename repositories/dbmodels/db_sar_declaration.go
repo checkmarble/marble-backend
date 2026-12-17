@@ -188,6 +188,8 @@ type DBSarDeclarationExportMeta struct {
 	CreatedAt          time.Time       `db:"created_at"`
 }
 
+var SarDeclarationExportMetaColumns = utils.ColumnList[DBSarDeclarationExportMeta]()
+
 func AdaptSarDeclarationExportMeta(db DBSarDeclarationExportMeta) (models.SarDeclarationExport, error) {
 	docs, err := unmarshalNullableJSON[[]models.SarExportDocument](db.Documents)
 	if err != nil {
@@ -226,8 +228,7 @@ func AdaptSarDeclarationDocument(db DBSarDeclarationDocument) (models.SarDeclara
 	}
 	var mode *models.SarDocumentDeliveryMode
 	if db.DeliveryMode != nil {
-		m := models.SarDocumentDeliveryMode(*db.DeliveryMode)
-		mode = &m
+		mode = utils.Ptr(models.SarDocumentDeliveryMode(*db.DeliveryMode))
 	}
 	return models.SarDeclarationDocument{
 		DeclarationId:   db.DeclarationId,

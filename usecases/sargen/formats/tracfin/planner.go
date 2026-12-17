@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/cockroachdb/errors"
 	"github.com/invopop/jsonschema"
@@ -287,7 +288,7 @@ func (f *format) applyNarrative(doc *core.Document, raw json.RawMessage) error {
 	if !ok {
 		return errors.New("invalid structured output: the narrative is empty")
 	}
-	if len([]rune(narrative)) > maxNarrativeLen {
+	if utf8.RuneCountInString(narrative) > maxNarrativeLen {
 		return errors.Newf("invalid structured output: the narrative exceeds %d characters", maxNarrativeLen)
 	}
 	leaf, err := f.spec.AnalystLeaf()

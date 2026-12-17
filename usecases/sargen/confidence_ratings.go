@@ -2,7 +2,6 @@ package sargen
 
 import (
 	"context"
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -125,22 +124,21 @@ func (uc *Usecase) checkConfidenceRatingsComplete(
 			bySection[r.SectionKey] = r
 		}
 	}
-	var missing []string
-	var missingNotes []string
+	var missing, missingNotes int
 	for _, s := range sections {
 		r, ok := bySection[s.Key]
 		if !ok {
-			missing = append(missing, s.Key)
+			missing++
 			continue
 		}
 		if r.Rating == models.SarConfidenceLow && (r.Note == nil || strings.TrimSpace(*r.Note) == "") {
-			missingNotes = append(missingNotes, s.Key)
+			missingNotes++
 		}
 	}
-	if len(missing) > 0 || len(missingNotes) > 0 {
-		return models.NewSarError(models.ConflictError, models.SarCodeRatingsIncomplete,
-			fmt.Sprintf("all sections must be rated before continuing (%d missing, %d low ratings without a note)",
-				len(missing), len(missingNotes)))
+	if missing > 0 || missingNotes > 0 {
+		return models.NewSarErrorf(models.ConflictError, models.SarCodeRatingsIncomplete,
+			"all sections must be rated before continuing (%d missing, %d low ratings without a note)",
+			missing, missingNotes)
 	}
 	return nil
 }

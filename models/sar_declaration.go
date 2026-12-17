@@ -1,6 +1,7 @@
 package models
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 	"time"
@@ -173,8 +174,8 @@ func (d SarDeclaration) AnalystText() string {
 			}
 		}
 	}
-	if analysis == "" && !explicitlyCleared {
-		analysis = strings.TrimSpace(d.Analysis)
+	if !explicitlyCleared {
+		analysis = cmp.Or(analysis, strings.TrimSpace(d.Analysis), strings.TrimSpace(d.NarrativeDraft))
 	}
 	if analysis != "" {
 		if actions != "" {
@@ -185,11 +186,7 @@ func (d SarDeclaration) AnalystText() string {
 	if explicitlyCleared {
 		return actions
 	}
-	draft := strings.TrimSpace(d.NarrativeDraft)
-	if draft != "" && actions != "" {
-		return draft + "\n\n" + actions
-	}
-	return draft
+	return ""
 }
 
 type SarOrgFormatSettings struct {
@@ -212,8 +209,6 @@ type SarDeclarationExport struct {
 	Artifacts          []SarExportArtifact
 }
 
-// ---- Structured context (Analysis & Actions) ----
-
 type SarStructuredContextSectionKey string
 
 const (
@@ -233,8 +228,6 @@ type SarStructuredContext struct {
 	Analysis SarStructuredContextSection `json:"analysis"`
 	Actions  SarStructuredContextSection `json:"actions"`
 }
-
-// ---- Documents (attachments linked to a SAR) ----
 
 type SarDocumentDeliveryMode string
 
@@ -300,8 +293,6 @@ type SarExportArtifact struct {
 	Size         *int64                `json:"size,omitempty"`
 	DownloadPath *string               `json:"download_path,omitempty"`
 }
-
-// ---- Confidence ratings ----
 
 type SarConfidenceLevel string
 
