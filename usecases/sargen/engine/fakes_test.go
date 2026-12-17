@@ -243,12 +243,14 @@ func (r *memRepo) UpdateSarDeclarationDocument(_ context.Context, _ repositories
 }
 
 // UpdateSarDeclarationNarrative stores the drafted narrative (no version bump).
-func (r *memRepo) UpdateSarDeclarationNarrative(_ context.Context, _ repositories.Executor, _ uuid.UUID, narrative string) error {
+func (r *memRepo) UpdateSarDeclarationNarrative(_ context.Context, _ repositories.Executor, _ uuid.UUID,
+	narrative string, sc models.SarStructuredContext, at time.Time,
+) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.decl.NarrativeDraft = narrative
-	now := r.now()
-	r.decl.NarrativeDraftedAt = &now
+	r.decl.NarrativeDraftedAt = &at
+	r.decl.StructuredContext = &sc
 	return nil
 }
 

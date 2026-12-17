@@ -199,17 +199,19 @@ func TestStartGeneration_RefusedWithoutAiAccess(t *testing.T) {
 	assert.Empty(t, f.Enqueuer.Calls)
 }
 
-// An empty analysis is not a precondition: the Case Agent drafts the narrative.
-func TestStartGeneration_StartsWithoutAnalysis(t *testing.T) {
+// The analysis is a precondition: every step of the generation reads it, and
+// it is written or drafted on the Inputs step (StartAnalysis).
+func TestStartGeneration_RefusedWithoutAnalysis(t *testing.T) {
 	uc, f := newTestUsecase(t)
 	genSetSettings(f, genCompleteSettings())
 	declId := createFresh(t, uc, f).Declaration.Id
 	genSelect(t, uc, f, declId, "t1")
 
-	job, err := uc.StartGeneration(f.Ctx, declId)
-	require.NoError(t, err)
-	assert.Equal(t, models.SarJobKindGenerate, job.Kind)
-	assert.NotEmpty(t, f.Enqueuer.Calls)
+	_, err := uc.StartGeneration(f.Ctx, declId)
+	requireSarCode(t, err, models.SarCodeGenerationPrecondition)
+	assert.Contains(t, errorAndIssuePaths(err), string(PreconditionAnalysisPath))
+	assert.Zero(t, f.Gen.JobCreates)
+	assert.Empty(t, f.Enqueuer.Calls)
 }
 
 func TestStartGeneration_RefusedWithoutSelection(t *testing.T) {

@@ -108,6 +108,13 @@ func EffectiveStructuredContext(d models.SarDeclaration, doc *Document, spec *Sp
 	}
 }
 
+// AnalysisHumanWritten tells whether the Analysis section holds text the
+// analyst wrote (origin manual): the Case Agent never replaces it. Text the
+// Case Agent drafted stays its own, even accepted.
+func AnalysisHumanWritten(sc models.SarStructuredContext) bool {
+	return strings.TrimSpace(sc.Analysis.Text) != "" && normalizeContextOrigin(sc.Analysis.Origin) == string(OriginManual)
+}
+
 // StructuredContextLimits returns the composed max length of the format's
 // analyst leaf (nil when the format has no max length).
 func StructuredContextLimits(spec *Spec) *int {

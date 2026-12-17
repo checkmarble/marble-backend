@@ -158,8 +158,9 @@ type SarDeclarationDto struct {
 	FormatStatus string    `json:"format_status"`
 	Version      int       `json:"version"`
 	Analysis     string    `json:"analysis"`
-	// NarrativeDraft is the narrative the Case Agent drafted when the analysis
-	// was empty at generation ("" when none); NarrativeDraftedAt is null then.
+	// NarrativeDraft is the last analysis the Case Agent drafted (analysis job,
+	// "" when none); NarrativeDraftedAt is null then. The current text is
+	// structured_context.analysis.
 	NarrativeDraft     string     `json:"narrative_draft"`
 	NarrativeDraftedAt *time.Time `json:"narrative_drafted_at"`
 	ExtraInfo          string     `json:"extra_info"`
@@ -172,9 +173,12 @@ type SarDeclarationDto struct {
 	SelectionFrozen bool `json:"selection_frozen"`
 	// Generation is the last generate job, null when never generated.
 	Generation *SarGenerationStateDto `json:"generation"`
-	Document   SarDocumentDto         `json:"document"`
-	Issues     []SarIssueDto          `json:"issues"`
-	Todo       []SarTodoDto           `json:"todo"`
+	// AnalysisGeneration is the last job that drafted the Analysis section of
+	// the structured context, null when there was none.
+	AnalysisGeneration *SarGenerationStateDto `json:"analysis_generation"`
+	Document           SarDocumentDto         `json:"document"`
+	Issues             []SarIssueDto          `json:"issues"`
+	Todo               []SarTodoDto           `json:"todo"`
 	// Resolved maps provisional item prefixes to the real item paths; only set
 	// on the response of a field update.
 	Resolved map[string]string `json:"resolved,omitempty"`
@@ -665,12 +669,8 @@ func AdaptSarDeclarationDto(st core.DeclarationState) SarDeclarationDto {
 			}
 		}),
 	}
-	if g := st.Generation; g != nil {
-		out.Generation = &SarGenerationStateDto{Status: string(g.Status), JobId: g.JobId}
-		if g.Error != "" {
-			out.Generation.Error = &g.Error
-		}
-	}
+	out.Generation = adaptSarGenerationState(st.Generation)
+	out.AnalysisGeneration = adaptSarGenerationState(st.AnalysisGeneration)
 	if st.Format != nil {
 		out.FormatStatus = string(st.Format.Status())
 	}
@@ -845,6 +845,14 @@ type SarUpdateStructuredContextInput struct {
 	Accept  *bool   `json:"accept"`
 }
 
+// SarGenerateAnalysisInput is the optional body of POST
+// /sar-declarations/:id/structured-context/analysis/generate. Overwrite
+// confirms the replacement of an analysis the Case Agent drafted; an analysis
+// the analyst wrote is never replaced.
+type SarGenerateAnalysisInput struct {
+	Overwrite bool `json:"overwrite"`
+}
+
 // ---- Confidence ratings ----
 
 type SarConfidenceRatingDto struct {
@@ -1009,4 +1017,15 @@ func AdaptSarDocumentUpdates(in []SarDocumentUpdateInput) []core.DocumentUpdate 
 		}
 		return out
 	})
+}
+
+func adaptSarGenerationState(g *core.GenerationState) *SarGenerationStateDto {
+	if g == nil {
+		return nil
+	}
+	out := &SarGenerationStateDto{Status: string(g.Status), JobId: g.JobId}
+	if g.Error != "" {
+		out.Error = &g.Error
+	}
+	return out
 }

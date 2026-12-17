@@ -494,6 +494,24 @@ func handleGenerateSar(uc usecases.Usecases) gin.HandlerFunc {
 	}
 }
 
+// handleGenerateSarAnalysis starts the job that drafts the Analysis section
+// of the structured context. The body ({"overwrite": bool}) is optional.
+func handleGenerateSarAnalysis(uc usecases.Usecases) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, ok := sarUuidParam(c, "id")
+		if !ok {
+			return
+		}
+		var in dto.SarGenerateAnalysisInput
+		if c.Request.ContentLength != 0 && !sarBindJSON(c, &in) {
+			return
+		}
+		j, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().StartAnalysis(
+			c.Request.Context(), id, in.Overwrite)
+		sarJob(c, j, err)
+	}
+}
+
 func handleGetSarJob(uc usecases.Usecases) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		id, ok := sarUuidParam(c, "job_id")

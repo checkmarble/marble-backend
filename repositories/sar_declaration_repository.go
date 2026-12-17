@@ -238,19 +238,26 @@ func (repo *MarbleDbRepository) ListSarDeclarationTransitions(
 		dbmodels.AdaptSarDeclarationTransition)
 }
 
-// UpdateSarDeclarationNarrative stores the narrative the Case Agent drafted. It
-// does not change the document version (the document write that goes with it
-// does).
+// UpdateSarDeclarationNarrative stores the narrative the Case Agent drafted at
+// the given time, with the structured context that holds it as its Analysis
+// section. It does not change the document version (the document write that
+// goes with it does).
 func (repo *MarbleDbRepository) UpdateSarDeclarationNarrative(
 	ctx context.Context, exec Executor, id uuid.UUID, narrative string,
+	sc models.SarStructuredContext, at time.Time,
 ) error {
 	if err := validateMarbleDbExecutor(exec); err != nil {
 		return err
 	}
+	scVal, err := marshalNullableJSON(&sc)
+	if err != nil {
+		return errors.Wrap(err, "cannot marshal sar structured_context")
+	}
 	return ExecBuilder(ctx, exec, NewQueryBuilder().
 		Update(dbmodels.TABLE_SAR_DECLARATIONS).
 		Set("narrative_draft", narrative).
-		Set("narrative_drafted_at", squirrel.Expr("now()")).
+		Set("narrative_drafted_at", at).
+		Set("structured_context", scVal).
 		Where("id = ?", id))
 }
 

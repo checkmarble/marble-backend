@@ -25,6 +25,8 @@ import (
 const (
 	PreconditionSelectionPath      core.Path = "selection"
 	CodePreconditionSelectionEmpty           = "selection_empty"
+	PreconditionAnalysisPath       core.Path = "structured_context.analysis"
+	CodePreconditionAnalysisEmpty            = "analysis_empty"
 	CodePreconditionSettingMissing           = "setting_missing"
 	CodePreconditionSettingInvalid           = "setting_invalid"
 )
@@ -41,6 +43,15 @@ var (
 	// job is already done (no regeneration in V1).
 	ErrAlreadyGenerated = models.NewSarError(models.ConflictError, models.SarCodeAlreadyGenerated,
 		"this declaration was already generated; regeneration is not available")
+	// ErrAnalysisHumanWritten (409) is returned by StartAnalysis when the
+	// analysis holds text the analyst wrote: the Case Agent never replaces it.
+	ErrAnalysisHumanWritten = models.NewSarError(models.ConflictError, models.SarCodeAnalysisHumanWritten,
+		"the analysis was written by an analyst: empty it before generating a new one")
+	// ErrAnalysisOverwriteUnconfirmed (409) is returned by StartAnalysis when the
+	// analysis holds text the Case Agent drafted and the call does not confirm
+	// its replacement.
+	ErrAnalysisOverwriteUnconfirmed = models.NewSarError(models.ConflictError, models.SarCodeAnalysisOverwrite,
+		"the analysis already holds a drafted text: confirm its replacement")
 )
 
 // SarGenerationRepository is the subset of the jobs/tasks/questions repository
@@ -119,8 +130,9 @@ func (a aiAccessAdapter) CheckAiAccess(ctx context.Context, orgId uuid.UUID) err
 //   - same AI access check as the case review (AiAccessChecker; ForbiddenError);
 //   - 409 ErrAlreadyGenerated when a `generate` job is already done (no
 //     regeneration in V1); 409 models.ErrSarJobAlreadyActive when one is active;
-//   - 400 when the selection is empty (an empty analysis is fine: the Case Agent
-//     drafts the narrative);
+//   - 400 when the selection is empty or the analysis is empty (the analysis is
+//     written or drafted on the Inputs step, see StartAnalysis: every step of
+//     the generation reads it);
 //   - 400 "incomplete organization settings" listing the missing or
 //     invalid paths when requiredSettingPaths(format, stored values) are not all
 //     present and valid (see requiredSettingPaths for the exact rule); no job is
@@ -220,8 +232,8 @@ func (uc *Usecase) StartGeneration(ctx context.Context, id uuid.UUID) (models.Sa
 }
 
 // checkGenerationPreconditions applies, under the declaration lock, what a
-// generation needs: a non-empty selection and complete, valid organization
-// settings. StartGeneration and ResumeJob (generate jobs)
+// generation needs: a non-empty selection, an analysis and complete, valid
+// organization settings. StartGeneration and ResumeJob (generate jobs)
 // share it. It returns the format, its spec and the settings values.
 func (uc *Usecase) checkGenerationPreconditions(ctx context.Context, tx repositories.Transaction,
 	locked models.SarDeclaration,
@@ -237,6 +249,12 @@ func (uc *Usecase) checkGenerationPreconditions(ctx context.Context, tx reposito
 		issues = append(issues, core.Issue{
 			Path: PreconditionSelectionPath, Code: CodePreconditionSelectionEmpty, Severity: core.SeverityBlocking,
 			Message: "the selection is empty: select objects before generating",
+		})
+	}
+	if locked.AnalystText() == "" {
+		issues = append(issues, core.Issue{
+			Path: PreconditionAnalysisPath, Code: CodePreconditionAnalysisEmpty, Severity: core.SeverityBlocking,
+			Message: "the analysis is empty: write or generate it before generating",
 		})
 	}
 	format, err := uc.formatOf(locked)
@@ -485,6 +503,13 @@ func (uc *Usecase) ResumeJob(ctx context.Context, jobId uuid.UUID) (models.SarGe
 		if cur.Status != models.SarJobStatusFailed && !uc.isStale(cur) {
 			return models.NewSarError(models.ConflictError, models.SarCodeGenerationNotRelaunchable, "this generation cannot be restarted")
 		}
+		if cur.Kind == models.SarJobKindAnalysis {
+			// Same refusals as StartAnalysis, the replacement of a drafted
+			// analysis included: it was confirmed when the job started.
+			if _, err := uc.checkAnalysisPreconditions(ctx, tx, locked, true); err != nil {
+				return err
+			}
+		}
 		if cur.Kind == models.SarJobKindGenerate {
 			jobs, err := uc.generation.ListSarGenerationJobs(ctx, tx, d.Id)
 			if err != nil {
@@ -530,6 +555,111 @@ func (uc *Usecase) resumeLocked(ctx context.Context, tx repositories.Transaction
 		return models.SarGenerationJob{}, errors.Wrap(err, "cannot enqueue generation job")
 	}
 	return uc.generation.GetSarGenerationJob(ctx, tx, jobId)
+}
+
+// StartAnalysis starts an `analysis` job: the Case Agent drafts the Analysis
+// section of the structured context from the case data alone (case context,
+// selected and context-only objects, extra information), and stores it, to
+// review, before the generation reads it.
+//
+//   - same AI access check as StartGeneration;
+//   - the SAR must be Pending; 409 models.ErrSarJobAlreadyActive when a job is
+//     active (a stale one is failed first); 409 ErrSelectionFrozen once the
+//     draft is generated (the analysis then belongs to Draft & edit);
+//   - 400 sar_generation_preconditions when the selection is empty;
+//   - 409 sar_analysis_human_written when the analysis holds text the analyst
+//     wrote: it is never replaced (the analyst empties it first);
+//   - 409 sar_analysis_overwrite_unconfirmed when it holds text the Case Agent
+//     drafted and overwrite is false;
+//   - the job is created and enqueued in the same transaction, under the
+//     declaration row lock. It does not write the document now: the version
+//     changes when the job stores the analysis.
+func (uc *Usecase) StartAnalysis(ctx context.Context, id uuid.UUID, overwrite bool) (models.SarGenerationJob, error) {
+	exec := uc.executorFactory.NewExecutor()
+	d, err := uc.loadDeclaration(ctx, exec, id)
+	if err != nil {
+		return models.SarGenerationJob{}, err
+	}
+	if err := uc.aiAccess.CheckAiAccess(ctx, d.OrganizationId); err != nil {
+		return models.SarGenerationJob{}, err
+	}
+	var job models.SarGenerationJob
+	err = uc.transactionFactory.Transaction(ctx, func(tx repositories.Transaction) error {
+		locked, err := uc.repository.GetSarDeclarationForUpdate(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if err := uc.checkDeclarationAccess(ctx, tx, locked); err != nil {
+			return err
+		}
+		if err := requirePending(locked); err != nil {
+			return err
+		}
+		jobs, err := uc.listJobsFailingStale(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if hasActiveJob(jobs) {
+			return models.ErrSarJobAlreadyActive
+		}
+		if _, err := uc.checkAnalysisPreconditions(ctx, tx, locked, overwrite); err != nil {
+			return err
+		}
+		job, err = uc.createAndEnqueue(ctx, tx, locked, models.SarJobKindAnalysis)
+		return err
+	})
+	if err != nil {
+		return models.SarGenerationJob{}, err
+	}
+	return job, nil
+}
+
+// checkAnalysisPreconditions applies, under the declaration lock, what an
+// analysis job needs (see StartAnalysis); it returns the format.
+func (uc *Usecase) checkAnalysisPreconditions(ctx context.Context, tx repositories.Transaction,
+	locked models.SarDeclaration, overwrite bool,
+) (core.Format, error) {
+	jobs, err := uc.generation.ListSarGenerationJobs(ctx, tx, locked.Id)
+	if err != nil {
+		return nil, err
+	}
+	frozen, err := uc.selectionFrozen(ctx, tx, jobs)
+	if err != nil {
+		return nil, err
+	}
+	if frozen {
+		return nil, ErrSelectionFrozen
+	}
+	selection, err := uc.selectionRepo.ListSarSelection(ctx, tx, locked.Id)
+	if err != nil {
+		return nil, err
+	}
+	if len(selection) == 0 {
+		return nil, &IssuesError{
+			code: models.SarCodeGenerationPrecondition,
+			issues: []core.Issue{{
+				Path: PreconditionSelectionPath, Code: CodePreconditionSelectionEmpty, Severity: core.SeverityBlocking,
+				Message: "the selection is empty: select objects before generating the analysis",
+			}},
+			message: "the selection is empty: select objects before generating the analysis",
+		}
+	}
+	format, err := uc.formatOf(locked)
+	if err != nil {
+		return nil, err
+	}
+	doc, err := decodeDocument(locked.Document)
+	if err != nil {
+		return nil, err
+	}
+	sc := core.EffectiveStructuredContext(locked, doc, format.Spec())
+	switch {
+	case core.AnalysisHumanWritten(sc):
+		return nil, ErrAnalysisHumanWritten
+	case strings.TrimSpace(sc.Analysis.Text) != "" && !overwrite:
+		return nil, ErrAnalysisOverwriteUnconfirmed
+	}
+	return format, nil
 }
 
 // StartReview starts a `review` job (the format plans only the `review` task,
