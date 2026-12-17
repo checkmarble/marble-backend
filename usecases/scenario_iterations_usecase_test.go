@@ -170,3 +170,59 @@ func TestCommitScenarioIterationVersion(t *testing.T) {
 		})
 	}
 }
+
+func TestCreateDraftFromScenarioIteration_keeps_stable_ids(t *testing.T) {
+	ctx := context.Background()
+	organizationId := uuid.MustParse("33333333-3333-3333-3333-333333333333")
+	version := 1
+	source := models.ScenarioIteration{
+		Id:             "source_id",
+		OrganizationId: organizationId,
+		ScenarioId:     "22222222-2222-2222-2222-222222222222",
+		Version:        &version,
+		Rules:          []models.Rule{{Id: "rule_id", StableRuleId: "stable_rule_id"}},
+	}
+
+	transaction := new(mocks.Transaction)
+	transactionFactory := &mocks.TransactionFactory{TxMock: transaction}
+	transactionFactory.On("Transaction", ctx, mock.Anything).Return(nil)
+
+	enforceSecurity := new(mocks.EnforceSecurity)
+	enforceSecurity.On("CreateScenario", organizationId).Return(nil)
+	enforceSecurity.On("ReadOrganization", organizationId).Return(nil)
+
+	repository := new(mocks.ScenarioIterationReadWriterRepository)
+	repository.ScenarioIterationReadRepository.
+		On("GetScenarioIteration", ctx, transaction, source.Id).Return(source, nil)
+	repository.ScenarioIterationReadRepository.
+		On("ListScenarioIterations", transaction, organizationId, mock.Anything).
+		Return([]models.ScenarioIteration{source}, nil)
+	repository.ScenarioIterationWriteRepository.
+		On("CreateScenarioIterationAndRules", ctx, transaction, organizationId,
+			mock.MatchedBy(func(input models.CreateScenarioIterationInput) bool {
+				return len(input.Body.Rules) == 1 && input.Body.Rules[0].StableRuleId == "stable_rule_id"
+			})).
+		Return(models.ScenarioIteration{Id: "draft_id"}, nil)
+
+	screeningConfigRepository := new(mocks.ScreeningConfigRepository)
+	screeningConfigRepository.On("ListScreeningConfigs", ctx, transaction, source.Id, false).
+		Return([]models.ScreeningConfig{{Id: "config_id", StableId: "stable_config_id"}}, nil)
+	screeningConfigRepository.On("CreateScreeningConfig", ctx, transaction, "draft_id",
+		mock.MatchedBy(func(input models.UpdateScreeningConfigInput) bool {
+			return input.StableId != nil && *input.StableId == "stable_config_id"
+		})).
+		Return(models.ScreeningConfig{}, nil)
+
+	usecase := ScenarioIterationUsecase{
+		repository:                repository,
+		screeningConfigRepository: screeningConfigRepository,
+		enforceSecurity:           enforceSecurity,
+		transactionFactory:        transactionFactory,
+	}
+
+	_, err := usecase.CreateDraftFromScenarioIteration(ctx, organizationId, source.Id)
+	require.NoError(t, err)
+
+	repository.ScenarioIterationWriteRepository.AssertExpectations(t)
+	screeningConfigRepository.AssertExpectations(t)
+}
