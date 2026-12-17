@@ -2,6 +2,7 @@ package sargen
 
 import (
 	"context"
+	"maps"
 	"mime"
 	"path/filepath"
 	"slices"
@@ -10,7 +11,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
-	"gocloud.dev/blob"
 
 	"github.com/checkmarble/marble-backend/models"
 	"github.com/checkmarble/marble-backend/repositories"
@@ -20,12 +20,6 @@ import (
 // CaseFileReader lists the files attached to a case.
 type CaseFileReader interface {
 	GetCasesFileByCaseId(ctx context.Context, exec repositories.Executor, caseId string) ([]models.CaseFile, error)
-}
-
-// blobAttributeReader is an optional capability of BlobStore to read size and
-// content type metadata without downloading the file bytes.
-type blobAttributeReader interface {
-	GetBlobAttributes(ctx context.Context, bucketUrl, key string) (blob.Attributes, error)
 }
 
 type prefetchedFileMeta struct {
@@ -140,10 +134,7 @@ func (uc *Usecase) UpdateDocuments(ctx context.Context, declarationId uuid.UUID,
 		}
 
 		// Build the proposed final set of linked documents in memory before writing.
-		proposed := make(map[uuid.UUID]models.SarDeclarationDocument, len(existingById))
-		for k, v := range existingById {
-			proposed[k] = v
-		}
+		proposed := maps.Clone(existingById)
 
 		now := uc.now().UTC().Truncate(time.Microsecond)
 		var issues []core.Issue
@@ -381,7 +372,7 @@ func (uc *Usecase) listCaseFiles(ctx context.Context, exec repositories.Executor
 func detectMimeFromFilename(fileName string) string {
 	if ext := filepath.Ext(fileName); ext != "" {
 		if detected := mime.TypeByExtension(ext); detected != "" {
-			if base := strings.TrimSpace(strings.Split(detected, ";")[0]); base != "" {
+			if base := mediaType(detected); base != "" {
 				return base
 			}
 		}
@@ -389,22 +380,29 @@ func detectMimeFromFilename(fileName string) string {
 	return "application/octet-stream"
 }
 
+// mediaType is a content type without its parameters (`text/plain; charset=utf-8`
+// -> `text/plain`).
+func mediaType(contentType string) string {
+	base, _, _ := strings.Cut(contentType, ";")
+	return strings.TrimSpace(base)
+}
+
 func (uc *Usecase) resolveCaseFileMeta(ctx context.Context, cf models.CaseFile) (string, *int64) {
 	var mimeType string
 	var size *int64
-	if ar, ok := uc.blobRepository.(blobAttributeReader); ok && cf.FileReference != "" {
+	if cf.FileReference != "" {
 		bucket := cf.BucketName
 		if bucket == "" {
 			bucket = uc.bucketUrl
 		}
 		if bucket != "" {
-			if attrs, err := ar.GetBlobAttributes(ctx, bucket, cf.FileReference); err == nil {
+			if attrs, err := uc.blobRepository.GetBlobAttributes(ctx, bucket, cf.FileReference); err == nil {
 				if attrs.Size >= 0 {
 					s := attrs.Size
 					size = &s
 				}
 				if attrs.ContentType != "" {
-					mimeType = strings.TrimSpace(strings.Split(attrs.ContentType, ";")[0])
+					mimeType = mediaType(attrs.ContentType)
 				}
 			}
 		}
@@ -438,9 +436,9 @@ func (uc *Usecase) isExportInvalidatedByDocuments(
 	for _, doc := range linked {
 		expDoc, ok := byId[doc.CaseFileId]
 		if !ok ||
-			!ptrStringEqual(expDoc.AttachmentType, doc.AttachmentType) ||
-			!ptrStringEqual(expDoc.Label, doc.Label) ||
-			!ptrDeliveryModeEqual(expDoc.DeliveryMode, doc.DeliveryMode) {
+			!ptrEqual(expDoc.AttachmentType, doc.AttachmentType) ||
+			!ptrEqual(expDoc.Label, doc.Label) ||
+			!ptrEqual(expDoc.DeliveryMode, doc.DeliveryMode) {
 			return true, nil
 		}
 	}
@@ -636,55 +634,29 @@ func normalizeIdentityDetails(d *models.SarDocumentIdentityDetails) *models.SarD
 	return out
 }
 
-func ptrStringEqual(a, b *string) bool {
-	if a == nil && b == nil {
-		return true
-	}
+func ptrEqual[T comparable](a, b *T) bool {
 	if a == nil || b == nil {
-		return false
-	}
-	return *a == *b
-}
-
-func ptrDeliveryModeEqual(a, b *models.SarDocumentDeliveryMode) bool {
-	if a == nil && b == nil {
-		return true
-	}
-	if a == nil || b == nil {
-		return false
+		return a == b
 	}
 	return *a == *b
 }
 
 func identityDetailsEqual(a, b *models.SarDocumentIdentityDetails) bool {
-	if a == nil && b == nil {
-		return true
-	}
 	if a == nil || b == nil {
-		return false
+		return a == b
 	}
-	return ptrStringEqual(a.DocumentNumber, b.DocumentNumber) &&
-		ptrStringEqual(a.IssuingAuthority, b.IssuingAuthority) &&
-		ptrStringEqual(a.IssuingCountry, b.IssuingCountry) &&
-		ptrStringEqual(a.IssueDate, b.IssueDate) &&
-		ptrStringEqual(a.ExpiryDate, b.ExpiryDate)
-}
-
-func ptrInt64Equal(a, b *int64) bool {
-	if a == nil && b == nil {
-		return true
-	}
-	if a == nil || b == nil {
-		return false
-	}
-	return *a == *b
+	return ptrEqual(a.DocumentNumber, b.DocumentNumber) &&
+		ptrEqual(a.IssuingAuthority, b.IssuingAuthority) &&
+		ptrEqual(a.IssuingCountry, b.IssuingCountry) &&
+		ptrEqual(a.IssueDate, b.IssueDate) &&
+		ptrEqual(a.ExpiryDate, b.ExpiryDate)
 }
 
 func sarDocumentEqual(a, b models.SarDeclarationDocument) bool {
 	return a.MimeType == b.MimeType &&
-		ptrInt64Equal(a.Size, b.Size) &&
-		ptrDeliveryModeEqual(a.DeliveryMode, b.DeliveryMode) &&
-		ptrStringEqual(a.AttachmentType, b.AttachmentType) &&
-		ptrStringEqual(a.Label, b.Label) &&
+		ptrEqual(a.Size, b.Size) &&
+		ptrEqual(a.DeliveryMode, b.DeliveryMode) &&
+		ptrEqual(a.AttachmentType, b.AttachmentType) &&
+		ptrEqual(a.Label, b.Label) &&
 		identityDetailsEqual(a.IdentityDetails, b.IdentityDetails)
 }

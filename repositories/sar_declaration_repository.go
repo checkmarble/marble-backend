@@ -92,19 +92,38 @@ func (repo *MarbleDbRepository) ListSarDeclarationsByCase(ctx context.Context, e
 	return SqlToListOfModels(ctx, exec, query, dbmodels.AdaptSarDeclaration)
 }
 
-func updateSarDeclarationDocumentQuery(
-	id uuid.UUID, expectedVersion int, document []byte, analysis, extraInfo string,
-) squirrel.UpdateBuilder {
+// versionedSarUpdateQuery bumps the version of a declaration, only if it is
+// still at expectedVersion, and returns the new version.
+func versionedSarUpdateQuery(id uuid.UUID, expectedVersion int) squirrel.UpdateBuilder {
 	return NewQueryBuilder().
 		Update(dbmodels.TABLE_SAR_DECLARATIONS).
-		Set("document", json.RawMessage(document)).
-		Set("analysis", analysis).
-		Set("extra_info", extraInfo).
 		Set("version", squirrel.Expr("version + 1")).
 		Set("updated_at", squirrel.Expr("now()")).
 		Where("id = ?", id).
 		Where("version = ?", expectedVersion).
 		Suffix("RETURNING version")
+}
+
+// execVersionedSarUpdate runs a versionedSarUpdateQuery: no row returned means
+// the version moved, models.ErrSarVersionConflict.
+func execVersionedSarUpdate(ctx context.Context, exec Executor, query squirrel.UpdateBuilder) (int, error) {
+	newVersion, err := SqlToOptionalRow(ctx, exec, query, pgx.RowTo[int])
+	if err != nil {
+		return 0, err
+	}
+	if newVersion == nil {
+		return 0, models.ErrSarVersionConflict
+	}
+	return *newVersion, nil
+}
+
+func updateSarDeclarationDocumentQuery(
+	id uuid.UUID, expectedVersion int, document []byte, analysis, extraInfo string,
+) squirrel.UpdateBuilder {
+	return versionedSarUpdateQuery(id, expectedVersion).
+		Set("document", json.RawMessage(document)).
+		Set("analysis", analysis).
+		Set("extra_info", extraInfo)
 }
 
 // UpdateSarDeclarationDocument performs an optimistic-concurrency update: it
@@ -118,14 +137,7 @@ func (repo *MarbleDbRepository) UpdateSarDeclarationDocument(
 		return 0, err
 	}
 	query := updateSarDeclarationDocumentQuery(id, expectedVersion, document, analysis, extraInfo)
-	newVersion, err := SqlToOptionalRow(ctx, exec, query, pgx.RowTo[int])
-	if err != nil {
-		return 0, err
-	}
-	if newVersion == nil {
-		return 0, models.ErrSarVersionConflict
-	}
-	return *newVersion, nil
+	return execVersionedSarUpdate(ctx, exec, query)
 }
 
 // UpdateSarDeclarationStructuredContext updates the declaration document,
@@ -142,25 +154,9 @@ func (repo *MarbleDbRepository) UpdateSarDeclarationStructuredContext(
 	if err != nil {
 		return 0, errors.Wrap(err, "cannot marshal sar structured_context")
 	}
-	query := NewQueryBuilder().
-		Update(dbmodels.TABLE_SAR_DECLARATIONS).
-		Set("document", json.RawMessage(document)).
-		Set("analysis", analysis).
-		Set("extra_info", extraInfo).
-		Set("structured_context", scVal).
-		Set("version", squirrel.Expr("version + 1")).
-		Set("updated_at", squirrel.Expr("now()")).
-		Where("id = ?", id).
-		Where("version = ?", expectedVersion).
-		Suffix("RETURNING version")
-	newVersion, err := SqlToOptionalRow(ctx, exec, query, pgx.RowTo[int])
-	if err != nil {
-		return 0, err
-	}
-	if newVersion == nil {
-		return 0, models.ErrSarVersionConflict
-	}
-	return *newVersion, nil
+	query := updateSarDeclarationDocumentQuery(id, expectedVersion, document, analysis, extraInfo).
+		Set("structured_context", scVal)
+	return execVersionedSarUpdate(ctx, exec, query)
 }
 
 // BumpSarDeclarationVersion increments the declaration version under an
@@ -172,21 +168,7 @@ func (repo *MarbleDbRepository) BumpSarDeclarationVersion(
 	if err := validateMarbleDbExecutor(exec); err != nil {
 		return 0, err
 	}
-	query := NewQueryBuilder().
-		Update(dbmodels.TABLE_SAR_DECLARATIONS).
-		Set("version", squirrel.Expr("version + 1")).
-		Set("updated_at", squirrel.Expr("now()")).
-		Where("id = ?", id).
-		Where("version = ?", expectedVersion).
-		Suffix("RETURNING version")
-	newVersion, err := SqlToOptionalRow(ctx, exec, query, pgx.RowTo[int])
-	if err != nil {
-		return 0, err
-	}
-	if newVersion == nil {
-		return 0, models.ErrSarVersionConflict
-	}
-	return *newVersion, nil
+	return execVersionedSarUpdate(ctx, exec, versionedSarUpdateQuery(id, expectedVersion))
 }
 
 // UpdateSarDeclarationStatus moves a declaration to a new life cycle state and
@@ -416,8 +398,8 @@ func (repo *MarbleDbRepository) ListSarTableMappings(
 	}
 	query := NewQueryBuilder().
 		Select("t.table_name", "t.item_kind", "f.field_name", "f.item_kind", "f.fact_path").
-		From(dbmodels.TABLE_SAR_TABLE_MAPPINGS + " t").
-		LeftJoin(dbmodels.TABLE_SAR_FIELD_MAPPINGS + " f ON f.organization_id = t.organization_id AND f.table_name = t.table_name").
+		From(dbmodels.TABLE_SAR_TABLE_MAPPINGS+" t").
+		LeftJoin(dbmodels.TABLE_SAR_FIELD_MAPPINGS+" f ON f.organization_id = t.organization_id AND f.table_name = t.table_name").
 		Where(squirrel.Eq{"t.organization_id": organizationId}).
 		OrderBy("t.table_name ASC", "f.field_name ASC")
 	tables := make([]models.SarTableMapping, 0)
@@ -522,15 +504,7 @@ func (repo *MarbleDbRepository) CountSarDeclarationDocuments(
 		Select("count(*)").
 		From(dbmodels.TABLE_SAR_DOCUMENTS).
 		Where(squirrel.Eq{"declaration_id": declarationId})
-	sql, args, err := query.ToSql()
-	if err != nil {
-		return 0, errors.Wrap(err, "cannot build sar document count query")
-	}
-	var count int
-	if err := exec.QueryRow(ctx, sql, args...).Scan(&count); err != nil {
-		return 0, errors.Wrap(err, "cannot count sar documents")
-	}
-	return count, nil
+	return SqlToRow(ctx, exec, query, pgx.RowTo[int])
 }
 
 func (repo *MarbleDbRepository) UpsertSarDeclarationDocument(

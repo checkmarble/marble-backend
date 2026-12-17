@@ -31,17 +31,11 @@ func (uc *Usecase) PutConfidenceRating(
 		return core.DeclarationState{}, models.NewSarErrorf(
 			models.BadParameterError, models.SarCodeInvalidRequest, "invalid confidence rating: %s", rating)
 	}
-	var cleanNote *string
-	if note != nil {
-		trimmed := strings.TrimSpace(*note)
-		if utf8.RuneCountInString(trimmed) > MaxConfidenceRatingNoteLength {
-			return core.DeclarationState{}, models.NewSarErrorf(
-				models.BadParameterError, models.SarCodeInvalidRequest,
-				"the note is longer than %d characters", MaxConfidenceRatingNoteLength)
-		}
-		if trimmed != "" {
-			cleanNote = &trimmed
-		}
+	cleanNote := trimOptionalString(note)
+	if cleanNote != nil && utf8.RuneCountInString(*cleanNote) > MaxConfidenceRatingNoteLength {
+		return core.DeclarationState{}, models.NewSarErrorf(
+			models.BadParameterError, models.SarCodeInvalidRequest,
+			"the note is longer than %d characters", MaxConfidenceRatingNoteLength)
 	}
 	if rating == models.SarConfidenceLow && cleanNote == nil {
 		return core.DeclarationState{}, models.NewSarError(

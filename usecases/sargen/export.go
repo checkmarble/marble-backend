@@ -199,18 +199,31 @@ func (uc *Usecase) deleteOrphanExportBlob(ctx context.Context, exportId uuid.UUI
 // DownloadExport checks the export belongs to declarationId. The file is read
 // from the configured case-manager bucket, like the case files.
 func (uc *Usecase) DownloadExport(ctx context.Context, declarationId, exportId uuid.UUID) (models.Blob, error) {
-	exec := uc.executorFactory.NewExecutor()
-	if _, err := uc.loadDeclaration(ctx, exec, declarationId); err != nil {
-		return models.Blob{}, err
-	}
-	e, err := uc.repository.GetSarDeclarationExport(ctx, exec, exportId)
+	_, e, err := uc.loadExport(ctx, declarationId, exportId)
 	if err != nil {
 		return models.Blob{}, err
 	}
-	if e.DeclarationId != declarationId {
-		return models.Blob{}, models.NewSarError(models.NotFoundError, models.SarCodeNotFound, "export not found for this declaration")
-	}
 	return uc.blobRepository.GetBlob(ctx, uc.bucketUrl, e.FileReference)
+}
+
+// loadExport loads and authorizes the declaration, then its export: an export
+// of another declaration is not found.
+func (uc *Usecase) loadExport(ctx context.Context, declarationId, exportId uuid.UUID,
+) (models.SarDeclaration, models.SarDeclarationExport, error) {
+	exec := uc.executorFactory.NewExecutor()
+	d, err := uc.loadDeclaration(ctx, exec, declarationId)
+	if err != nil {
+		return models.SarDeclaration{}, models.SarDeclarationExport{}, err
+	}
+	e, err := uc.repository.GetSarDeclarationExport(ctx, exec, exportId)
+	if err != nil {
+		return models.SarDeclaration{}, models.SarDeclarationExport{}, err
+	}
+	if e.DeclarationId != declarationId {
+		return models.SarDeclaration{}, models.SarDeclarationExport{},
+			models.NewSarError(models.NotFoundError, models.SarCodeNotFound, "export not found for this declaration")
+	}
+	return d, e, nil
 }
 
 // ExportSnapshot is the document saved with an export: what the regulator's
@@ -224,17 +237,9 @@ type ExportSnapshot struct {
 // GetExportSnapshot checks the export belongs to declarationId and decodes the
 // document copy saved with it.
 func (uc *Usecase) GetExportSnapshot(ctx context.Context, declarationId, exportId uuid.UUID) (ExportSnapshot, error) {
-	exec := uc.executorFactory.NewExecutor()
-	d, err := uc.loadDeclaration(ctx, exec, declarationId)
+	d, e, err := uc.loadExport(ctx, declarationId, exportId)
 	if err != nil {
 		return ExportSnapshot{}, err
-	}
-	e, err := uc.repository.GetSarDeclarationExport(ctx, exec, exportId)
-	if err != nil {
-		return ExportSnapshot{}, err
-	}
-	if e.DeclarationId != declarationId {
-		return ExportSnapshot{}, models.NewSarError(models.NotFoundError, models.SarCodeNotFound, "export not found for this declaration")
 	}
 	doc, err := decodeDocument(e.Document)
 	if err != nil {

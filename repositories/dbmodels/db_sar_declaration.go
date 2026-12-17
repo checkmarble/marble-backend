@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/checkmarble/marble-backend/models"
+	"github.com/checkmarble/marble-backend/pure_utils"
 	"github.com/checkmarble/marble-backend/utils"
 	"github.com/cockroachdb/errors"
 	"github.com/google/uuid"
@@ -49,14 +50,22 @@ type DBSarDeclaration struct {
 
 var SarDeclarationColumns = utils.ColumnList[DBSarDeclaration]()
 
+// unmarshalNullableJSON decodes a nullable JSON column: SQL or JSON null is nil.
+func unmarshalNullableJSON[T any](raw json.RawMessage) (*T, error) {
+	if pure_utils.NormalizeNullJSON(raw) == nil {
+		return nil, nil
+	}
+	var v T
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return nil, err
+	}
+	return &v, nil
+}
+
 func AdaptSarDeclaration(db DBSarDeclaration) (models.SarDeclaration, error) {
-	var sc *models.SarStructuredContext
-	if len(db.StructuredContext) > 0 && string(db.StructuredContext) != "null" {
-		var parsed models.SarStructuredContext
-		if err := json.Unmarshal(db.StructuredContext, &parsed); err != nil {
-			return models.SarDeclaration{}, errors.Wrap(err, "invalid sar structured_context")
-		}
-		sc = &parsed
+	sc, err := unmarshalNullableJSON[models.SarStructuredContext](db.StructuredContext)
+	if err != nil {
+		return models.SarDeclaration{}, errors.Wrap(err, "invalid sar structured_context")
 	}
 	return models.SarDeclaration{
 		Id:                           db.Id,
@@ -151,17 +160,13 @@ type DBSarDeclarationExport struct {
 var SarDeclarationExportColumns = utils.ColumnList[DBSarDeclarationExport]()
 
 func AdaptSarDeclarationExport(db DBSarDeclarationExport) (models.SarDeclarationExport, error) {
-	var docs []models.SarExportDocument
-	if len(db.Documents) > 0 && string(db.Documents) != "null" {
-		if err := json.Unmarshal(db.Documents, &docs); err != nil {
-			return models.SarDeclarationExport{}, errors.Wrap(err, "invalid sar export documents")
-		}
+	docs, err := unmarshalNullableJSON[[]models.SarExportDocument](db.Documents)
+	if err != nil {
+		return models.SarDeclarationExport{}, errors.Wrap(err, "invalid sar export documents")
 	}
-	var artifacts []models.SarExportArtifact
-	if len(db.Artifacts) > 0 && string(db.Artifacts) != "null" {
-		if err := json.Unmarshal(db.Artifacts, &artifacts); err != nil {
-			return models.SarDeclarationExport{}, errors.Wrap(err, "invalid sar export artifacts")
-		}
+	artifacts, err := unmarshalNullableJSON[[]models.SarExportArtifact](db.Artifacts)
+	if err != nil {
+		return models.SarDeclarationExport{}, errors.Wrap(err, "invalid sar export artifacts")
 	}
 	return models.SarDeclarationExport{
 		Id:                 db.Id,
@@ -172,8 +177,8 @@ func AdaptSarDeclarationExport(db DBSarDeclarationExport) (models.SarDeclaration
 		Sha256:             db.Sha256,
 		CreatedBy:          db.CreatedBy,
 		CreatedAt:          db.CreatedAt,
-		Documents:          docs,
-		Artifacts:          artifacts,
+		Documents:          pure_utils.PtrValueOrDefault(docs, nil),
+		Artifacts:          pure_utils.PtrValueOrDefault(artifacts, nil),
 	}, nil
 }
 
@@ -186,17 +191,15 @@ type DBSarDeclarationExportMeta struct {
 }
 
 func AdaptSarDeclarationExportMeta(db DBSarDeclarationExportMeta) (models.SarDeclarationExport, error) {
-	var docs []models.SarExportDocument
-	if len(db.Documents) > 0 && string(db.Documents) != "null" {
-		if err := json.Unmarshal(db.Documents, &docs); err != nil {
-			return models.SarDeclarationExport{}, errors.Wrap(err, "invalid sar export documents")
-		}
+	docs, err := unmarshalNullableJSON[[]models.SarExportDocument](db.Documents)
+	if err != nil {
+		return models.SarDeclarationExport{}, errors.Wrap(err, "invalid sar export documents")
 	}
 	return models.SarDeclarationExport{
 		Id:                 db.Id,
 		DeclarationId:      db.DeclarationId,
 		DeclarationVersion: db.DeclarationVersion,
-		Documents:          docs,
+		Documents:          pure_utils.PtrValueOrDefault(docs, nil),
 		CreatedAt:          db.CreatedAt,
 	}, nil
 }
@@ -219,13 +222,9 @@ type DBSarDeclarationDocument struct {
 var SarDeclarationDocumentColumns = utils.ColumnList[DBSarDeclarationDocument]()
 
 func AdaptSarDeclarationDocument(db DBSarDeclarationDocument) (models.SarDeclarationDocument, error) {
-	var idDetails *models.SarDocumentIdentityDetails
-	if len(db.IdentityDetails) > 0 && string(db.IdentityDetails) != "null" {
-		var parsed models.SarDocumentIdentityDetails
-		if err := json.Unmarshal(db.IdentityDetails, &parsed); err != nil {
-			return models.SarDeclarationDocument{}, errors.Wrap(err, "invalid sar document identity_details")
-		}
-		idDetails = &parsed
+	idDetails, err := unmarshalNullableJSON[models.SarDocumentIdentityDetails](db.IdentityDetails)
+	if err != nil {
+		return models.SarDeclarationDocument{}, errors.Wrap(err, "invalid sar document identity_details")
 	}
 	var mode *models.SarDocumentDeliveryMode
 	if db.DeliveryMode != nil {
@@ -271,22 +270,3 @@ func AdaptSarConfidenceRating(db DBSarConfidenceRating) (models.SarConfidenceRat
 		UpdatedAt:     db.UpdatedAt,
 	}, nil
 }
-
-type DBSarTableMapping struct {
-	OrganizationId uuid.UUID `db:"organization_id"`
-	TableName      string    `db:"table_name"`
-	ItemKind       string    `db:"item_kind"`
-}
-
-type DBSarFieldMapping struct {
-	OrganizationId uuid.UUID `db:"organization_id"`
-	TableName      string    `db:"table_name"`
-	FieldName      string    `db:"field_name"`
-	ItemKind       string    `db:"item_kind"`
-	FactPath       string    `db:"fact_path"`
-}
-
-var (
-	SarTableMappingColumns = utils.ColumnList[DBSarTableMapping]()
-	SarFieldMappingColumns = utils.ColumnList[DBSarFieldMapping]()
-)
