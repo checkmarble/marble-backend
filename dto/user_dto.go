@@ -20,6 +20,19 @@ type User struct {
 	TfaEnabled     *bool         `json:"tfa_enabled,omitempty"`
 }
 
+// UserRef identifies the user who performed an action, with the name to show for them.
+type UserRef struct {
+	UserId string `json:"user_id"`
+	Name   string `json:"name"`
+}
+
+func AdaptUserRef(ref *models.UserRef) *UserRef {
+	if ref == nil {
+		return nil
+	}
+	return &UserRef{UserId: string(ref.UserId), Name: ref.Name}
+}
+
 type TenantUser struct {
 	UserId         string    `json:"user_id"`
 	Email          string    `json:"email"`

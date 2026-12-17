@@ -18,6 +18,7 @@ import (
 // Inside a scenario iteration, there are fields that can be mutated even after the scenario iteration
 // has been committed (i.e. is no longer draft, i.e. has a non-nil Version field):
 //   - the scenario's Archived state
+//   - the name of the user who committed it (CommittedBy.Name), read from the users table
 //   - and in each one of the Rules:
 //   - its AiDescription
 //   - its SnoozeGroupId
@@ -101,14 +102,14 @@ func (repo *MarbleDbRepository) ListScenarioIterationsMetadata(
 		return nil, err
 	}
 
-	sql := NewQueryBuilder().
-		Select(dbmodels.SelectScenarioIterationMetadataColumn...).
-		From(dbmodels.TABLE_SCENARIO_ITERATIONS).
+	sql := withScenarioIterationCommit(NewQueryBuilder().
+		Select(columnsNames("si", dbmodels.SelectScenarioIterationMetadataColumn)...).
+		From(dbmodels.TABLE_SCENARIO_ITERATIONS + " AS si")).
 		Where(squirrel.Eq{
-			"org_id":      organizationId,
-			"scenario_id": filters.ScenarioId,
+			"si.org_id":      organizationId,
+			"si.scenario_id": filters.ScenarioId,
 		}).
-		OrderBy("created_at DESC")
+		OrderBy("si.created_at DESC")
 
 	return SqlToListOfModels(
 		ctx,
@@ -132,7 +133,24 @@ func selectScenarioIterations() squirrel.SelectBuilder {
 		GroupBy("si.id").
 		OrderBy("si.created_at DESC")
 
-	return query
+	return withScenarioIterationCommit(query)
+}
+
+// withScenarioIterationCommit selects the columns of dbmodels.DBScenarioIterationCommit for the
+// scenario iterations aliased as "si".
+func withScenarioIterationCommit(query squirrel.SelectBuilder) squirrel.SelectBuilder {
+	return query.Columns(
+		"si.version_note",
+		"si.committed_at",
+		selectUserRow("si.committed_by", "committed_by"),
+	)
+}
+
+// selectUserRow selects, as alias, the users row referenced by userIdColumn, or NULL when it is
+// null. Scan it into a *dbmodels.DBUserResult.
+func selectUserRow(userIdColumn, alias string) string {
+	return fmt.Sprintf("(SELECT row(%s) FROM %s AS u WHERE u.id = %s) AS %s",
+		strings.Join(columnsNames("u", dbmodels.UserFields), ","), dbmodels.TABLE_USERS, userIdColumn, alias)
 }
 
 func (repo *MarbleDbRepository) ListAllRulesAndScreenings(

@@ -12,6 +12,7 @@ type ScenarioPublication struct {
 	ScenarioIterationId string    `json:"scenario_iteration_id"`
 	PublicationAction   string    `json:"publication_action"`
 	CreatedAt           time.Time `json:"created_at"`
+	PublishedBy         *UserRef  `json:"published_by"`
 }
 
 func AdaptScenarioPublicationDto(sp models.ScenarioPublication) ScenarioPublication {
@@ -21,6 +22,7 @@ func AdaptScenarioPublicationDto(sp models.ScenarioPublication) ScenarioPublicat
 		ScenarioIterationId: sp.ScenarioIterationId,
 		PublicationAction:   sp.PublicationAction.String(),
 		CreatedAt:           sp.CreatedAt,
+		PublishedBy:         AdaptUserRef(sp.PublishedBy),
 	}
 }
 
