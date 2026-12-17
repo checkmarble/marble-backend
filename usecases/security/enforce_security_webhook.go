@@ -37,3 +37,10 @@ func (e *EnforceSecurityImpl) CanModifyWebhook(ctx context.Context, webhook mode
 		utils.EnforceOrganizationAccess(e.Credentials, webhook.OrganizationId),
 	)
 }
+
+func (e *EnforceSecurityImpl) CanReadWebhookDeliveries(ctx context.Context, organizationId uuid.UUID) error {
+	return errors.Join(
+		e.Permission(models.WEBHOOK),
+		utils.EnforceOrganizationAccess(e.Credentials, organizationId),
+	)
+}
