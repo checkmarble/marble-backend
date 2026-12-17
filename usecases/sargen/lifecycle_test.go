@@ -21,7 +21,9 @@ func TestLifecycle_CreatedSarIsPending(t *testing.T) {
 	st := createFresh(t, uc, f)
 
 	require.Equal(t, models.SarStatusPending, st.Declaration.Status)
-	require.Equal(t, []models.SarDeclarationAction{models.SarActionSendForReview, models.SarActionCancel}, st.AllowedActions)
+	require.Equal(t, []models.SarDeclarationAction{
+		models.SarActionSendForReview, models.SarActionFile, models.SarActionCancel,
+	}, st.AllowedActions)
 	ev := lastCaseEvent(t, f)
 	require.Equal(t, models.SarDeclarationCreated, ev.EventType)
 	require.Equal(t, models.SarDeclarationResourceType, *ev.ResourceType)
@@ -60,7 +62,7 @@ func TestLifecycle_SendForReviewKeepsTheVersion(t *testing.T) {
 	require.Equal(t, d.Version, st.Declaration.Version, "a state change never bumps the version")
 	require.NotNil(t, st.Declaration.SubmittedAt)
 	require.Equal(t, []models.SarDeclarationAction{
-		models.SarActionRecall, models.SarActionSendBack, models.SarActionCancel,
+		models.SarActionRecall, models.SarActionSendBack, models.SarActionFile, models.SarActionCancel,
 	}, st.AllowedActions)
 
 	ts, err := uc.ListTransitions(f.Ctx, d.Id)
@@ -169,7 +171,7 @@ func TestLifecycle_TransitionChecks(t *testing.T) {
 		_, err := uc.Transition(f.Ctx, d.Id, d.Version, models.SarActionRecall, "")
 		requireSarCode(t, err, models.SarCodeTransitionNotAllowed)
 	})
-	t.Run("filing is not served", func(t *testing.T) {
+	t.Run("filing needs its details", func(t *testing.T) {
 		uc, f := newTestUsecase(t)
 		d := seedValidDeclaration(t, uc, f)
 		_, err := uc.Transition(f.Ctx, d.Id, d.Version, models.SarActionFile, "")

@@ -50,6 +50,12 @@ var transitionRules = map[models.SarDeclarationAction]transitionRule{
 		needsNote: true,
 		event:     models.SarDeclarationSentBack,
 	},
+	// Marking as filed goes through File, which takes the filing details.
+	models.SarActionFile: {
+		from:  []models.SarDeclarationStatus{models.SarStatusPending, models.SarStatusInReview},
+		to:    models.SarStatusFiled,
+		event: models.SarDeclarationFiled,
+	},
 	models.SarActionCancel: {
 		from:      []models.SarDeclarationStatus{models.SarStatusPending, models.SarStatusInReview},
 		to:        models.SarStatusCancelled,
@@ -59,11 +65,12 @@ var transitionRules = map[models.SarDeclarationAction]transitionRule{
 }
 
 // servedActions are the actions this backend performs, in the order
-// allowed_actions lists them. Filing (models.SarActionFile) is not served yet.
+// allowed_actions lists them.
 var servedActions = []models.SarDeclarationAction{
 	models.SarActionSendForReview,
 	models.SarActionRecall,
 	models.SarActionSendBack,
+	models.SarActionFile,
 	models.SarActionCancel,
 }
 
@@ -105,16 +112,17 @@ func requireExportable(d models.SarDeclaration) error {
 }
 
 // Transition moves a SAR to a new state: send for review, recall, send back or
-// cancel. Checks, under the row lock: case access, no active job
-// (ErrGenerationInProgress), the version (models.ErrSarVersionConflict) and
-// the current state (sar_transition_not_allowed). A send back needs a comment
-// and a cancel a reason (400). The version does not change; the transition
-// and its case event are recorded with the new state.
+// cancel (marking as filed is File). Checks, under the row lock: case access,
+// no active job (ErrGenerationInProgress), the version
+// (models.ErrSarVersionConflict) and the current state
+// (sar_transition_not_allowed). A send back needs a comment and a cancel a
+// reason (400). The version does not change; the transition and its case event
+// are recorded with the new state.
 func (uc *Usecase) Transition(ctx context.Context, id uuid.UUID, version int,
 	action models.SarDeclarationAction, note string,
 ) (core.DeclarationState, error) {
 	rule, ok := transitionRules[action]
-	if !ok {
+	if !ok || action == models.SarActionFile {
 		return core.DeclarationState{}, models.NewSarErrorf(models.BadParameterError, models.SarCodeInvalidRequest,
 			"unknown action: %s", action)
 	}
@@ -127,7 +135,41 @@ func (uc *Usecase) Transition(ctx context.Context, id uuid.UUID, version int,
 		return core.DeclarationState{}, models.NewSarErrorf(models.BadParameterError, models.SarCodeInvalidRequest,
 			"the comment is longer than %d characters", MaxTransitionNoteLength)
 	}
+	return uc.transition(ctx, id, version, action, func(tx repositories.Transaction, d *models.SarDeclaration) (recordedTransition, error) {
+		if uc.requireConfidenceRatings && action == models.SarActionSendForReview {
+			if err := uc.checkRatingsFor(ctx, tx, *d, models.SarRatingRoleAnalyst); err != nil {
+				return recordedTransition{}, err
+			}
+		}
+		now := uc.now().UTC().Truncate(time.Microsecond)
+		switch action {
+		case models.SarActionSendForReview:
+			d.SubmittedAt, d.SubmittedBy = &now, actorId(ctx)
+		case models.SarActionCancel:
+			d.CancelledAt, d.CancelledBy, d.CancelReason = &now, actorId(ctx), &note
+		}
+		return recordedTransition{note: note, eventValue: note, at: now}, nil
+	})
+}
 
+// recordedTransition is what an action records besides the state change: the
+// transition's note and export, the case event's value and the time.
+type recordedTransition struct {
+	note       string
+	exportId   *uuid.UUID
+	eventValue string
+	at         time.Time
+}
+
+// transition runs action on the SAR in one transaction. Under the row lock it
+// checks case access, no active job, the version and that the current state
+// allows the action, then lets apply check the rest and set the columns of
+// the new state on d. It saves the new state with its transition and case
+// event and returns the state read back in the transaction.
+func (uc *Usecase) transition(ctx context.Context, id uuid.UUID, version int, action models.SarDeclarationAction,
+	apply func(tx repositories.Transaction, d *models.SarDeclaration) (recordedTransition, error),
+) (core.DeclarationState, error) {
+	rule := transitionRules[action]
 	exec := uc.executorFactory.NewExecutor()
 	// Fail early (404 / 403) before taking the row lock.
 	if _, err := uc.loadDeclaration(ctx, exec, id); err != nil {
@@ -152,40 +194,27 @@ func (uc *Usecase) Transition(ctx context.Context, id uuid.UUID, version int,
 			return models.NewSarErrorf(models.ConflictError, models.SarCodeTransitionNotAllowed,
 				"this SAR is %s: this action is not possible", statusLabel(d.Status))
 		}
-		if uc.requireConfidenceRatings && action == models.SarActionSendForReview {
-			format, err := uc.formatOf(d)
-			if err != nil {
-				return err
-			}
-			if err := uc.checkConfidenceRatingsComplete(ctx, tx, format, d.Id, models.SarRatingRoleAnalyst); err != nil {
-				return err
-			}
-		}
-
-		now := uc.now().UTC().Truncate(time.Microsecond)
-		actor := actorId(ctx)
 		from := d.Status
-		d.Status = rule.to
-		switch action {
-		case models.SarActionSendForReview:
-			d.SubmittedAt, d.SubmittedBy = &now, actor
-		case models.SarActionCancel:
-			d.CancelledAt, d.CancelledBy, d.CancelReason = &now, actor, &note
+		rec, err := apply(tx, &d)
+		if err != nil {
+			return err
 		}
+		d.Status = rule.to
 		t := models.SarDeclarationTransition{
 			Id:            pure_utils.NewId(),
 			DeclarationId: d.Id,
 			Action:        action,
 			FromStatus:    from,
 			ToStatus:      rule.to,
-			ActorId:       actor,
-			Note:          note,
-			CreatedAt:     now,
+			ActorId:       actorId(ctx),
+			Note:          rec.note,
+			ExportId:      rec.exportId,
+			CreatedAt:     rec.at,
 		}
 		if err := uc.repository.UpdateSarDeclarationStatus(ctx, tx, d, t); err != nil {
 			return err
 		}
-		if err := uc.recordCaseEvent(ctx, tx, d, rule.event, note); err != nil {
+		if err := uc.recordCaseEvent(ctx, tx, d, rule.event, rec.eventValue); err != nil {
 			return err
 		}
 		// Read back in the transaction: once committed, the call succeeds.
@@ -200,6 +229,18 @@ func (uc *Usecase) Transition(ctx context.Context, id uuid.UUID, version int,
 		return core.DeclarationState{}, err
 	}
 	return state, nil
+}
+
+// checkRatingsFor refuses (sar_ratings_incomplete) while role has not rated
+// every section of the SAR's format.
+func (uc *Usecase) checkRatingsFor(ctx context.Context, exec repositories.Executor,
+	d models.SarDeclaration, role models.SarConfidenceRatingRole,
+) error {
+	format, err := uc.formatOf(d)
+	if err != nil {
+		return err
+	}
+	return uc.checkConfidenceRatingsComplete(ctx, exec, format, d.Id, role)
 }
 
 // ListTransitions returns the state changes of a SAR, oldest first.

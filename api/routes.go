@@ -532,7 +532,11 @@ func addRoutes(r *gin.Engine, conf Configuration, uc usecases.Usecases, auth uti
 	router.POST("/sar-declarations/:id/send-for-review", tom, handleSendSarForReview(uc))
 	router.POST("/sar-declarations/:id/recall", tom, handleRecallSar(uc))
 	router.POST("/sar-declarations/:id/send-back", tom, handleSendSarBack(uc))
+	router.POST("/sar-declarations/:id/file", tom, handleFileSar(uc))
 	router.POST("/sar-declarations/:id/cancel", tom, handleCancelSar(uc))
+	router.POST("/sar-declarations/:id/acknowledgments", tom, limits.RequestSizeLimiter(sarAcknowledgmentMaxBody),
+		handleUploadSarAcknowledgment(uc))
+	router.GET("/sar-declarations/:id/acknowledgments/:acknowledgment_id/download", tom, handleDownloadSarAcknowledgment(uc))
 	router.GET("/sar-declarations/:id/history", tom, handleListSarTransitions(uc))
 	router.GET("/sar-declarations/:id/documents", tom, handleListSarDocuments(uc))
 	router.PATCH("/sar-declarations/:id/documents", tom, handleUpdateSarDocuments(uc))

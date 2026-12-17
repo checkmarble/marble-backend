@@ -61,7 +61,8 @@ func TestSarDeclaration_NarrativeDraft(t *testing.T) {
 	require.Empty(t, before.NarrativeDraft)
 	require.Nil(t, before.NarrativeDraftedAt)
 
-	require.NoError(t, repo.UpdateSarDeclarationNarrative(ctx, exec, declaration.Id, "Un récit."))
+	require.NoError(t, repo.UpdateSarDeclarationNarrative(ctx, exec, declaration.Id, "Un récit.",
+		models.SarStructuredContext{}, time.Now()))
 
 	after, err := repo.GetSarDeclaration(ctx, exec, declaration.Id)
 	require.NoError(t, err)
@@ -231,4 +232,57 @@ func TestSarDeclaration_DocumentsStructuredContextRatingsAndComplement(t *testin
 	assert.Equal(t, decl.Id, *loadedComp.ComplementOf)
 	require.NotNil(t, loadedComp.ComplementOfReceiptReference)
 	assert.Equal(t, "RCP-1", *loadedComp.ComplementOfReceiptReference)
+}
+
+func TestSarDeclaration_Filing(t *testing.T) {
+	ctx := t.Context()
+	orgID, caseID, repo, exec := sarTestFixture(t)
+	d := newTestSarDeclaration(orgID, caseID)
+	require.NoError(t, repo.CreateSarDeclaration(ctx, exec, d))
+
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	export := models.SarDeclarationExport{
+		Id: uuid.New(), DeclarationId: d.Id, DeclarationVersion: d.Version, Document: []byte(`{}`),
+		FileReference: "x.xml", Sha256: "sha", CreatedAt: now,
+	}
+	require.NoError(t, repo.CreateSarDeclarationExport(ctx, exec, export))
+	ack := models.SarAcknowledgment{
+		Id: uuid.New(), DeclarationId: d.Id, FileName: "ar.pdf", ContentType: "application/pdf",
+		Size: 42, FileReference: "ack", CreatedAt: now,
+	}
+	require.NoError(t, repo.CreateSarAcknowledgment(ctx, exec, ack))
+	gotAck, err := repo.GetSarAcknowledgment(ctx, exec, ack.Id)
+	require.NoError(t, err)
+	gotAck.CreatedAt = gotAck.CreatedAt.UTC()
+	require.Equal(t, ack, gotAck)
+	_, err = repo.GetSarAcknowledgment(ctx, exec, uuid.New())
+	require.ErrorIs(t, err, models.NotFoundError)
+
+	filedAt := time.Date(2026, 12, 17, 0, 0, 0, 0, time.UTC)
+	d.Status = models.SarStatusFiled
+	d.Filing = &models.SarFiling{
+		ExportId: export.Id, ReceiptReference: "ERMES-1", FiledAt: filedAt, RecordedAt: now, AcknowledgmentId: ack.Id,
+	}
+	require.NoError(t, repo.UpdateSarDeclarationStatus(ctx, exec, d, models.SarDeclarationTransition{
+		Id: uuid.New(), DeclarationId: d.Id, Action: models.SarActionFile, FromStatus: models.SarStatusPending,
+		ToStatus: models.SarStatusFiled, ExportId: &export.Id, CreatedAt: now,
+	}))
+
+	filed, err := repo.GetSarDeclaration(ctx, exec, d.Id)
+	require.NoError(t, err)
+	require.Equal(t, models.SarStatusFiled, filed.Status)
+	require.NotNil(t, filed.Filing)
+	assert.Equal(t, export.Id, filed.Filing.ExportId)
+	assert.Equal(t, "ERMES-1", filed.Filing.ReceiptReference)
+	assert.Equal(t, "2026-12-17", filed.Filing.FiledAt.Format(time.DateOnly))
+	assert.Equal(t, now, filed.Filing.RecordedAt.UTC())
+	assert.Equal(t, ack.Id, filed.Filing.AcknowledgmentId)
+
+	// The filing columns are set together or not at all.
+	_, err = pgPool.Exec(ctx, "UPDATE sar_declarations SET receipt_reference = NULL WHERE id = $1", d.Id)
+	require.Error(t, err)
+
+	// Deleting the SAR deletes its exports and acknowledgments, which it refers to.
+	_, err = pgPool.Exec(ctx, "DELETE FROM sar_declarations WHERE id = $1", d.Id)
+	require.NoError(t, err)
 }

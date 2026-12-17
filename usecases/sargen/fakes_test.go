@@ -266,7 +266,11 @@ type fakeRepo struct {
 	CaseEvents  []models.CreateCaseEventAttributes
 	Documents   map[uuid.UUID]map[uuid.UUID]models.SarDeclarationDocument
 	Ratings     map[uuid.UUID]map[string]models.SarConfidenceRating
-	now         func() time.Time
+	// Acknowledgments are the uploaded acknowledgments of receipt; FailAcknowledgmentCreate
+	// makes CreateSarAcknowledgment fail.
+	Acknowledgments          map[uuid.UUID]models.SarAcknowledgment
+	FailAcknowledgmentCreate error
+	now                      func() time.Time
 }
 
 func newFakeRepo() *fakeRepo {
@@ -276,7 +280,29 @@ func newFakeRepo() *fakeRepo {
 		Exports:      map[uuid.UUID]models.SarDeclarationExport{},
 		Documents:    map[uuid.UUID]map[uuid.UUID]models.SarDeclarationDocument{},
 		Ratings:      map[uuid.UUID]map[string]models.SarConfidenceRating{},
+
+		Acknowledgments: map[uuid.UUID]models.SarAcknowledgment{},
 	}
+}
+
+func (r *fakeRepo) CreateSarAcknowledgment(_ context.Context, _ repositories.Executor, a models.SarAcknowledgment) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.FailAcknowledgmentCreate != nil {
+		return r.FailAcknowledgmentCreate
+	}
+	r.Acknowledgments[a.Id] = a
+	return nil
+}
+
+func (r *fakeRepo) GetSarAcknowledgment(_ context.Context, _ repositories.Executor, id uuid.UUID) (models.SarAcknowledgment, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	a, ok := r.Acknowledgments[id]
+	if !ok {
+		return models.SarAcknowledgment{}, errors.Wrap(models.NotFoundError, "acknowledgment")
+	}
+	return a, nil
 }
 
 func inTx(exec repositories.Executor) bool {
@@ -316,6 +342,9 @@ func (r *fakeRepo) UpdateSarDeclarationStatus(_ context.Context, _ repositories.
 	}
 	stored.Status, stored.SubmittedAt, stored.SubmittedBy = d.Status, d.SubmittedAt, d.SubmittedBy
 	stored.CancelledAt, stored.CancelledBy, stored.CancelReason = d.CancelledAt, d.CancelledBy, d.CancelReason
+	if d.Filing != nil {
+		stored.Filing = d.Filing
+	}
 	stored.UpdatedAt = time.Now()
 	r.Declarations[d.Id] = stored
 	r.Transitions = append(r.Transitions, t)

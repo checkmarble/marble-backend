@@ -2,6 +2,7 @@ package sargen
 
 import (
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -17,6 +18,15 @@ func markDeclarationFiled(t *testing.T, f *fakes, id uuid.UUID, receiptRef strin
 	d, ok := f.Repo.Declarations[id]
 	require.True(t, ok)
 	d.Status = models.SarStatusFiled
+	ack := models.SarAcknowledgment{Id: uuid.New(), DeclarationId: id, FileName: "ar.pdf", Size: 3}
+	f.Repo.Acknowledgments[ack.Id] = ack
+	d.Filing = &models.SarFiling{
+		ExportId:         uuid.New(),
+		ReceiptReference: receiptRef,
+		FiledAt:          f.Clock.Now().UTC().Truncate(24 * time.Hour),
+		RecordedAt:       f.Clock.Now(),
+		AcknowledgmentId: ack.Id,
+	}
 	f.Repo.Declarations[id] = d
 	f.Repo.Transitions = append(f.Repo.Transitions, models.SarDeclarationTransition{
 		Id:            uuid.New(),
@@ -24,7 +34,6 @@ func markDeclarationFiled(t *testing.T, f *fakes, id uuid.UUID, receiptRef strin
 		Action:        models.SarActionFile,
 		FromStatus:    models.SarStatusInReview,
 		ToStatus:      models.SarStatusFiled,
-		Note:          receiptRef,
 		CreatedAt:     f.Clock.Now(),
 	})
 }
