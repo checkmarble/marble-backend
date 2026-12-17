@@ -42,6 +42,9 @@ const (
 	SarCodeRatingsIncomplete         SarErrorCode = "sar_ratings_incomplete"
 	SarCodeAnalysisHumanWritten      SarErrorCode = "sar_analysis_human_written"
 	SarCodeAnalysisOverwrite         SarErrorCode = "sar_analysis_overwrite_unconfirmed"
+	// SarCodeExportOutdated: the export to file is not the latest one of the
+	// current version.
+	SarCodeExportOutdated SarErrorCode = "sar_export_outdated"
 )
 
 // SarError is a refusal of a SAR generation operation: a stable Code the front
@@ -113,7 +116,43 @@ type SarDeclaration struct {
 	// case; ComplementOfReceiptReference snapshots the source SAR's receipt.
 	ComplementOf                 *uuid.UUID
 	ComplementOfReceiptReference *string
+
+	// Filing is set once the SAR is marked as filed, nil before.
+	Filing *SarFiling
 }
+
+// SarFiling records that an analyst filed an export of the SAR on the
+// regulator's platform: Marble does not send the file. FiledAt is the date the
+// regulator received it (a date, at midnight UTC); RecordedAt when it was
+// marked as filed in Marble.
+type SarFiling struct {
+	ExportId         uuid.UUID
+	ReceiptReference string
+	FiledAt          time.Time
+	FiledBy          *uuid.UUID
+	RecordedAt       time.Time
+	AcknowledgmentId uuid.UUID
+}
+
+// SarAcknowledgment is the acknowledgment of receipt the regulator sent back,
+// uploaded before the SAR is marked as filed. FileReference is its key in the
+// case manager bucket.
+type SarAcknowledgment struct {
+	Id            uuid.UUID
+	DeclarationId uuid.UUID
+	FileName      string
+	ContentType   string
+	Size          int64
+	FileReference string
+	CreatedBy     *uuid.UUID
+	CreatedAt     time.Time
+}
+
+// SarAcknowledgmentMaxBytes bounds the size of an acknowledgment of receipt.
+const SarAcknowledgmentMaxBytes = 20 * 1024 * 1024
+
+// SarReceiptReferenceMaxLength bounds the receipt reference, in characters.
+const SarReceiptReferenceMaxLength = 200
 
 // SarDeclarationStatus is the life cycle state of a SAR. Pending and In review
 // are current; Filed and Cancelled are history. Only a Pending SAR can be

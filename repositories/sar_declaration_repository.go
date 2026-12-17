@@ -198,7 +198,7 @@ func (repo *MarbleDbRepository) UpdateSarDeclarationStatus(
 	if err := validateMarbleDbExecutor(exec); err != nil {
 		return err
 	}
-	err := ExecBuilder(ctx, exec, NewQueryBuilder().
+	query := NewQueryBuilder().
 		Update(dbmodels.TABLE_SAR_DECLARATIONS).
 		Set("status", string(d.Status)).
 		Set("submitted_at", d.SubmittedAt).
@@ -207,7 +207,17 @@ func (repo *MarbleDbRepository) UpdateSarDeclarationStatus(
 		Set("cancelled_by", d.CancelledBy).
 		Set("cancel_reason", d.CancelReason).
 		Set("updated_at", squirrel.Expr("now()")).
-		Where(squirrel.Eq{"id": d.Id}))
+		Where(squirrel.Eq{"id": d.Id})
+	if f := d.Filing; f != nil {
+		query = query.
+			Set("filed_export_id", f.ExportId).
+			Set("receipt_reference", f.ReceiptReference).
+			Set("filed_at", f.FiledAt).
+			Set("filed_by", f.FiledBy).
+			Set("filing_recorded_at", f.RecordedAt).
+			Set("acknowledgment_id", f.AcknowledgmentId)
+	}
+	err := ExecBuilder(ctx, exec, query)
 	if err != nil {
 		if IsUniqueViolationErrorOf(err, sarOneCurrentPerCaseIndex) {
 			return models.ErrSarCurrentExists
@@ -220,6 +230,29 @@ func (repo *MarbleDbRepository) UpdateSarDeclarationStatus(
 		Columns("id", "declaration_id", "action", "from_status", "to_status", "actor_id", "note", "export_id", "created_at").
 		Values(t.Id, t.DeclarationId, string(t.Action), string(t.FromStatus), string(t.ToStatus),
 			t.ActorId, t.Note, t.ExportId, createdAt))
+}
+
+// CreateSarAcknowledgment records an uploaded acknowledgment of receipt.
+func (repo *MarbleDbRepository) CreateSarAcknowledgment(ctx context.Context, exec Executor, a models.SarAcknowledgment) error {
+	if err := validateMarbleDbExecutor(exec); err != nil {
+		return err
+	}
+	return ExecBuilder(ctx, exec, NewQueryBuilder().
+		Insert(dbmodels.TABLE_SAR_ACKNOWLEDGMENTS).
+		Columns("id", "declaration_id", "file_name", "content_type", "size", "file_reference", "created_by", "created_at").
+		Values(a.Id, a.DeclarationId, a.FileName, a.ContentType, a.Size, a.FileReference, a.CreatedBy,
+			timeOrNow(a.CreatedAt)))
+}
+
+func (repo *MarbleDbRepository) GetSarAcknowledgment(ctx context.Context, exec Executor, id uuid.UUID) (models.SarAcknowledgment, error) {
+	if err := validateMarbleDbExecutor(exec); err != nil {
+		return models.SarAcknowledgment{}, err
+	}
+	return SqlToModel(ctx, exec, NewQueryBuilder().
+		Select(dbmodels.SarAcknowledgmentColumns...).
+		From(dbmodels.TABLE_SAR_ACKNOWLEDGMENTS).
+		Where(squirrel.Eq{"id": id}),
+		dbmodels.AdaptSarAcknowledgment)
 }
 
 // ListSarDeclarationTransitions returns the state changes of a declaration,

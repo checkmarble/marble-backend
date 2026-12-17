@@ -62,6 +62,8 @@ type SarDeclarationRepository interface {
 		declarationId uuid.UUID) ([]models.SarConfidenceRating, error)
 	UpsertSarConfidenceRating(ctx context.Context, exec repositories.Executor,
 		r models.SarConfidenceRating) error
+	CreateSarAcknowledgment(ctx context.Context, exec repositories.Executor, a models.SarAcknowledgment) error
+	GetSarAcknowledgment(ctx context.Context, exec repositories.Executor, id uuid.UUID) (models.SarAcknowledgment, error)
 }
 
 // CaseReader loads a case (not filtered by organization: callers must check).
@@ -346,6 +348,14 @@ func (uc *Usecase) buildState(ctx context.Context, exec repositories.Executor, d
 	if err != nil {
 		return core.DeclarationState{}, err
 	}
+	var acknowledgment *models.SarAcknowledgment
+	if d.Filing != nil {
+		a, err := uc.repository.GetSarAcknowledgment(ctx, exec, d.Filing.AcknowledgmentId)
+		if err != nil {
+			return core.DeclarationState{}, err
+		}
+		acknowledgment = &a
+	}
 	actions := allowedActions(d.Status)
 	if d.Status == models.SarStatusFiled {
 		hasCurrent, err := uc.caseHasCurrentSar(ctx, exec, d.CaseId)
@@ -373,6 +383,7 @@ func (uc *Usecase) buildState(ctx context.Context, exec repositories.Executor, d
 		ConfidenceRatings:    ratings,
 		RatingSections:       core.RatingSections(format.Spec()),
 		LinkedDocumentsCount: linkedDocsCount,
+		Acknowledgment:       acknowledgment,
 	}, nil
 }
 
@@ -550,19 +561,9 @@ func (uc *Usecase) CreateDeclarationWithComplement(
 				}
 			}
 
-			// Snapshot the receipt reference from the source SAR's file transition
-			// note (until the filing switch adds a dedicated receipt_reference column).
-			ts, err := uc.repository.ListSarDeclarationTransitions(ctx, tx, source.Id)
-			if err != nil {
-				return err
-			}
-			for _, t := range slices.Backward(ts) {
-				if t.Action == models.SarActionFile {
-					if ref := strings.TrimSpace(t.Note); ref != "" {
-						decl.ComplementOfReceiptReference = &ref
-						break
-					}
-				}
+			// Snapshot the receipt reference of the source SAR's filing.
+			if source.Filing != nil {
+				decl.ComplementOfReceiptReference = utils.Ptr(source.Filing.ReceiptReference)
 			}
 		}
 

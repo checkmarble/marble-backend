@@ -96,6 +96,9 @@ type DeclarationState struct {
 	StructuredContext *StructuredContextView
 	// ConfidenceRatings are the recorded analyst/validator ratings per section.
 	ConfidenceRatings []models.SarConfidenceRating
+	// Acknowledgment is the acknowledgment of receipt of a Filed SAR, nil
+	// before (set by buildState).
+	Acknowledgment *models.SarAcknowledgment
 	// RatingSections lists the exported sections of the format that can be rated.
 	RatingSections []models.SarRatingSection
 	// LinkedDocumentsCount is the number of case files linked to this SAR.

@@ -9,6 +9,7 @@ import (
 	"github.com/checkmarble/marble-backend/models"
 	"github.com/checkmarble/marble-backend/pure_utils"
 	"github.com/checkmarble/marble-backend/usecases/sargen/core"
+	"github.com/checkmarble/marble-backend/utils"
 )
 
 // ---- formats and spec ----
@@ -193,9 +194,11 @@ type SarDeclarationDto struct {
 	AllowedActions []string   `json:"allowed_actions"`
 	SubmittedAt    *time.Time `json:"submitted_at"`
 	SubmittedBy    *uuid.UUID `json:"submitted_by"`
-	CancelledAt    *time.Time `json:"cancelled_at"`
-	CancelledBy    *uuid.UUID `json:"cancelled_by"`
-	CancelReason   *string    `json:"cancel_reason"`
+	// Filing is set once the SAR is filed, null before.
+	Filing       *SarFilingDto `json:"filing"`
+	CancelledAt  *time.Time    `json:"cancelled_at"`
+	CancelledBy  *uuid.UUID    `json:"cancelled_by"`
+	CancelReason *string       `json:"cancel_reason"`
 
 	StructuredContext            *SarStructuredContextDto `json:"structured_context"`
 	ConfidenceRatings            []SarConfidenceRatingDto `json:"confidence_ratings"`
@@ -261,6 +264,8 @@ type SarDeclarationSummaryDto struct {
 	CreatedAt                    time.Time  `json:"created_at"`
 	UpdatedAt                    time.Time  `json:"updated_at"`
 	Status                       string     `json:"status"`
+	FiledAt                      *string    `json:"filed_at"`
+	ReceiptReference             *string    `json:"receipt_reference"`
 	CancelledAt                  *time.Time `json:"cancelled_at"`
 	CancelReason                 *string    `json:"cancel_reason"`
 	ComplementOf                 *uuid.UUID `json:"complement_of"`
@@ -268,13 +273,18 @@ type SarDeclarationSummaryDto struct {
 }
 
 func AdaptSarDeclarationSummaryDto(d models.SarDeclaration) SarDeclarationSummaryDto {
-	return SarDeclarationSummaryDto{
+	out := SarDeclarationSummaryDto{
 		Id: d.Id, CaseId: d.CaseId, FormatKey: d.FormatKey,
 		Version: d.Version, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt,
 		Status: string(d.Status), CancelledAt: d.CancelledAt, CancelReason: d.CancelReason,
 		ComplementOf:                 d.ComplementOf,
 		ComplementOfReceiptReference: d.ComplementOfReceiptReference,
 	}
+	if d.Filing != nil {
+		out.FiledAt = utils.Ptr(d.Filing.FiledAt.Format(time.DateOnly))
+		out.ReceiptReference = utils.Ptr(d.Filing.ReceiptReference)
+	}
+	return out
 }
 
 // ---- life cycle ----
@@ -293,6 +303,53 @@ type SarSendBackInput struct {
 type SarCancelInput struct {
 	Version int    `json:"version" binding:"required,min=1"`
 	Reason  string `json:"reason" binding:"required,max=2000"`
+}
+
+// SarFileInput marks a SAR as filed: filed_at is the date the regulator
+// received it (YYYY-MM-DD).
+type SarFileInput struct {
+	Version          int       `json:"version" binding:"required,min=1"`
+	ExportId         uuid.UUID `json:"export_id" binding:"required"`
+	ReceiptReference string    `json:"receipt_reference" binding:"required,max=200"`
+	FiledAt          string    `json:"filed_at" binding:"required"`
+	AcknowledgmentId uuid.UUID `json:"acknowledgment_id" binding:"required"`
+}
+
+type SarAcknowledgmentDto struct {
+	Id          uuid.UUID `json:"id"`
+	FileName    string    `json:"file_name"`
+	ContentType string    `json:"content_type,omitempty"`
+	Size        int64     `json:"size"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
+func AdaptSarAcknowledgmentDto(a models.SarAcknowledgment) SarAcknowledgmentDto {
+	return SarAcknowledgmentDto{
+		Id: a.Id, FileName: a.FileName, ContentType: a.ContentType, Size: a.Size, CreatedAt: a.CreatedAt,
+	}
+}
+
+type SarFilingDto struct {
+	ExportId         uuid.UUID             `json:"export_id"`
+	ReceiptReference string                `json:"receipt_reference"`
+	FiledAt          string                `json:"filed_at"`
+	FiledBy          *uuid.UUID            `json:"filed_by"`
+	RecordedAt       time.Time             `json:"recorded_at"`
+	Acknowledgment   *SarAcknowledgmentDto `json:"acknowledgment"`
+}
+
+func adaptSarFilingDto(f *models.SarFiling, a *models.SarAcknowledgment) *SarFilingDto {
+	if f == nil {
+		return nil
+	}
+	out := &SarFilingDto{
+		ExportId: f.ExportId, ReceiptReference: f.ReceiptReference, FiledAt: f.FiledAt.Format(time.DateOnly),
+		FiledBy: f.FiledBy, RecordedAt: f.RecordedAt,
+	}
+	if a != nil {
+		out.Acknowledgment = utils.Ptr(AdaptSarAcknowledgmentDto(*a))
+	}
+	return out
 }
 
 type SarTransitionDto struct {
@@ -653,6 +710,7 @@ func AdaptSarDeclarationDto(st core.DeclarationState) SarDeclarationDto {
 		Status:          string(d.Status),
 		AllowedActions:  pure_utils.Map(st.AllowedActions, func(a models.SarDeclarationAction) string { return string(a) }),
 		SubmittedAt:     d.SubmittedAt, SubmittedBy: d.SubmittedBy,
+		Filing:      adaptSarFilingDto(d.Filing, st.Acknowledgment),
 		CancelledAt: d.CancelledAt, CancelledBy: d.CancelledBy, CancelReason: d.CancelReason,
 		StructuredContext:            AdaptSarStructuredContextDto(st.StructuredContext),
 		ConfidenceRatings:            pure_utils.Map(st.ConfidenceRatings, AdaptSarConfidenceRatingDto),

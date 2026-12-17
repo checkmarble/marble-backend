@@ -2,6 +2,7 @@ package api
 
 import (
 	"io"
+	"mime"
 	"net/http"
 	"strconv"
 	"strings"
@@ -659,6 +660,92 @@ func handleCancelSar(uc usecases.Usecases) gin.HandlerFunc {
 	return sarTransitionHandler(uc, models.SarActionCancel, func(in dto.SarCancelInput) (int, string) {
 		return in.Version, in.Reason
 	})
+}
+
+func handleFileSar(uc usecases.Usecases) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, ok := sarUuidParam(c, "id")
+		if !ok {
+			return
+		}
+		var in dto.SarFileInput
+		if !sarBindJSON(c, &in) {
+			return
+		}
+		st, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().File(c.Request.Context(), id,
+			sargen.FileInput{
+				Version:          in.Version,
+				ExportId:         in.ExportId,
+				ReceiptReference: in.ReceiptReference,
+				FiledAt:          in.FiledAt,
+				AcknowledgmentId: in.AcknowledgmentId,
+			})
+		sarState(c, http.StatusOK, st, err)
+	}
+}
+
+// sarAcknowledgmentMaxBody bounds the multipart body of an acknowledgment
+// upload (route middleware): the file and room for the multipart framing.
+const sarAcknowledgmentMaxBody = models.SarAcknowledgmentMaxBytes + 1024*1024
+
+func handleUploadSarAcknowledgment(uc usecases.Usecases) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, ok := sarUuidParam(c, "id")
+		if !ok {
+			return
+		}
+		fh, err := c.FormFile("file")
+		if err != nil {
+			presentSarError(c, models.NewSarErrorf(models.BadParameterError, models.SarCodeInvalidRequest,
+				"an acknowledgment file under %d MB is required", models.SarAcknowledgmentMaxBytes/(1024*1024)))
+			return
+		}
+		f, err := fh.Open()
+		if presentSarError(c, errors.Wrap(err, "cannot open the uploaded acknowledgment")) {
+			return
+		}
+		defer f.Close()
+		a, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().UploadAcknowledgment(
+			c.Request.Context(), id, sargen.AcknowledgmentUpload{
+				FileName:    fh.Filename,
+				ContentType: fh.Header.Get("Content-Type"),
+				Size:        fh.Size,
+				Content:     f,
+			})
+		if presentSarError(c, err) {
+			return
+		}
+		c.JSON(http.StatusCreated, dto.AdaptSarAcknowledgmentDto(a))
+	}
+}
+
+func handleDownloadSarAcknowledgment(uc usecases.Usecases) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, ok := sarUuidParam(c, "id")
+		if !ok {
+			return
+		}
+		ackId, ok := sarUuidParam(c, "acknowledgment_id")
+		if !ok {
+			return
+		}
+		a, blob, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().DownloadAcknowledgment(
+			c.Request.Context(), id, ackId)
+		if presentSarError(c, err) {
+			return
+		}
+		defer blob.ReadCloser.Close()
+		// Read the whole file (at most 20 MB) before answering: a read error is
+		// then an error response, never a 200 with a truncated file.
+		content, err := io.ReadAll(blob.ReadCloser)
+		if presentSarError(c, errors.Wrap(err, "cannot read the acknowledgment file")) {
+			return
+		}
+		// Always a download, never rendered: the uploaded content type is not trusted.
+		c.Header("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": a.FileName}))
+		c.Header("X-Content-Type-Options", "nosniff")
+		c.Data(http.StatusOK, "application/octet-stream", content)
+	}
 }
 
 func handleListSarTransitions(uc usecases.Usecases) gin.HandlerFunc {

@@ -20,6 +20,7 @@ const (
 	TABLE_SAR_TRANSITIONS         = "sar_declaration_transitions"
 	TABLE_SAR_DOCUMENTS           = "sar_declaration_documents"
 	TABLE_SAR_CONFIDENCE_RATINGS  = "sar_confidence_ratings"
+	TABLE_SAR_ACKNOWLEDGMENTS     = "sar_declaration_acknowledgments"
 )
 
 type DBSarDeclaration struct {
@@ -46,6 +47,13 @@ type DBSarDeclaration struct {
 	StructuredContext            json.RawMessage `db:"structured_context"`
 	ComplementOf                 *uuid.UUID      `db:"complement_of"`
 	ComplementOfReceiptReference *string         `db:"complement_of_receipt_reference"`
+	// The filing columns are all set once the SAR is filed, all null before.
+	FiledExportId    *uuid.UUID `db:"filed_export_id"`
+	ReceiptReference *string    `db:"receipt_reference"`
+	FiledAt          *time.Time `db:"filed_at"`
+	FiledBy          *uuid.UUID `db:"filed_by"`
+	FilingRecordedAt *time.Time `db:"filing_recorded_at"`
+	AcknowledgmentId *uuid.UUID `db:"acknowledgment_id"`
 }
 
 var SarDeclarationColumns = utils.ColumnList[DBSarDeclaration]()
@@ -66,6 +74,18 @@ func AdaptSarDeclaration(db DBSarDeclaration) (models.SarDeclaration, error) {
 	sc, err := unmarshalNullableJSON[models.SarStructuredContext](db.StructuredContext)
 	if err != nil {
 		return models.SarDeclaration{}, errors.Wrap(err, "invalid sar structured_context")
+	}
+	var filing *models.SarFiling
+	if db.FiledExportId != nil && db.ReceiptReference != nil && db.FiledAt != nil &&
+		db.FilingRecordedAt != nil && db.AcknowledgmentId != nil {
+		filing = &models.SarFiling{
+			ExportId:         *db.FiledExportId,
+			ReceiptReference: *db.ReceiptReference,
+			FiledAt:          *db.FiledAt,
+			FiledBy:          db.FiledBy,
+			RecordedAt:       *db.FilingRecordedAt,
+			AcknowledgmentId: *db.AcknowledgmentId,
+		}
 	}
 	return models.SarDeclaration{
 		Id:                           db.Id,
@@ -90,6 +110,7 @@ func AdaptSarDeclaration(db DBSarDeclaration) (models.SarDeclaration, error) {
 		StructuredContext:            sc,
 		ComplementOf:                 db.ComplementOf,
 		ComplementOfReceiptReference: db.ComplementOfReceiptReference,
+		Filing:                       filing,
 	}, nil
 }
 
@@ -270,4 +291,21 @@ func AdaptSarConfidenceRating(db DBSarConfidenceRating) (models.SarConfidenceRat
 		Note:          db.Note,
 		UpdatedAt:     db.UpdatedAt,
 	}, nil
+}
+
+type DBSarAcknowledgment struct {
+	Id            uuid.UUID  `db:"id"`
+	DeclarationId uuid.UUID  `db:"declaration_id"`
+	FileName      string     `db:"file_name"`
+	ContentType   string     `db:"content_type"`
+	Size          int64      `db:"size"`
+	FileReference string     `db:"file_reference"`
+	CreatedBy     *uuid.UUID `db:"created_by"`
+	CreatedAt     time.Time  `db:"created_at"`
+}
+
+var SarAcknowledgmentColumns = utils.ColumnList[DBSarAcknowledgment]()
+
+func AdaptSarAcknowledgment(db DBSarAcknowledgment) (models.SarAcknowledgment, error) {
+	return models.SarAcknowledgment(db), nil
 }
