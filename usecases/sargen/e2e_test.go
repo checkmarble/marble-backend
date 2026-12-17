@@ -50,8 +50,10 @@ func (r *e2eRepo) UpdateSarDeclarationDocument(ctx context.Context, e repositori
 	return r.f.Repo.UpdateSarDeclarationDocument(ctx, e, id, version, doc, analysis)
 }
 
-func (r *e2eRepo) UpdateSarDeclarationNarrative(ctx context.Context, e repositories.Executor, id uuid.UUID, narrative string) error {
-	return r.f.Repo.UpdateSarDeclarationNarrative(ctx, e, id, narrative)
+func (r *e2eRepo) UpdateSarDeclarationNarrative(ctx context.Context, e repositories.Executor, id uuid.UUID,
+	narrative string, sc models.SarStructuredContext, at time.Time,
+) error {
+	return r.f.Repo.UpdateSarDeclarationNarrative(ctx, e, id, narrative, sc, at)
 }
 
 func (r *e2eRepo) ListSarSelection(ctx context.Context, e repositories.Executor, id uuid.UUID) ([]models.SarSelectedObject, error) {
@@ -432,13 +434,23 @@ func e2eOrchestrator(f *fakes, llm engine.LLM, prompts e2ePrompts) (*engine.Orch
 // analysis and the selection of one client, one account and five transactions.
 func e2eReady(t *testing.T) (*Usecase, *fakes, uuid.UUID) {
 	t.Helper()
+	return e2eReadyWith(t,
+		"Le client a reçu et viré cinq opérations en mars 2026 vers deux sociétés, sans rapport avec son activité.")
+}
+
+// e2eReadyWith is e2eReady with the given analysis, none when empty.
+func e2eReadyWith(t *testing.T, analysis string) (*Usecase, *fakes, uuid.UUID) {
+	t.Helper()
 	uc, f := newTestUsecase(t)
 	genSetSettings(f, genCompleteSettings())
 	declId := createFresh(t, uc, f).Declaration.Id
 
-	st, err := writeAnalysis(f.Ctx, uc, declId, f.Repo.Declarations[declId].Version,
-		"Le client a reçu et viré cinq opérations en mars 2026 vers deux sociétés, sans rapport avec son activité.")
+	st, err := uc.GetDeclaration(f.Ctx, declId)
 	require.NoError(t, err)
+	if analysis != "" {
+		st, err = writeAnalysis(f.Ctx, uc, declId, st.Declaration.Version, analysis)
+		require.NoError(t, err)
+	}
 
 	now := time.Now()
 	add := []core.SelectionAdd{}
@@ -579,6 +591,77 @@ func TestGenerate_EndToEndWithScriptedLLM(t *testing.T) {
 	out, err := exec.Command("xmllint", "--noout", "--schema",
 		"formats/tracfin/testdata/financier-v1.4.0-test.xsd", outPath).CombinedOutput()
 	require.NoError(t, err, "xmllint rejected the output:\n%s", string(out))
+}
+
+// The analysis drafted on the Inputs step (analysis job) is what every step of
+// the draft reads as the analyst's text: it is in the task data of each LLM
+// step, and the understanding note is checked against it.
+func TestGenerate_DraftReadsTheDraftedAnalysis(t *testing.T) {
+	uc, f, declId := e2eReadyWith(t, "")
+	selDataModel(f)
+	// The layout of the prompt, with the phrases the scripted understanding note
+	// quotes.
+	drafted := "Résumé\nLe client a reçu et viré cinq opérations en mars 2026 vers deux sociétés.\n\n" +
+		"Personnes concernées et profil\n- Paul Martin, titulaire du compte a1.\n\n" +
+		"Description de l'activité\n- Cinq virements du 1er au 5 mars 2026, 1 500 EUR au total.\n\n" +
+		"Signaux d'alerte et motifs du soupçon\n- Profil : des virements sans rapport avec son activité."
+	// The model first answers one block of text: it is sent back with the
+	// layout problems, and the model lays it out.
+	block := strings.ReplaceAll(drafted, "\n", " ")
+	script := e2eScript()
+	script[models.SarGenerationTracfinNarrativePromptPath] = []engine.AgentStep{
+		e2eFinal(m{"narrative": block}), e2eFinal(m{"narrative": drafted}),
+	}
+	llm := &e2eLLM{script: script, runs: map[string]int{}, Requests: map[string]int{}}
+	o, repo := e2eOrchestrator(f, llm, e2ePrompts{})
+
+	// Without an analysis the draft cannot start.
+	_, err := uc.StartGeneration(f.Ctx, declId)
+	requireSarCode(t, err, models.SarCodeGenerationPrecondition)
+
+	// Inputs step: the Case Agent drafts the analysis, stored before the draft.
+	analysisJob, err := uc.StartAnalysis(f.Ctx, declId, false)
+	require.NoError(t, err)
+	require.NoError(t, o.RunJob(f.Ctx, analysisJob.Id))
+	done, err := f.Gen.GetSarGenerationJob(f.Ctx, nil, analysisJob.Id)
+	require.NoError(t, err)
+	require.Equal(t, models.SarJobStatusDone, done.Status, done.Error)
+	st, err := uc.GetDeclaration(f.Ctx, declId)
+	require.NoError(t, err)
+	assert.Equal(t, 2, llm.Requests[models.SarGenerationTracfinNarrativePromptPath], "the block of text was sent back")
+	assert.Equal(t, drafted, st.StructuredContext.Analysis.Text)
+	assert.Equal(t, "llm", st.StructuredContext.Analysis.Origin)
+	assert.Equal(t, drafted, st.Declaration.AnalystText())
+	assert.Equal(t, drafted, st.Doc.Values[core.Path("analyse")].Value)
+	assert.Empty(t, repo.tasksOfKind("understanding"), "the analysis job runs no draft step")
+
+	// Draft & edit: the generation reads the stored analysis.
+	job, err := uc.StartGeneration(f.Ctx, declId)
+	require.NoError(t, err)
+	require.NoError(t, o.RunJob(f.Ctx, job.Id))
+	done, err = f.Gen.GetSarGenerationJob(f.Ctx, nil, job.Id)
+	require.NoError(t, err)
+	require.Equal(t, models.SarJobStatusDone, done.Status, done.Error)
+
+	want, err := json.Marshal(drafted)
+	require.NoError(t, err)
+	for _, path := range []string{
+		"sar_generation/tracfin/understanding.md", "sar_generation/tracfin/placement.md",
+		"sar_generation/tracfin/fill_person.md", "sar_generation/tracfin/fill_transaction.md",
+		"sar_generation/tracfin/judgment.md", "sar_generation/tracfin/review.md",
+	} {
+		require.NotEmpty(t, llm.Prompts[path], "%s ran", path)
+		for _, prompt := range llm.Prompts[path] {
+			assert.Contains(t, prompt, `"analysis":`+string(want), "%s reads the drafted analysis", path)
+		}
+	}
+	// The understanding note quotes the analysis: its quotes were checked
+	// against the drafted text, and the task is done.
+	for _, task := range repo.tasksOfKind("understanding") {
+		assert.Equal(t, models.SarJobStatusDone, task.Status, task.Error)
+	}
+	assert.Equal(t, 2, llm.Requests[models.SarGenerationTracfinNarrativePromptPath],
+		"the generation does not draft the analysis again")
 }
 
 // A prompt missing from the prompts filesystem fails the job with its path.

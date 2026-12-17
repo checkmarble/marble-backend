@@ -323,7 +323,7 @@ func (uc *Usecase) buildState(ctx context.Context, exec repositories.Executor, d
 	now := uc.now()
 	var activeJobId *uuid.UUID
 	for _, j := range jobs {
-		// A stale active job reads failed (see lastGeneration): not active.
+		// A stale active job reads failed (see lastJobState): not active.
 		if isActiveJob(j.Status) && !uc.isStaleAt(j, now) {
 			id := j.Id
 			activeJobId = &id
@@ -366,7 +366,8 @@ func (uc *Usecase) buildState(ctx context.Context, exec repositories.Executor, d
 		LastExportAt:         last,
 		ActiveJobId:          activeJobId,
 		SelectionFrozen:      frozen,
-		Generation:           uc.lastGeneration(jobs, now),
+		Generation:           uc.lastJobState(jobs, models.SarJobKindGenerate, now),
+		AnalysisGeneration:   uc.lastJobState(jobs, models.SarJobKindAnalysis, now),
 		AllowedActions:       actions,
 		StructuredContext:    core.BuildStructuredContextView(d, doc, format.Spec()),
 		ConfidenceRatings:    ratings,
@@ -1052,11 +1053,11 @@ func (uc *Usecase) recompute(ctx context.Context, format core.Format, doc *core.
 	}
 }
 
-// lastGeneration returns the state of the most recent generate job (jobs are
-// newest first), nil when there is none.
-func (uc *Usecase) lastGeneration(jobs []models.SarGenerationJob, now time.Time) *core.GenerationState {
+// lastJobState returns the state of the most recent job of the given kind
+// (jobs are newest first), nil when there is none.
+func (uc *Usecase) lastJobState(jobs []models.SarGenerationJob, kind models.SarJobKind, now time.Time) *core.GenerationState {
 	for _, j := range jobs {
-		if j.Kind != models.SarJobKindGenerate {
+		if j.Kind != kind {
 			continue
 		}
 		g := &core.GenerationState{Status: j.Status, JobId: j.Id, Error: j.Error}

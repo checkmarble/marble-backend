@@ -537,6 +537,7 @@ func addRoutes(r *gin.Engine, conf Configuration, uc usecases.Usecases, auth uti
 	router.GET("/sar-declarations/:id/documents", tom, handleListSarDocuments(uc))
 	router.PATCH("/sar-declarations/:id/documents", tom, handleUpdateSarDocuments(uc))
 	router.PUT("/sar-declarations/:id/structured-context", tom, handleUpdateSarStructuredContext(uc))
+	router.POST("/sar-declarations/:id/structured-context/analysis/generate", tom, handleGenerateSarAnalysis(uc))
 	router.PUT("/sar-declarations/:id/confidence-ratings/:section_key", tom, handlePutSarConfidenceRating(uc))
 	router.GET("/sar-declarations/:id/candidates", tom, handleListSarCandidates(uc))
 	router.GET("/sar-declarations/:id/navigate", tom, handleNavigateSar(uc))

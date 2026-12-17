@@ -105,6 +105,10 @@ var (
 	// ErrRateLimitedTooLong: the provider rate-limited the job for more than
 	// RateLimitMaxDuration; the job is marked failed and the River job cancelled.
 	ErrRateLimitedTooLong = errors.New("LLM provider rate limit exceeded for too long")
+	// ErrAnalysisHumanWritten: a narrative task finished over an analysis the
+	// analyst wrote; nothing is written. The usecase refuses to start such a
+	// job and the edits wait for the job, so only a stale job meets it.
+	ErrAnalysisHumanWritten = errors.New("the analysis was written by the analyst: it is not replaced")
 )
 
 // detached returns a context that survives the cancellation of ctx.
@@ -133,8 +137,11 @@ type DeclarationRepository interface {
 	// UpdateSarDeclarationDocument returns the new version, or models.ErrSarVersionConflict.
 	UpdateSarDeclarationDocument(ctx context.Context, exec repositories.Executor, id uuid.UUID,
 		expectedVersion int, document []byte, analysis string) (int, error)
-	// UpdateSarDeclarationNarrative stores the narrative a narrative task drafted.
-	UpdateSarDeclarationNarrative(ctx context.Context, exec repositories.Executor, id uuid.UUID, narrative string) error
+	// UpdateSarDeclarationNarrative stores the narrative a narrative task drafted
+	// and the structured context that holds it as its Analysis section, at the
+	// given time.
+	UpdateSarDeclarationNarrative(ctx context.Context, exec repositories.Executor, id uuid.UUID,
+		narrative string, sc models.SarStructuredContext, at time.Time) error
 }
 
 type SelectionRepository interface {
@@ -924,6 +931,14 @@ func (r *jobRun) applyOutput(ctx context.Context, tx repositories.Transaction, r
 	)
 
 	var structuredRejected []rejectedView
+	if rt.spec.Kind == core.TaskKindNarrative {
+		// The analyst may have written the analysis since the job started: a
+		// human analysis is never replaced (see StartAnalysis).
+		sc := core.EffectiveStructuredContext(decl, doc, r.format.Spec())
+		if core.AnalysisHumanWritten(sc) {
+			return false, ErrAnalysisHumanWritten
+		}
+	}
 	if !isReview {
 		if len(out.Structured) > 0 {
 			// Applied to a copy first: a structured output citing objects outside
@@ -1244,7 +1259,14 @@ func (r *jobRun) applyOutput(ctx context.Context, tx repositories.Transaction, r
 		if !ok {
 			return false, errors.New("invalid structured output: the narrative is empty")
 		}
-		if err := o.declarations.UpdateSarDeclarationNarrative(ctx, tx, r.declId, narrative); err != nil {
+		// The narrative becomes the Analysis section, to review; the Actions
+		// section is kept as it is.
+		at := time.Now().UTC().Truncate(time.Microsecond)
+		sc := core.EffectiveStructuredContext(decl, doc, r.format.Spec())
+		sc.Analysis = models.SarStructuredContextSection{
+			Text: narrative, DraftText: &narrative, Origin: string(core.OriginLLM), UpdatedAt: &at,
+		}
+		if err := o.declarations.UpdateSarDeclarationNarrative(ctx, tx, r.declId, narrative, sc, at); err != nil {
 			return false, errors.Wrap(err, "cannot save the narrative")
 		}
 	}
@@ -1349,9 +1371,10 @@ func (r *jobRun) applyCompute(ctx context.Context, tx repositories.Transaction, 
 // corrections) and marks the job done.
 func (r *jobRun) finish(ctx context.Context) error {
 	o := r.o
-	if r.job.Kind != models.SarJobKindReview {
+	if r.job.Kind == models.SarJobKindGenerate {
 		// The backend questions were asked before the review; this pass only adds
-		// what is still missing (never twice the same paths).
+		// what is still missing (never twice the same paths). A review job asks
+		// none here, an analysis job none at all.
 		if err := r.askBackendQuestions(ctx); err != nil {
 			return errors.Wrap(err, "compute failed")
 		}

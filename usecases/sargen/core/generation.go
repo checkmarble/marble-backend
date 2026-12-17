@@ -20,12 +20,12 @@ type TaskKind string
 // Findings replace the open review findings of the declaration.
 const TaskKindReview TaskKind = "review"
 
-// TaskKindNarrative is the engine-known task kind that drafts the narrative of
-// the SAR from the case when the analyst wrote no analysis. Its structured
+// TaskKindNarrative is the engine-known task kind that drafts the Analysis
+// section of the SAR from the case data, in an analysis job
+// (models.SarJobKindAnalysis), before the generation reads it. Its structured
 // output is `{"narrative": "<text>"}`: the engine stores it on the declaration
-// (SarDeclaration.NarrativeDraft), the Format applies it to the document
-// (ApplyStructured). A Format plans it first, before the steps that read the
-// analyst's text.
+// (SarDeclaration.NarrativeDraft and StructuredContext.Analysis, origin llm,
+// to review), the Format applies it to the document (ApplyStructured).
 const TaskKindNarrative TaskKind = "narrative"
 
 // NarrativeOf returns the narrative of the structured output of a narrative

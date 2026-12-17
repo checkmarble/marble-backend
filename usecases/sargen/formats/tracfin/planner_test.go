@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -231,31 +232,69 @@ func TestPlan_FirstStepIsPlacementAfterTheUnderstanding(t *testing.T) {
 	assert.NotEmpty(t, planWaveOf(waves[0], stepFillPerson))
 }
 
-// Without an analysis the narrative is drafted first; the understanding then
-// reads the draft as the analyst's text.
-func TestPlan_NarrativeIsDraftedFirstWithoutAnalysis(t *testing.T) {
+// An analysis job only drafts the narrative (the Analysis section); a
+// generate job never drafts it, even without an analysis (StartGeneration
+// refuses that case).
+func TestPlan_AnalysisJobOnlyDraftsTheNarrative(t *testing.T) {
 	f := planFormat(t)
-	gen := models.SarJobKindGenerate
+	analysis := models.SarJobKindAnalysis
 
-	specs := f.Plan(core.PlanState{JobKind: gen, Doc: core.NewDocument()})
+	specs := f.Plan(core.PlanState{JobKind: analysis, Doc: core.NewDocument()})
 	require.Len(t, specs, 1)
 	assert.Equal(t, core.TaskKindNarrative, specs[0].Kind)
 	assert.Equal(t, models.SarGenerationTracfinNarrativePromptPath, specs[0].PromptPath)
 	assert.True(t, specs[0].FailJobOnLimit)
 	assert.True(t, specs[0].NeedsCaseContext)
 	require.NotNil(t, specs[0].OutputSchema)
+	assert.Equal(t, 20000, specs[0].Payload["max_length"])
 
-	draft := models.SarDeclaration{NarrativeDraft: "Le client a effectué des virements atypiques."}
-	specs = f.Plan(core.PlanState{JobKind: gen, Doc: core.NewDocument(), Declaration: draft,
+	// An existing analysis is redrafted (the usecase decides whether it may be).
+	drafted := models.SarDeclaration{NarrativeDraft: "Le client a effectué des virements atypiques."}
+	specs = f.Plan(core.PlanState{JobKind: analysis, Doc: core.NewDocument(), Declaration: drafted})
+	require.Len(t, specs, 1)
+	assert.Equal(t, core.TaskKindNarrative, specs[0].Kind)
+
+	specs = f.Plan(core.PlanState{JobKind: analysis, Doc: core.NewDocument(), Declaration: drafted,
 		Done: planDone(core.TaskSpec{Kind: core.TaskKindNarrative})})
+	assert.Empty(t, specs, "the job ends with the narrative")
+
+	specs = f.Plan(core.PlanState{JobKind: models.SarJobKindGenerate, Doc: core.NewDocument()})
 	require.Len(t, specs, 1)
 	assert.Equal(t, stepUnderstanding, specs[0].Kind)
-	assert.Equal(t, "Le client a effectué des virements atypiques.", specs[0].Payload["analysis"])
+}
 
-	// A job that already understood or placed never drafts a narrative.
-	specs = f.Plan(core.PlanState{JobKind: gen, Doc: core.NewDocument(), Done: planDone(core.TaskSpec{Kind: stepUnderstanding})})
+// The narrative leaves room for the Actions section in the analyst field.
+func TestPlan_NarrativeMaxLengthLeavesRoomForActions(t *testing.T) {
+	f := planFormat(t)
+	d := models.SarDeclaration{StructuredContext: &models.SarStructuredContext{
+		Actions: models.SarStructuredContextSection{Text: strings.Repeat("b", 4000)},
+	}}
+	specs := f.Plan(core.PlanState{JobKind: models.SarJobKindAnalysis, Doc: core.NewDocument(), Declaration: d})
 	require.Len(t, specs, 1)
-	assert.Equal(t, stepPlacement, specs[0].Kind)
+	assert.Equal(t, 23000-4000-2, specs[0].Payload["max_length"])
+}
+
+// wellLaidOutNarrative is a drafted analysis in the layout of the prompt.
+const wellLaidOutNarrative = "Résumé\n" +
+	"La déclaration concerne Paul Martin, client depuis 2020, pour des virements sans rapport avec son activité.\n\n" +
+	"Personnes concernées et profil\n" +
+	"- Paul Martin, né le 1er avril 1980, titulaire du compte FR7630006000011234567890189.\n" +
+	"- Société Beta SARL, bénéficiaire de trois virements.\n\n" +
+	"L'activité attendue du client n'est pas connue.\n\n" +
+	"Description de l'activité\n" +
+	"Du 1er au 5 mars 2026, cinq virements pour un total de 1 500 EUR :\n" +
+	"- 600 EUR en trois virements vers Société Beta SARL ;\n" +
+	"- 900 EUR en deux virements vers Société Gamma SAS.\n\n" +
+	"Signaux d'alerte et motifs du soupçon\n" +
+	"- Profil : les virements n'ont pas de lien avec l'activité déclarée.\n" +
+	"- Rapidité : les fonds repartent dans la journée.\n\n" +
+	"Au vu de ces éléments, l'établissement soupçonne un blanchiment."
+
+func narrativeJSON(t *testing.T, text string) json.RawMessage {
+	t.Helper()
+	raw, err := json.Marshal(map[string]string{"narrative": text})
+	require.NoError(t, err)
+	return raw
 }
 
 func TestApplyStructured_NarrativeWritesTheAnalystField(t *testing.T) {
@@ -265,12 +304,46 @@ func TestApplyStructured_NarrativeWritesTheAnalystField(t *testing.T) {
 	require.NotEmpty(t, leaf)
 
 	doc := core.NewDocument()
-	require.NoError(t, f.ApplyStructured(core.TaskKindNarrative, doc, json.RawMessage(`{"narrative":"  Un récit.  "}`), core.StructuredContext{}))
-	assert.Equal(t, core.Value{Value: "Un récit.", Origin: core.OriginLLM}, doc.Values[leaf])
+	require.NoError(t, f.ApplyStructured(core.TaskKindNarrative, doc,
+		narrativeJSON(t, "  "+wellLaidOutNarrative+"\n  "), core.StructuredContext{}))
+	assert.Equal(t, core.Value{Value: wellLaidOutNarrative, Origin: core.OriginLLM}, doc.Values[leaf])
 
 	for _, bad := range []string{`{"narrative":""}`, `{"narrative":"   "}`, `{}`, `nope`} {
 		require.Error(t, f.ApplyStructured(core.TaskKindNarrative, core.NewDocument(), json.RawMessage(bad), core.StructuredContext{}), bad)
 	}
+}
+
+// A narrative a human cannot read is sent back to the model with the reasons.
+func TestApplyStructured_NarrativeLayoutIsChecked(t *testing.T) {
+	f := planFormat(t)
+	replace := func(old, new string) string {
+		require.Contains(t, wellLaidOutNarrative, old)
+		return strings.Replace(wellLaidOutNarrative, old, new, 1)
+	}
+	block := strings.Repeat("La présente déclaration concerne deux personnes physiques. ", 15)
+	for name, tc := range map[string]struct{ text, want string }{
+		"one block of text": {block, `the title "Résumé" must be alone on its own line`},
+		"missing title": {replace("Description de l'activité\n", ""),
+			`the title "Description de l'activité" must be alone on its own line`},
+		"no blank line before a part": {replace("SAS.\n\nSignaux", "SAS.\nSignaux"),
+			`a blank line must precede the title "Signaux d'alerte et motifs du soupçon"`},
+		"long paragraph":      {replace("L'activité attendue du client n'est pas connue.", block), "exceeds 700 characters"},
+		"numbered list":       {replace("- Profil :", "1. Profil :"), `start every list item with "- "`},
+		"star list":           {replace("- Rapidité :", "* Rapidité :"), `start every list item with "- "`},
+		"markdown heading":    {replace("Résumé\n", "## Résumé\n"), "no markdown"},
+		"markdown bold":       {replace("- Profil :", "- **Profil** :"), "no markdown"},
+		"titles out of order": {replace("Résumé\n", "") + "\n\nRésumé\nFin.", "is out of order"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := f.ApplyStructured(core.TaskKindNarrative, core.NewDocument(), narrativeJSON(t, tc.text), core.StructuredContext{})
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.want)
+		})
+	}
+
+	// Typographic apostrophes and a colon after a title are accepted.
+	ok := strings.NewReplacer("Description de l'activité\n", "Description de l’activité :\n").Replace(wellLaidOutNarrative)
+	require.NoError(t, f.ApplyStructured(core.TaskKindNarrative, core.NewDocument(), narrativeJSON(t, ok), core.StructuredContext{}))
 }
 
 func TestPlan_FillTasksAfterPlacement(t *testing.T) {

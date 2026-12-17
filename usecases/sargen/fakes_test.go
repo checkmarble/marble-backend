@@ -490,19 +490,16 @@ func (r *fakeRepo) UpsertSarConfidenceRating(_ context.Context, _ repositories.E
 	return nil
 }
 
-func (r *fakeRepo) UpdateSarDeclarationNarrative(_ context.Context, _ repositories.Executor, id uuid.UUID, narrative string) error {
+func (r *fakeRepo) UpdateSarDeclarationNarrative(_ context.Context, _ repositories.Executor, id uuid.UUID,
+	narrative string, sc models.SarStructuredContext, at time.Time,
+) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	d, ok := r.Declarations[id]
 	if !ok {
 		return models.NotFoundError
 	}
-	nowFn := r.now
-	if nowFn == nil {
-		nowFn = time.Now
-	}
-	now := nowFn()
-	d.NarrativeDraft, d.NarrativeDraftedAt = narrative, &now
+	d.NarrativeDraft, d.NarrativeDraftedAt, d.StructuredContext = narrative, &at, &sc
 	r.Declarations[id] = d
 	return nil
 }

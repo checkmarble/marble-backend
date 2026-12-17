@@ -75,6 +75,10 @@ type DeclarationState struct {
 	// Generation is the last generate job of the declaration, nil when it was
 	// never generated (set by buildState).
 	Generation *GenerationState
+	// AnalysisGeneration is the last analysis job of the declaration (the
+	// Analysis section drafted on the Inputs step), nil when there was none
+	// (set by buildState).
+	AnalysisGeneration *GenerationState
 	// Resolved maps each provisional item prefix written in the fills of an
 	// UpdateFields call to the real item path it was given (ApplyResult.
 	// Resolved). Set by UpdateFields only. AddItem returns the created item path itself,

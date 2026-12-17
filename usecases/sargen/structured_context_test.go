@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -12,6 +13,21 @@ import (
 	"github.com/checkmarble/marble-backend/usecases/sargen/core"
 	"github.com/checkmarble/marble-backend/utils"
 )
+
+// storeAgentAnalysis stores an analysis drafted by the Case Agent the way the
+// orchestrator does at the end of a narrative task.
+func storeAgentAnalysis(t *testing.T, uc *Usecase, f *fakes, id uuid.UUID, text string) {
+	t.Helper()
+	d := f.Repo.Declarations[id]
+	doc, err := decodeDocument(d.Document)
+	require.NoError(t, err)
+	format, err := uc.formatOf(d)
+	require.NoError(t, err)
+	sc := core.EffectiveStructuredContext(d, doc, format.Spec())
+	at := f.Clock.Now().UTC()
+	sc.Analysis = models.SarStructuredContextSection{Text: text, DraftText: &text, Origin: "llm", UpdatedAt: &at}
+	require.NoError(t, f.Repo.UpdateSarDeclarationNarrative(f.Ctx, nil, id, text, sc, at))
+}
 
 func TestStructuredContext_FallbackAndComposition(t *testing.T) {
 	uc, f := newTestUsecase(t)
@@ -26,7 +42,7 @@ func TestStructuredContext_FallbackAndComposition(t *testing.T) {
 	assert.Equal(t, 0, *st.StructuredContext.ComposedLength)
 
 	// Legacy narrative draft hydrates into Analysis with origin=llm, reviewed=false.
-	require.NoError(t, f.Repo.UpdateSarDeclarationNarrative(f.Ctx, nil, st.Declaration.Id, "Drafted by agent."))
+	storeAgentAnalysis(t, uc, f, st.Declaration.Id, "Drafted by agent.")
 	st, err := uc.GetDeclaration(f.Ctx, st.Declaration.Id)
 	require.NoError(t, err)
 	assert.Equal(t, "Drafted by agent.", st.StructuredContext.Analysis.Text)
@@ -87,7 +103,7 @@ func TestStructuredContext_MixedProvenanceAndMarkReviewedSync(t *testing.T) {
 	st := createFresh(t, uc, f)
 
 	// Unreviewed LLM draft + manual Actions must keep LLM provenance (not human-confirmed yet).
-	require.NoError(t, f.Repo.UpdateSarDeclarationNarrative(f.Ctx, nil, st.Declaration.Id, "Drafted by agent."))
+	storeAgentAnalysis(t, uc, f, st.Declaration.Id, "Drafted by agent.")
 	st, err := uc.UpdateStructuredContext(f.Ctx, st.Declaration.Id, st.Declaration.Version,
 		models.SarContextSectionActions, utils.Ptr("Account frozen."), nil)
 	require.NoError(t, err)

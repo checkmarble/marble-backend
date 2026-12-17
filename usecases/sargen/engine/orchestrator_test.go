@@ -1038,6 +1038,64 @@ func TestRunJob_NarrativeDraft(t *testing.T) {
 		require.NoError(t, o.RunJob(ctx, f.JobId))
 		assert.Equal(t, "Drafted after clear.", f.Repo.decl.NarrativeDraft)
 	})
+	t.Run("stored as the Analysis section, to review", func(t *testing.T) {
+		o, f := newTestOrchestrator(t)
+		f.Repo.decl.StructuredContext = &models.SarStructuredContext{
+			Analysis: models.SarStructuredContextSection{Text: "Old draft.", Origin: string(core.OriginLLM), Reviewed: true},
+			Actions:  models.SarStructuredContextSection{Text: "Account frozen.", Origin: string(core.OriginManual), Reviewed: true},
+		}
+		// The analyst leaf holds the composed text, manual because of Actions.
+		seedDocument(t, f, func(d *core.Document) {
+			d.Values[core.Path("analyse")] = core.Value{Value: "Old draft.\n\nAccount frozen.", Origin: core.OriginManual, Reviewed: true}
+		})
+		f.Format.Waves = [][]core.TaskSpec{{Spec(core.TaskKindNarrative, "")}}
+		f.Format.StructuredFn = writeAnalyse
+		f.Runner.On(core.TaskKindNarrative, "", Step{Out: core.TaskOutput{Structured: json.RawMessage(`{"narrative":"New draft."}`)}})
+
+		require.NoError(t, o.RunJob(ctx, f.JobId))
+
+		sc := f.Repo.decl.StructuredContext
+		require.NotNil(t, sc)
+		assert.Equal(t, "New draft.", sc.Analysis.Text)
+		require.NotNil(t, sc.Analysis.DraftText)
+		assert.Equal(t, "New draft.", *sc.Analysis.DraftText)
+		assert.Equal(t, string(core.OriginLLM), sc.Analysis.Origin)
+		assert.False(t, sc.Analysis.Reviewed, "a drafted analysis is to review")
+		assert.Equal(t, f.Repo.decl.NarrativeDraftedAt, sc.Analysis.UpdatedAt)
+		assert.Equal(t, "Account frozen.", sc.Actions.Text)
+		v, ok := valueOf(t, f, "analyse")
+		require.True(t, ok)
+		assert.Equal(t, "New draft.\n\nAccount frozen.", v.Value)
+		assert.Equal(t, "New draft.\n\nAccount frozen.", f.Repo.decl.AnalystText())
+	})
+	t.Run("a human analysis in the structured context is never replaced", func(t *testing.T) {
+		o, f := newTestOrchestrator(t)
+		f.Repo.decl.StructuredContext = &models.SarStructuredContext{
+			Analysis: models.SarStructuredContextSection{Text: "Analyst text", Origin: string(core.OriginManual), Reviewed: true},
+		}
+		f.Format.Waves = [][]core.TaskSpec{{Spec(core.TaskKindNarrative, "")}}
+		f.Format.StructuredFn = writeAnalyse
+		f.Runner.On(core.TaskKindNarrative, "", Step{Out: core.TaskOutput{Structured: json.RawMessage(`{"narrative":"Overwrite attempt."}`)}})
+
+		require.ErrorIs(t, o.RunJob(ctx, f.JobId), ErrAnalysisHumanWritten)
+		assert.Equal(t, "Analyst text", f.Repo.decl.StructuredContext.Analysis.Text)
+		assert.Empty(t, f.Repo.decl.NarrativeDraft)
+	})
+	t.Run("an analysis job asks no backend question", func(t *testing.T) {
+		o, f := newTestOrchestrator(t)
+		f.Repo.jobs[f.JobId].Kind = models.SarJobKindAnalysis
+		seedDocument(t, f, nil)
+		f.Format.DocQuestionsFn = lpsDraft
+		f.Format.Waves = [][]core.TaskSpec{{Spec(core.TaskKindNarrative, "")}}
+		f.Format.StructuredFn = writeAnalyse
+		f.Runner.On(core.TaskKindNarrative, "", Step{Out: core.TaskOutput{Structured: json.RawMessage(`{"narrative":"Un récit."}`)}})
+
+		require.NoError(t, o.RunJob(ctx, f.JobId))
+
+		assert.Equal(t, models.SarJobStatusDone, f.Repo.jobs[f.JobId].Status)
+		assert.Empty(t, questionsOf(t, f, ""))
+		assert.Equal(t, "Un récit.", f.Repo.decl.StructuredContext.Analysis.Text)
+	})
 	t.Run("nonempty manual analysis rejects narrative without completing task", func(t *testing.T) {
 		o, f := newTestOrchestrator(t)
 		seedDocument(t, f, func(d *core.Document) {

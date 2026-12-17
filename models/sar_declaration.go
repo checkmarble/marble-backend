@@ -40,6 +40,8 @@ const (
 	SarCodeCurrentExists             SarErrorCode = "sar_current_exists"
 	SarCodeDocumentsInvalid          SarErrorCode = "sar_documents_invalid"
 	SarCodeRatingsIncomplete         SarErrorCode = "sar_ratings_incomplete"
+	SarCodeAnalysisHumanWritten      SarErrorCode = "sar_analysis_human_written"
+	SarCodeAnalysisOverwrite         SarErrorCode = "sar_analysis_overwrite_unconfirmed"
 )
 
 // SarError is a refusal of a SAR generation operation: a stable Code the front
@@ -84,8 +86,8 @@ type SarDeclaration struct {
 	Document       []byte
 	Version        int
 	Analysis       string
-	// NarrativeDraft is the narrative the Case Agent drafted from the case when
-	// the analyst wrote no analysis; NarrativeDraftedAt when it did.
+	// NarrativeDraft is the last analysis the Case Agent drafted from the case
+	// (analysis job); NarrativeDraftedAt when it did.
 	NarrativeDraft     string
 	NarrativeDraftedAt *time.Time
 	CreatedBy          *uuid.UUID
