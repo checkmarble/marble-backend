@@ -140,8 +140,6 @@ func (uc *Usecase) Export(ctx context.Context, id uuid.UUID, version int) (model
 		if err := w.Close(); err != nil {
 			return errors.Wrap(err, "cannot close export blob")
 		}
-		xmlSize := int64(buf.Len())
-		xmlDownloadPath := fmt.Sprintf("/sar-declarations/%s/exports/%s/download", d.Id, exportId)
 		out = models.SarDeclarationExport{
 			Id:                 exportId,
 			DeclarationId:      d.Id,
@@ -156,8 +154,8 @@ func (uc *Usecase) Export(ctx context.Context, id uuid.UUID, version int) (model
 			Artifacts: []models.SarExportArtifact{{
 				Kind:         models.SarExportArtifactXML,
 				FileName:     fmt.Sprintf("%s-%s.xml", d.Id, exportId),
-				Size:         &xmlSize,
-				DownloadPath: &xmlDownloadPath,
+				Size:         utils.Ptr(int64(buf.Len())),
+				DownloadPath: utils.Ptr(fmt.Sprintf("/sar-declarations/%s/exports/%s/download", d.Id, exportId)),
 			}},
 		}
 		if err := uc.repository.CreateSarDeclarationExport(ctx, tx, out); err != nil {

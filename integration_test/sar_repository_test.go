@@ -11,9 +11,10 @@ import (
 
 	"github.com/checkmarble/marble-backend/models"
 	"github.com/checkmarble/marble-backend/repositories"
+	"github.com/checkmarble/marble-backend/utils"
 )
 
-func sarTestFixture(t *testing.T) (uuid.UUID, uuid.UUID) {
+func sarTestFixture(t *testing.T) (uuid.UUID, uuid.UUID, *repositories.MarbleDbRepository, repositories.Executor) {
 	t.Helper()
 	ctx := t.Context()
 	tenantID, orgID, inboxID, caseID := uuid.New(), uuid.New(), uuid.New(), uuid.New()
@@ -39,18 +40,20 @@ func sarTestFixture(t *testing.T) (uuid.UUID, uuid.UUID) {
 		_, _ = pgPool.Exec(bg, "DELETE FROM organizations WHERE id = $1", orgID)
 		_, _ = pgPool.Exec(bg, "DELETE FROM tenants WHERE id = $1", tenantID)
 	})
-	return orgID, caseID
+	return orgID, caseID, repo, exec
+}
+
+func newTestSarDeclaration(orgID, caseID uuid.UUID) models.SarDeclaration {
+	return models.SarDeclaration{
+		Id: uuid.New(), OrganizationId: orgID, CaseId: caseID,
+		FormatKey: "tracfin:FR:1.4.0", Document: []byte(`{}`), Version: 1,
+	}
 }
 
 func TestSarDeclaration_NarrativeDraft(t *testing.T) {
 	ctx := t.Context()
-	orgID, caseID := sarTestFixture(t)
-	repo := repositories.NewMarbleDbRepository(false, 0)
-	exec := testUsecases.NewExecutorFactory().NewExecutor()
-	declaration := models.SarDeclaration{
-		Id: uuid.New(), OrganizationId: orgID, CaseId: caseID,
-		FormatKey: "tracfin:FR:1.4.0", Document: []byte(`{}`), Version: 1,
-	}
+	orgID, caseID, repo, exec := sarTestFixture(t)
+	declaration := newTestSarDeclaration(orgID, caseID)
 	require.NoError(t, repo.CreateSarDeclaration(ctx, exec, declaration))
 
 	before, err := repo.GetSarDeclaration(ctx, exec, declaration.Id)
@@ -69,9 +72,7 @@ func TestSarDeclaration_NarrativeDraft(t *testing.T) {
 
 func TestSarMappingsRepository(t *testing.T) {
 	ctx := t.Context()
-	orgID, _ := sarTestFixture(t)
-	repo := repositories.NewMarbleDbRepository(false, 0)
-	exec := testUsecases.NewExecutorFactory().NewExecutor()
+	orgID, _, repo, exec := sarTestFixture(t)
 
 	got, err := repo.ListSarTableMappings(ctx, exec, orgID)
 	require.NoError(t, err)
@@ -107,13 +108,8 @@ func TestSarMappingsRepository(t *testing.T) {
 
 func TestSarDeclaration_StatesAndTransitions(t *testing.T) {
 	ctx := t.Context()
-	orgID, caseID := sarTestFixture(t)
-	repo := repositories.NewMarbleDbRepository(false, 0)
-	exec := testUsecases.NewExecutorFactory().NewExecutor()
-	first := models.SarDeclaration{
-		Id: uuid.New(), OrganizationId: orgID, CaseId: caseID,
-		FormatKey: "tracfin:FR:1.4.0", Document: []byte(`{}`), Version: 1,
-	}
+	orgID, caseID, repo, exec := sarTestFixture(t)
+	first := newTestSarDeclaration(orgID, caseID)
 	require.NoError(t, repo.CreateSarDeclaration(ctx, exec, first))
 
 	created, err := repo.GetSarDeclaration(ctx, exec, first.Id)
@@ -151,9 +147,7 @@ func TestSarDeclaration_StatesAndTransitions(t *testing.T) {
 
 func TestSarDeclaration_DocumentsStructuredContextRatingsAndComplement(t *testing.T) {
 	ctx := t.Context()
-	orgID, caseID := sarTestFixture(t)
-	repo := repositories.NewMarbleDbRepository(false, 0)
-	exec := testUsecases.NewExecutorFactory().NewExecutor()
+	orgID, caseID, repo, exec := sarTestFixture(t)
 
 	// Create a case file for document linking.
 	fileID := uuid.New()
@@ -166,10 +160,7 @@ func TestSarDeclaration_DocumentsStructuredContextRatingsAndComplement(t *testin
 	})
 	require.NoError(t, err)
 
-	decl := models.SarDeclaration{
-		Id: uuid.New(), OrganizationId: orgID, CaseId: caseID,
-		FormatKey: "tracfin:FR:1.4.0", Document: []byte(`{}`), Version: 1,
-	}
+	decl := newTestSarDeclaration(orgID, caseID)
 	require.NoError(t, repo.CreateSarDeclaration(ctx, exec, decl))
 
 	// Structured context update.
@@ -188,22 +179,17 @@ func TestSarDeclaration_DocumentsStructuredContextRatingsAndComplement(t *testin
 	assert.Equal(t, "Account frozen", loaded.StructuredContext.Actions.Text)
 
 	// Documents persistence + version bump.
-	size := int64(4096)
-	mode := models.SarDeliveryModeListedOnly
-	attType := "TA2"
-	label := "Client ID"
-	docNum := "ID-999"
 	require.NoError(t, repo.UpsertSarDeclarationDocument(ctx, exec, models.SarDeclarationDocument{
 		DeclarationId:  decl.Id,
 		CaseFileId:     fileID,
 		MimeType:       "application/pdf",
-		Size:           &size,
+		Size:           utils.Ptr(int64(4096)),
 		Source:         models.SarDocumentSourceCaseFile,
-		DeliveryMode:   &mode,
-		AttachmentType: &attType,
-		Label:          &label,
+		DeliveryMode:   utils.Ptr(models.SarDeliveryModeListedOnly),
+		AttachmentType: utils.Ptr("TA2"),
+		Label:          utils.Ptr("Client ID"),
 		IdentityDetails: &models.SarDocumentIdentityDetails{
-			DocumentNumber: &docNum,
+			DocumentNumber: utils.Ptr("ID-999"),
 		},
 	}))
 	count, err := repo.CountSarDeclarationDocuments(ctx, exec, decl.Id)
@@ -219,10 +205,9 @@ func TestSarDeclaration_DocumentsStructuredContextRatingsAndComplement(t *testin
 	assert.Equal(t, 3, v3)
 
 	// Confidence ratings persistence.
-	note := "Needs verification"
 	require.NoError(t, repo.UpsertSarConfidenceRating(ctx, exec, models.SarConfidenceRating{
 		DeclarationId: decl.Id, SectionKey: "analyse", Role: models.SarRatingRoleAnalyst,
-		Rating: models.SarConfidenceLow, Note: &note, UpdatedAt: now,
+		Rating: models.SarConfidenceLow, Note: utils.Ptr("Needs verification"), UpdatedAt: now,
 	}))
 	ratings, err := repo.ListSarConfidenceRatings(ctx, exec, decl.Id)
 	require.NoError(t, err)
@@ -236,12 +221,9 @@ func TestSarDeclaration_DocumentsStructuredContextRatingsAndComplement(t *testin
 		Id: uuid.New(), DeclarationId: decl.Id, Action: models.SarActionFile,
 		FromStatus: models.SarStatusPending, ToStatus: models.SarStatusFiled, Note: "RCP-1", CreatedAt: now,
 	}))
-	receiptRef := "RCP-1"
-	comp := models.SarDeclaration{
-		Id: uuid.New(), OrganizationId: orgID, CaseId: caseID,
-		FormatKey: "tracfin:FR:1.4.0", Document: []byte(`{}`), Version: 1,
-		ComplementOf: &decl.Id, ComplementOfReceiptReference: &receiptRef,
-	}
+	comp := newTestSarDeclaration(orgID, caseID)
+	comp.ComplementOf = &decl.Id
+	comp.ComplementOfReceiptReference = utils.Ptr("RCP-1")
 	require.NoError(t, repo.CreateSarDeclaration(ctx, exec, comp))
 	loadedComp, err := repo.GetSarDeclaration(ctx, exec, comp.Id)
 	require.NoError(t, err)

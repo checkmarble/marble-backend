@@ -105,15 +105,13 @@ func TestDocuments_SelectUpdateDeselectAndExportInvalidation(t *testing.T) {
 	assert.Equal(t, sarAfter.Declaration.Version, sarNoop.Declaration.Version)
 
 	// Update attachment type TA2 with identity details and label.
-	attType := "TA2"
-	label := "Client CNI"
 	sarMeta, docsMeta, err := uc.UpdateDocuments(f.Ctx, d.Id, sarAfter.Declaration.Version, []core.DocumentUpdate{{
 		CaseFileId:         fileId,
 		Selected:           true,
 		AttachmentTypeSet:  true,
-		AttachmentType:     &attType,
+		AttachmentType:     utils.Ptr("TA2"),
 		LabelSet:           true,
-		Label:              &label,
+		Label:              utils.Ptr("Client CNI"),
 		IdentityDetailsSet: true,
 		IdentityDetails: &models.SarDocumentIdentityDetails{
 			DocumentNumber:   utils.Ptr("CNI-12345"),
@@ -162,102 +160,75 @@ func TestDocuments_ValidationAndGuards(t *testing.T) {
 	fileId := seedCaseFile(t, f, f.CaseId, "doc.pdf", "application/pdf", []byte("abc"))
 	otherCaseFileId := seedCaseFile(t, f, f.SiblingCaseId, "other.pdf", "application/pdf", []byte("xyz"))
 
-	t.Run("rejects file from another case", func(t *testing.T) {
-		_, _, err := uc.UpdateDocuments(f.Ctx, st.Declaration.Id, st.Declaration.Version, []core.DocumentUpdate{{
-			CaseFileId: otherCaseFileId,
-			Selected:   true,
-		}})
-		requireSarCode(t, err, models.SarCodeDocumentsInvalid)
-	})
+	txtId := seedCaseFile(t, f, f.CaseId, "notes.txt", "text/plain", []byte("hello"))
+	missingBlobId := seedCaseFile(t, f, f.CaseId, "missing.pdf", "application/pdf", nil)
+	tooMany := make([]core.DocumentUpdate, 16)
+	for i := range tooMany {
+		id := seedCaseFile(t, f, f.CaseId, fmt.Sprintf("f-%d.pdf", i), "application/pdf", []byte("x"))
+		tooMany[i] = core.DocumentUpdate{CaseFileId: id, Selected: true}
+	}
 
-	t.Run("rejects TA2 without identity document number", func(t *testing.T) {
-		attType := "TA2"
-		_, _, err := uc.UpdateDocuments(f.Ctx, st.Declaration.Id, st.Declaration.Version, []core.DocumentUpdate{{
-			CaseFileId:        fileId,
-			Selected:          true,
-			AttachmentTypeSet: true,
-			AttachmentType:    &attType,
-		}})
-		requireSarCode(t, err, models.SarCodeDocumentsInvalid)
-	})
-
-	t.Run("rejects label over 30 chars", func(t *testing.T) {
-		longLabel := strings.Repeat("a", 31)
-		_, _, err := uc.UpdateDocuments(f.Ctx, st.Declaration.Id, st.Declaration.Version, []core.DocumentUpdate{{
-			CaseFileId: fileId,
-			Selected:   true,
-			LabelSet:   true,
-			Label:      &longLabel,
-		}})
-		requireSarCode(t, err, models.SarCodeDocumentsInvalid)
-	})
-
-	t.Run("rejects unknown attachment type code", func(t *testing.T) {
-		badCode := "UNKNOWN"
-		_, _, err := uc.UpdateDocuments(f.Ctx, st.Declaration.Id, st.Declaration.Version, []core.DocumentUpdate{{
-			CaseFileId:        fileId,
-			Selected:          true,
-			AttachmentTypeSet: true,
-			AttachmentType:    &badCode,
-		}})
-		requireSarCode(t, err, models.SarCodeDocumentsInvalid)
-	})
-
-	t.Run("rejects unsupported delivery mode", func(t *testing.T) {
-		for _, badMode := range []models.SarDocumentDeliveryMode{models.SarDeliveryModeZipPackage, models.SarDeliveryModeEmbeddedXML} {
-			_, _, err := uc.UpdateDocuments(f.Ctx, st.Declaration.Id, st.Declaration.Version, []core.DocumentUpdate{{
-				CaseFileId:      fileId,
-				Selected:        true,
-				DeliveryModeSet: true,
-				DeliveryMode:    &badMode,
-			}})
+	invalidCases := []struct {
+		name    string
+		updates []core.DocumentUpdate
+	}{
+		{
+			name:    "file from another case",
+			updates: []core.DocumentUpdate{{CaseFileId: otherCaseFileId, Selected: true}},
+		},
+		{
+			name:    "TA2 without identity document number",
+			updates: []core.DocumentUpdate{{CaseFileId: fileId, Selected: true, AttachmentTypeSet: true, AttachmentType: utils.Ptr("TA2")}},
+		},
+		{
+			name:    "label over 30 chars",
+			updates: []core.DocumentUpdate{{CaseFileId: fileId, Selected: true, LabelSet: true, Label: utils.Ptr(strings.Repeat("a", 31))}},
+		},
+		{
+			name:    "unknown attachment type code",
+			updates: []core.DocumentUpdate{{CaseFileId: fileId, Selected: true, AttachmentTypeSet: true, AttachmentType: utils.Ptr("UNKNOWN")}},
+		},
+		{
+			name:    "unsupported delivery mode zip",
+			updates: []core.DocumentUpdate{{CaseFileId: fileId, Selected: true, DeliveryModeSet: true, DeliveryMode: utils.Ptr(models.SarDeliveryModeZipPackage)}},
+		},
+		{
+			name:    "unsupported delivery mode embedded xml",
+			updates: []core.DocumentUpdate{{CaseFileId: fileId, Selected: true, DeliveryModeSet: true, DeliveryMode: utils.Ptr(models.SarDeliveryModeEmbeddedXML)}},
+		},
+		{
+			name:    "unsupported MIME type",
+			updates: []core.DocumentUpdate{{CaseFileId: txtId, Selected: true}},
+		},
+		{
+			name:    "missing blob size instead of bypassing size limits",
+			updates: []core.DocumentUpdate{{CaseFileId: missingBlobId, Selected: true}},
+		},
+		{
+			name: "invalid identity date",
+			updates: []core.DocumentUpdate{{
+				CaseFileId:         fileId,
+				Selected:           true,
+				AttachmentTypeSet:  true,
+				AttachmentType:     utils.Ptr("TA3"),
+				IdentityDetailsSet: true,
+				IdentityDetails: &models.SarDocumentIdentityDetails{
+					DocumentNumber: utils.Ptr("PP-1"),
+					ExpiryDate:     utils.Ptr("31/12/2030"),
+				},
+			}},
+		},
+		{
+			name:    "exceeding max_count of 15",
+			updates: tooMany,
+		},
+	}
+	for _, tc := range invalidCases {
+		t.Run("rejects "+tc.name, func(t *testing.T) {
+			_, _, err := uc.UpdateDocuments(f.Ctx, st.Declaration.Id, st.Declaration.Version, tc.updates)
 			requireSarCode(t, err, models.SarCodeDocumentsInvalid)
-		}
-	})
-
-	t.Run("rejects unsupported MIME type", func(t *testing.T) {
-		txtId := seedCaseFile(t, f, f.CaseId, "notes.txt", "text/plain", []byte("hello"))
-		_, _, err := uc.UpdateDocuments(f.Ctx, st.Declaration.Id, st.Declaration.Version, []core.DocumentUpdate{{
-			CaseFileId: txtId,
-			Selected:   true,
-		}})
-		requireSarCode(t, err, models.SarCodeDocumentsInvalid)
-	})
-
-	t.Run("rejects missing blob size instead of bypassing size limits", func(t *testing.T) {
-		missingBlobId := seedCaseFile(t, f, f.CaseId, "missing.pdf", "application/pdf", nil)
-		_, _, err := uc.UpdateDocuments(f.Ctx, st.Declaration.Id, st.Declaration.Version, []core.DocumentUpdate{{
-			CaseFileId: missingBlobId,
-			Selected:   true,
-		}})
-		requireSarCode(t, err, models.SarCodeDocumentsInvalid)
-	})
-
-	t.Run("rejects invalid identity date", func(t *testing.T) {
-		attType := "TA3"
-		_, _, err := uc.UpdateDocuments(f.Ctx, st.Declaration.Id, st.Declaration.Version, []core.DocumentUpdate{{
-			CaseFileId:         fileId,
-			Selected:           true,
-			AttachmentTypeSet:  true,
-			AttachmentType:     &attType,
-			IdentityDetailsSet: true,
-			IdentityDetails: &models.SarDocumentIdentityDetails{
-				DocumentNumber: utils.Ptr("PP-1"),
-				ExpiryDate:     utils.Ptr("31/12/2030"),
-			},
-		}})
-		requireSarCode(t, err, models.SarCodeDocumentsInvalid)
-	})
-
-	t.Run("rejects exceeding max_count of 15", func(t *testing.T) {
-		var updates []core.DocumentUpdate
-		for i := 0; i < 16; i++ {
-			id := seedCaseFile(t, f, f.CaseId, fmt.Sprintf("f-%d.pdf", i), "application/pdf", []byte("x"))
-			updates = append(updates, core.DocumentUpdate{CaseFileId: id, Selected: true})
-		}
-		_, _, err := uc.UpdateDocuments(f.Ctx, st.Declaration.Id, st.Declaration.Version, updates)
-		requireSarCode(t, err, models.SarCodeDocumentsInvalid)
-	})
+		})
+	}
 
 	t.Run("rejects stale version", func(t *testing.T) {
 		_, _, err := uc.UpdateDocuments(f.Ctx, st.Declaration.Id, st.Declaration.Version+1, []core.DocumentUpdate{{

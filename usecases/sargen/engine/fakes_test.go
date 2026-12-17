@@ -247,7 +247,7 @@ func (r *memRepo) UpdateSarDeclarationNarrative(_ context.Context, _ repositorie
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.decl.NarrativeDraft = narrative
-	now := time.Now()
+	now := r.now()
 	r.decl.NarrativeDraftedAt = &now
 	return nil
 }

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/checkmarble/marble-backend/models"
+	"github.com/checkmarble/marble-backend/pure_utils"
 )
 
 // Mappings: how the fields of the selected objects reach the document without
@@ -189,16 +190,15 @@ func MappedFills(spec *Spec, doc *Document, snapshots map[ObjectRef]map[string]a
 	var out []Fill
 	counter := 0
 	for _, container := range doc.ItemContainers() {
+		node := spec.NodeAt(container.Template() + "[]")
+		if node == nil || !node.ObjectItem {
+			continue
+		}
+		targets := pure_utils.MapSliceToMap(node.FactNodes(), func(f FactNode) (FactTarget, *Node) {
+			return f.Target, f.Node
+		})
 		for _, key := range doc.ItemKeys(container) {
-			item := Path(string(container) + "[" + key + "]")
-			node := spec.NodeAt(item.Template())
-			if node == nil || !node.ObjectItem {
-				continue
-			}
-			targets := map[FactTarget]*Node{}
-			for _, f := range node.FactNodes() {
-				targets[f.Target] = f.Node
-			}
+			item := container.Key(key)
 			written := map[Path]bool{}
 			for _, src := range doc.ItemSources(item) {
 				fields := mappings[src.Table]
@@ -243,16 +243,16 @@ func inputPath(doc *Document, item Path, f *Node, counter *int) (path, slot Path
 	segs := strings.Split(rel, ".")
 	p := item
 	for i, seg := range segs {
-		name := strings.TrimSuffix(seg, "[]")
-		if i == len(segs)-1 && strings.HasSuffix(seg, "[]") {
+		name, repeatable := strings.CutSuffix(seg, "[]")
+		if i == len(segs)-1 && repeatable {
 			container := p.Child(name)
 			for _, k := range doc.ItemKeys(container) {
-				if v, ok := doc.Values[Path(string(container)+"["+k+"]")]; ok && (v.Value != "" || isTombstone(v)) {
+				if v, ok := doc.Values[container.Key(k)]; ok && (v.Value != "" || isTombstone(v)) {
 					return "", "", false
 				}
 			}
 			*counter++
-			return Path(string(container) + "[+m" + strconv.Itoa(*counter) + "]"), container, true
+			return container.Key("+m" + strconv.Itoa(*counter)), container, true
 		}
 		p = p.Child(name)
 	}
@@ -269,8 +269,6 @@ func ApplyMappings(spec *Spec, doc *Document, snapshots map[ObjectRef]map[string
 	}
 	return len(ApplyFills(spec, doc, fills, ApplyOptions{Overwrite: OverwriteNever}).Applied) > 0
 }
-
-// ---- Default mappings derived from data-model semantic types ----
 
 const (
 	kindNaturalPerson = "natural_person"
@@ -325,10 +323,11 @@ func DefaultTableMapping(table models.Table) models.SarTableMapping {
 	case models.SemanticTypeTransaction:
 		out.ItemKind = kindTransaction
 	case models.SemanticTypeAccount:
-		if slices.ContainsFunc(slices.Collect(maps.Values(table.Fields)), func(f models.Field) bool {
-			return !f.Archived && f.SemanticType == models.FieldSemanticTypeIban
-		}) {
-			out.ItemKind = kindIBAN
+		for _, f := range table.Fields {
+			if !f.Archived && f.SemanticType == models.FieldSemanticTypeIban {
+				out.ItemKind = kindIBAN
+				break
+			}
 		}
 	}
 	if out.ItemKind == "" {
@@ -354,10 +353,9 @@ func DefaultTableMapping(table models.Table) models.SarTableMapping {
 // stored, or the default. A stored mapping naming a table or a field that no
 // longer exists (or is archived) is applied without them.
 func EffectiveTableMappings(dm models.DataModel, stored []models.SarTableMapping) []models.SarTableMapping {
-	custom := make(map[string]models.SarTableMapping, len(stored))
-	for _, s := range stored {
-		custom[s.TableName] = s
-	}
+	custom := pure_utils.MapSliceToMap(stored, func(s models.SarTableMapping) (string, models.SarTableMapping) {
+		return s.TableName, s
+	})
 	out := make([]models.SarTableMapping, 0, len(dm.Tables))
 	for _, name := range slices.Sorted(maps.Keys(dm.Tables)) {
 		table := dm.Tables[name]
@@ -385,11 +383,9 @@ func MappingsOf(tables []models.SarTableMapping) Mappings {
 		if len(t.Fields) == 0 {
 			continue
 		}
-		fields := make(map[string]FactTarget, len(t.Fields))
-		for _, f := range t.Fields {
-			fields[f.FieldName] = FactTarget{ItemKind: f.ItemKind, FactPath: f.FactPath}
-		}
-		out[t.TableName] = fields
+		out[t.TableName] = pure_utils.MapSliceToMap(t.Fields, func(f models.SarFieldMapping) (string, FactTarget) {
+			return f.FieldName, FactTarget{ItemKind: f.ItemKind, FactPath: f.FactPath}
+		})
 	}
 	return out
 }

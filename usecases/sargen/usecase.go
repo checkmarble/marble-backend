@@ -508,8 +508,7 @@ func (uc *Usecase) CreateDeclarationWithComplement(
 		}
 
 		if source != nil {
-			srcId := source.Id
-			decl.ComplementOf = &srcId
+			decl.ComplementOf = utils.Ptr(source.Id)
 			decl.Analysis = source.Analysis
 			decl.ExtraInfo = source.ExtraInfo
 
@@ -524,12 +523,11 @@ func (uc *Usecase) CreateDeclarationWithComplement(
 			effectiveSC := core.EffectiveStructuredContext(*source, srcDoc, srcSpec)
 			if source.StructuredContext != nil || strings.TrimSpace(effectiveSC.Analysis.Text) != "" ||
 				strings.TrimSpace(effectiveSC.Actions.Text) != "" {
-				scCopy := effectiveSC
-				decl.StructuredContext = &scCopy
+				decl.StructuredContext = &effectiveSC
 			}
 
 			if source.FormatKey == key.String() && len(source.Document) > 0 {
-				decl.Document = append([]byte(nil), source.Document...)
+				decl.Document = bytes.Clone(source.Document)
 			} else if decl.StructuredContext != nil {
 				// Complementing onto a different format version starts from fresh
 				// defaults/org settings; compose the copied StructuredContext into
@@ -557,11 +555,12 @@ func (uc *Usecase) CreateDeclarationWithComplement(
 			if err != nil {
 				return err
 			}
-			for i := len(ts) - 1; i >= 0; i-- {
-				if ts[i].Action == models.SarActionFile && strings.TrimSpace(ts[i].Note) != "" {
-					ref := strings.TrimSpace(ts[i].Note)
-					decl.ComplementOfReceiptReference = &ref
-					break
+			for _, t := range slices.Backward(ts) {
+				if t.Action == models.SarActionFile {
+					if ref := strings.TrimSpace(t.Note); ref != "" {
+						decl.ComplementOfReceiptReference = &ref
+						break
+					}
 				}
 			}
 		}
@@ -576,12 +575,11 @@ func (uc *Usecase) CreateDeclarationWithComplement(
 					return err
 				}
 				if len(srcSelection) > 0 {
-					copied := make([]models.SarSelectedObject, 0, len(srcSelection))
-					for _, obj := range srcSelection {
+					copied := pure_utils.Map(srcSelection, func(obj models.SarSelectedObject) models.SarSelectedObject {
 						obj.Id = pure_utils.NewId()
 						obj.DeclarationId = decl.Id
-						copied = append(copied, obj)
-					}
+						return obj
+					})
 					if err := uc.selectionRepo.AddSarSelection(ctx, tx, copied); err != nil {
 						return err
 					}
@@ -731,17 +729,13 @@ func (uc *Usecase) editDeclaration(ctx context.Context, id uuid.UUID, version in
 			return errors.Wrap(err, "cannot encode declaration document")
 		}
 		raised := documentQuestions(format, doc)
-		var beforeSC []byte
-		if d.StructuredContext != nil {
-			beforeSC, err = json.Marshal(d.StructuredContext)
-			if err != nil {
-				return errors.Wrap(err, "cannot encode structured context")
-			}
+		beforeSC, err := marshalStructuredContext(d.StructuredContext)
+		if err != nil {
+			return err
 		}
 		var scCopy *models.SarStructuredContext
 		if d.StructuredContext != nil {
-			c := *d.StructuredContext
-			scCopy = &c
+			scCopy = utils.Ptr(*d.StructuredContext)
 		}
 		e := declarationEdit{
 			Format: format, Doc: doc, Analysis: d.Analysis, ExtraInfo: d.ExtraInfo,
@@ -755,12 +749,9 @@ func (uc *Usecase) editDeclaration(ctx context.Context, id uuid.UUID, version in
 		if err != nil {
 			return errors.Wrap(err, "cannot encode declaration document")
 		}
-		var afterSC []byte
-		if e.StructuredContext != nil {
-			afterSC, err = json.Marshal(e.StructuredContext)
-			if err != nil {
-				return errors.Wrap(err, "cannot encode structured context")
-			}
+		afterSC, err := marshalStructuredContext(e.StructuredContext)
+		if err != nil {
+			return err
 		}
 		scChanged := !bytes.Equal(afterSC, beforeSC)
 		if !bytes.Equal(raw, before) || e.Analysis != d.Analysis || e.ExtraInfo != d.ExtraInfo || scChanged {
@@ -794,6 +785,17 @@ func (uc *Usecase) editDeclaration(ctx context.Context, id uuid.UUID, version in
 		return core.DeclarationState{}, err
 	}
 	return state, nil
+}
+
+func marshalStructuredContext(sc *models.SarStructuredContext) ([]byte, error) {
+	if sc == nil {
+		return nil, nil
+	}
+	b, err := json.Marshal(sc)
+	if err != nil {
+		return nil, errors.Wrap(err, "cannot encode structured context")
+	}
+	return b, nil
 }
 
 // IssuesError is a BadParameterError that carries the structured issues of a
@@ -989,13 +991,11 @@ func (uc *Usecase) MarkReviewed(ctx context.Context, id uuid.UUID, version int, 
 			if leaf, err := e.Format.Spec().AnalystLeaf(); err == nil && leaf != "" && slices.Contains(paths, leaf) {
 				sc := e.effectiveContext()
 				now := uc.now().UTC().Truncate(time.Microsecond)
-				if strings.TrimSpace(sc.Analysis.Text) != "" && !sc.Analysis.Reviewed {
-					sc.Analysis.Reviewed = true
-					sc.Analysis.UpdatedAt = &now
-				}
-				if strings.TrimSpace(sc.Actions.Text) != "" && !sc.Actions.Reviewed {
-					sc.Actions.Reviewed = true
-					sc.Actions.UpdatedAt = &now
+				for _, sec := range []*models.SarStructuredContextSection{&sc.Analysis, &sc.Actions} {
+					if strings.TrimSpace(sec.Text) != "" && !sec.Reviewed {
+						sec.Reviewed = true
+						sec.UpdatedAt = &now
+					}
 				}
 				e.StructuredContext = &sc
 			}
@@ -1020,18 +1020,17 @@ func (uc *Usecase) UpdateAnalysis(ctx context.Context, id uuid.UUID, version int
 		if e.StructuredContext != nil {
 			if analysis != previous {
 				now := uc.now().UTC().Truncate(time.Microsecond)
+				sec := &e.StructuredContext.Analysis
 				if strings.TrimSpace(analysis) == "" && e.NarrativeDraft != "" {
-					e.StructuredContext.Analysis.Text = e.NarrativeDraft
-					e.StructuredContext.Analysis.Origin = string(core.OriginLLM)
-					e.StructuredContext.Analysis.Reviewed = false
-					e.StructuredContext.Analysis.UpdatedAt = e.NarrativeDraftedAt
-				} else if e.StructuredContext.Analysis.Text != analysis ||
-					e.StructuredContext.Analysis.Origin != string(core.OriginManual) ||
-					!e.StructuredContext.Analysis.Reviewed {
-					e.StructuredContext.Analysis.Text = analysis
-					e.StructuredContext.Analysis.Origin = string(core.OriginManual)
-					e.StructuredContext.Analysis.Reviewed = true
-					e.StructuredContext.Analysis.UpdatedAt = &now
+					sec.Text = e.NarrativeDraft
+					sec.Origin = string(core.OriginLLM)
+					sec.Reviewed = false
+					sec.UpdatedAt = e.NarrativeDraftedAt
+				} else if sec.Text != analysis || sec.Origin != string(core.OriginManual) || !sec.Reviewed {
+					sec.Text = analysis
+					sec.Origin = string(core.OriginManual)
+					sec.Reviewed = true
+					sec.UpdatedAt = &now
 				}
 			}
 			effectiveSC := e.effectiveContext()

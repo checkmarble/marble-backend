@@ -1,6 +1,7 @@
 package repositories
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"time"
@@ -8,6 +9,7 @@ import (
 	"github.com/Masterminds/squirrel"
 	"github.com/checkmarble/marble-backend/models"
 	"github.com/checkmarble/marble-backend/repositories/dbmodels"
+	"github.com/checkmarble/marble-backend/utils"
 	"github.com/cockroachdb/errors"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -27,16 +29,31 @@ func marshalNullableJSON[T any](v *T) (any, error) {
 	return json.RawMessage(raw), nil
 }
 
+func marshalJSONSlice[T any](s []T) (json.RawMessage, error) {
+	if s == nil {
+		s = []T{}
+	}
+	raw, err := json.Marshal(s)
+	if err != nil {
+		return nil, err
+	}
+	return json.RawMessage(raw), nil
+}
+
+func timeOrNow(t time.Time) time.Time {
+	if t.IsZero() {
+		return time.Now().UTC()
+	}
+	return t
+}
+
 // CreateSarDeclaration inserts a Pending declaration. A second current SAR on
 // the case (the unique index) is models.SarCodeCurrentExists.
 func (repo *MarbleDbRepository) CreateSarDeclaration(ctx context.Context, exec Executor, d models.SarDeclaration) error {
 	if err := validateMarbleDbExecutor(exec); err != nil {
 		return err
 	}
-	status := d.Status
-	if status == "" {
-		status = models.SarStatusPending
-	}
+	status := cmp.Or(d.Status, models.SarStatusPending)
 	scVal, err := marshalNullableJSON(d.StructuredContext)
 	if err != nil {
 		return errors.Wrap(err, "cannot marshal sar structured_context")
@@ -197,10 +214,7 @@ func (repo *MarbleDbRepository) UpdateSarDeclarationStatus(
 		}
 		return err
 	}
-	createdAt := t.CreatedAt
-	if createdAt.IsZero() {
-		createdAt = time.Now().UTC()
-	}
+	createdAt := timeOrNow(t.CreatedAt)
 	return ExecBuilder(ctx, exec, NewQueryBuilder().
 		Insert(dbmodels.TABLE_SAR_TRANSITIONS).
 		Columns("id", "declaration_id", "action", "from_status", "to_status", "actor_id", "note", "export_id", "created_at").
@@ -289,23 +303,12 @@ func (repo *MarbleDbRepository) CreateSarDeclarationExport(ctx context.Context, 
 // zero), so that the export returned to the caller and the stored row share
 // their date.
 func createSarDeclarationExportQuery(e models.SarDeclarationExport) (squirrel.InsertBuilder, error) {
-	createdAt := e.CreatedAt
-	if createdAt.IsZero() {
-		createdAt = time.Now().UTC()
-	}
-	docs := e.Documents
-	if docs == nil {
-		docs = []models.SarExportDocument{}
-	}
-	rawDocs, err := json.Marshal(docs)
+	createdAt := timeOrNow(e.CreatedAt)
+	rawDocs, err := marshalJSONSlice(e.Documents)
 	if err != nil {
 		return squirrel.InsertBuilder{}, errors.Wrap(err, "cannot marshal sar export documents")
 	}
-	artifacts := e.Artifacts
-	if artifacts == nil {
-		artifacts = []models.SarExportArtifact{}
-	}
-	rawArtifacts, err := json.Marshal(artifacts)
+	rawArtifacts, err := marshalJSONSlice(e.Artifacts)
 	if err != nil {
 		return squirrel.InsertBuilder{}, errors.Wrap(err, "cannot marshal sar export artifacts")
 	}
@@ -319,7 +322,7 @@ func createSarDeclarationExportQuery(e models.SarDeclarationExport) (squirrel.In
 		Values(
 			e.Id, e.DeclarationId, e.DeclarationVersion, json.RawMessage(e.Document),
 			e.FileReference, e.Sha256, e.CreatedBy, createdAt,
-			json.RawMessage(rawDocs), json.RawMessage(rawArtifacts),
+			rawDocs, rawArtifacts,
 		), nil
 }
 
@@ -355,7 +358,7 @@ func (repo *MarbleDbRepository) GetLatestSarDeclarationExportMeta(
 		return nil, err
 	}
 	query := NewQueryBuilder().
-		Select("id", "declaration_id", "declaration_version", "documents", "created_at").
+		Select(dbmodels.SarDeclarationExportMetaColumns...).
 		From(dbmodels.TABLE_SAR_DECLARATION_EXPORTS).
 		Where(squirrel.Eq{"declaration_id": declarationId}).
 		OrderBy("created_at DESC", "id DESC").
@@ -478,8 +481,6 @@ func (repo *MarbleDbRepository) DeleteSarTableMapping(
 		Where(squirrel.Eq{"organization_id": organizationId, "table_name": tableName}))
 }
 
-// ---- SAR linked documents ----
-
 func (repo *MarbleDbRepository) ListSarDeclarationDocuments(
 	ctx context.Context, exec Executor, declarationId uuid.UUID,
 ) ([]models.SarDeclarationDocument, error) {
@@ -519,17 +520,10 @@ func (repo *MarbleDbRepository) UpsertSarDeclarationDocument(
 	}
 	var mode *string
 	if doc.DeliveryMode != nil {
-		m := string(*doc.DeliveryMode)
-		mode = &m
+		mode = utils.Ptr(string(*doc.DeliveryMode))
 	}
-	source := string(doc.Source)
-	if source == "" {
-		source = string(models.SarDocumentSourceCaseFile)
-	}
-	now := doc.UpdatedAt
-	if now.IsZero() {
-		now = time.Now().UTC()
-	}
+	source := string(cmp.Or(doc.Source, models.SarDocumentSourceCaseFile))
+	now := timeOrNow(doc.UpdatedAt)
 	createdAt := doc.CreatedAt
 	if createdAt.IsZero() {
 		createdAt = now
@@ -570,8 +564,6 @@ func (repo *MarbleDbRepository) DeleteSarDeclarationDocument(
 		Where(squirrel.Eq{"declaration_id": declarationId, "case_file_id": caseFileId}))
 }
 
-// ---- SAR confidence ratings ----
-
 func (repo *MarbleDbRepository) ListSarConfidenceRatings(
 	ctx context.Context, exec Executor, declarationId uuid.UUID,
 ) ([]models.SarConfidenceRating, error) {
@@ -592,10 +584,7 @@ func (repo *MarbleDbRepository) UpsertSarConfidenceRating(
 	if err := validateMarbleDbExecutor(exec); err != nil {
 		return err
 	}
-	updatedAt := r.UpdatedAt
-	if updatedAt.IsZero() {
-		updatedAt = time.Now().UTC()
-	}
+	updatedAt := timeOrNow(r.UpdatedAt)
 	query := NewQueryBuilder().
 		Insert(dbmodels.TABLE_SAR_CONFIDENCE_RATINGS).
 		Columns("declaration_id", "section_key", "role", "user_id", "rating", "note", "updated_at").

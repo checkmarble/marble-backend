@@ -36,6 +36,15 @@ type readBudget struct {
 	exhausted bool
 }
 
+func (b *readBudget) consume() bool {
+	if b.used >= maxParentReads {
+		b.exhausted = true
+		return false
+	}
+	b.used++
+	return true
+}
+
 type parentRead struct {
 	ref   core.ObjectRef
 	obj   models.ClientObjectDetail
@@ -196,20 +205,16 @@ func (uc *Usecase) recomputeContext(ctx context.Context, orgId uuid.UUID, c sele
 	}
 
 	var out contextObjects
-	complete := !budget.exhausted
-	existing := 0
-	for r, o := range selected {
-		if !o.AutoAdded {
-			continue
+	if !budget.exhausted {
+		for r, o := range selected {
+			if o.AutoAdded && !reached[r] {
+				out.dead = append(out.dead, o)
+			}
 		}
-		existing++
-		if complete && !reached[r] {
-			out.dead = append(out.dead, o)
-		}
+		slices.SortFunc(out.dead, byRef)
 	}
-	slices.SortFunc(out.dead, byRef)
 
-	room := max(maxAutoAddedPerDeclaration-(existing-len(out.dead)), 0)
+	room := max(maxAutoAddedPerDeclaration-(existingAuto-len(out.dead)), 0)
 	for _, r := range order {
 		if len(out.added) >= room {
 			truncated = true
@@ -292,11 +297,9 @@ func (uc *Usecase) readChildren(ctx context.Context, orgId uuid.UUID, dm models.
 	if r, hit := cache[key]; hit {
 		return r, nil
 	}
-	if budget.used >= maxParentReads {
-		budget.exhausted = true
+	if !budget.consume() {
 		return nil, nil
 	}
-	budget.used++
 	objs, _, _, err := uc.ingestedReader.ReadIngestedClientObjects(ctx, orgId, l.nav.TargetTableName,
 		models.ClientDataListRequestBody{
 			ExplorationOptions: models.ExplorationOptions{
@@ -333,24 +336,24 @@ func knownParentRef(data map[string]any, l linkInfo) (core.ObjectRef, bool) {
 	return core.ObjectRef{Table: l.single.ParentTableName, ObjectID: value}, true
 }
 
+func fieldString(data map[string]any, objectId, field string) (string, bool) {
+	if field == "object_id" {
+		return objectId, objectId != ""
+	}
+	return valueString(data[field])
+}
+
 // selectedChildren resolves the children reached from n through the to-many
 // link l among the selected rows (on their frozen snapshots), so that later
 // ingestion changes or live-query limits cannot drop existing context.
 func selectedChildren(byTable map[string][]models.SarSelectedObject, n contextNode, l linkInfo) []parentRead {
-	srcVal, ok := valueString(n.data[l.nav.SourceFieldName])
-	if l.nav.SourceFieldName == "object_id" {
-		srcVal, ok = n.ref.ObjectID, n.ref.ObjectID != ""
-	}
+	srcVal, ok := fieldString(n.data, n.ref.ObjectID, l.nav.SourceFieldName)
 	if !ok {
 		return nil
 	}
 	var out []parentRead
 	for _, o := range byTable[l.nav.TargetTableName] {
-		got, has := valueString(o.Snapshot[l.nav.FilterFieldName])
-		if l.nav.FilterFieldName == "object_id" {
-			got, has = o.ObjectId, o.ObjectId != ""
-		}
-		if has && got == srcVal {
+		if got, has := fieldString(o.Snapshot, o.ObjectId, l.nav.FilterFieldName); has && got == srcVal {
 			out = append(out, parentRead{ref: rowRef(o), obj: models.ClientObjectDetail{Data: o.Snapshot}, found: true})
 		}
 	}
@@ -391,11 +394,9 @@ func (uc *Usecase) readParent(ctx context.Context, orgId uuid.UUID, dm models.Da
 	if r, hit := cache[key]; hit {
 		return r[0], nil
 	}
-	if budget.used >= maxParentReads {
-		budget.exhausted = true
+	if !budget.consume() {
 		return parentRead{}, nil // read budget spent: nothing more is read
 	}
-	budget.used++
 	objs, err := uc.ingestedReader.GetIngestedObject(ctx, orgId, &dm,
 		l.single.ParentTableName, value, l.single.ParentFieldName)
 	if err != nil && !errors.Is(err, models.NotFoundError) {

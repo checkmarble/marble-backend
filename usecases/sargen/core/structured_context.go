@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -52,12 +53,8 @@ func ComposeStructuredContext(analysis, actions string) string {
 func EffectiveStructuredContext(d models.SarDeclaration, doc *Document, spec *Spec) models.SarStructuredContext {
 	if d.StructuredContext != nil {
 		sc := *d.StructuredContext
-		if sc.Analysis.Origin == "" {
-			sc.Analysis.Origin = string(OriginManual)
-		}
-		if sc.Actions.Origin == "" {
-			sc.Actions.Origin = string(OriginManual)
-		}
+		sc.Analysis.Origin = cmp.Or(sc.Analysis.Origin, string(OriginManual))
+		sc.Actions.Origin = cmp.Or(sc.Actions.Origin, string(OriginManual))
 		// Hydrate draft text if the Case Agent drafted a narrative after creation.
 		if d.NarrativeDraft != "" {
 			draft := d.NarrativeDraft
@@ -83,28 +80,21 @@ func EffectiveStructuredContext(d models.SarDeclaration, doc *Document, spec *Sp
 		}
 	}
 
-	draftPtr := pure_utils.NilIfZero(d.NarrativeDraft)
-
 	analysis := models.SarStructuredContextSection{
-		Origin: string(OriginManual),
+		DraftText: pure_utils.NilIfZero(d.NarrativeDraft),
+		Origin:    string(OriginManual),
 	}
 	switch {
 	case strings.TrimSpace(d.Analysis) != "":
 		analysis.Text = d.Analysis
-		analysis.DraftText = draftPtr
-		analysis.Origin = string(OriginManual)
 		analysis.Reviewed = true
 	case d.NarrativeDraft != "":
 		analysis.Text = d.NarrativeDraft
-		analysis.DraftText = draftPtr
 		analysis.Origin = string(OriginLLM)
 		analysis.Reviewed = hasLeaf && leafVal.Reviewed
 		analysis.UpdatedAt = d.NarrativeDraftedAt
 	case hasLeaf && leafVal.Value != "":
-		origin := string(leafVal.Origin)
-		if origin != string(OriginLLM) {
-			origin = string(OriginManual)
-		}
+		origin := normalizeContextOrigin(string(leafVal.Origin))
 		analysis.Text = leafVal.Value
 		analysis.Origin = origin
 		analysis.Reviewed = leafVal.Reviewed || origin == string(OriginManual)
@@ -145,10 +135,7 @@ func BuildStructuredContextView(d models.SarDeclaration, doc *Document, spec *Sp
 	composedLen := utf8.RuneCountInString(composed)
 
 	toView := func(s models.SarStructuredContextSection) StructuredContextSectionView {
-		origin := s.Origin
-		if origin != string(OriginLLM) {
-			origin = string(OriginManual)
-		}
+		origin := normalizeContextOrigin(s.Origin)
 		return StructuredContextSectionView{
 			Text:       s.Text,
 			DraftText:  s.DraftText,
@@ -167,4 +154,11 @@ func BuildStructuredContextView(d models.SarDeclaration, doc *Document, spec *Sp
 		ComposedLength:    &composedLen,
 		RewriteSupported:  false,
 	}
+}
+
+func normalizeContextOrigin(origin string) string {
+	if origin == string(OriginLLM) {
+		return string(OriginLLM)
+	}
+	return string(OriginManual)
 }

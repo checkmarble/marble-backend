@@ -2,6 +2,7 @@ package sargen
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/checkmarble/marble-backend/models"
+	"github.com/checkmarble/marble-backend/pure_utils"
 	"github.com/checkmarble/marble-backend/usecases/sargen/core"
 )
 
@@ -68,11 +70,8 @@ func (uc *Usecase) UpdateStructuredContext(
 		composed := core.ComposeStructuredContext(sc.Analysis.Text, sc.Actions.Text)
 		if present := utf8.RuneCountInString(composed); maxLen != nil && present > *maxLen {
 			leafPath, _ := spec.AnalystLeaf()
-			if leafPath == "" {
-				leafPath = "structured_context"
-			}
 			return NewIssuesError(models.SarCodeInvalidField, []core.Issue{maxLengthIssue(
-				leafPath, "composed context must be", *maxLen, present)})
+				cmp.Or(leafPath, core.Path("structured_context")), "composed context must be", *maxLen, present)})
 		}
 
 		beforeDoc, err := json.Marshal(e.Doc)
@@ -134,11 +133,7 @@ func applyComposedContextToDocument(
 		Path: path, Value: composed, Origin: core.OriginManual,
 	}}, core.ApplyOptions{Overwrite: core.OverwriteAll})
 	if len(res.Rejected) > 0 {
-		issues := make([]core.Issue, 0, len(res.Rejected))
-		for _, r := range res.Rejected {
-			issues = append(issues, r.Issue)
-		}
-		return issuesToError(issues)
+		return issuesToError(pure_utils.Map(res.Rejected, func(r core.Rejected) core.Issue { return r.Issue }))
 	}
 
 	if v, ok := doc.Values[path]; ok && composed != "" {

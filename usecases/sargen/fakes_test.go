@@ -359,13 +359,21 @@ func (r *fakeRepo) ListSarDeclarationsByCase(_ context.Context, _ repositories.E
 func (r *fakeRepo) UpdateSarDeclarationDocument(_ context.Context, _ repositories.Executor, id uuid.UUID,
 	expectedVersion int, document []byte, analysis, extraInfo string,
 ) (int, error) {
+	return r.updateVersioned(id, expectedVersion, func(d *models.SarDeclaration) {
+		d.Document, d.Analysis, d.ExtraInfo = document, analysis, extraInfo
+	})
+}
+
+func (r *fakeRepo) updateVersioned(id uuid.UUID, expectedVersion int, mutate func(*models.SarDeclaration)) (int, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	d, ok := r.Declarations[id]
 	if !ok || d.Version != expectedVersion {
 		return 0, models.ErrSarVersionConflict
 	}
-	d.Document, d.Analysis, d.ExtraInfo = document, analysis, extraInfo
+	if mutate != nil {
+		mutate(&d)
+	}
 	d.Version++
 	d.UpdatedAt = time.Now()
 	r.Declarations[id] = d
@@ -375,32 +383,15 @@ func (r *fakeRepo) UpdateSarDeclarationDocument(_ context.Context, _ repositorie
 func (r *fakeRepo) UpdateSarDeclarationStructuredContext(_ context.Context, _ repositories.Executor, id uuid.UUID,
 	expectedVersion int, document []byte, analysis, extraInfo string, sc *models.SarStructuredContext,
 ) (int, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	d, ok := r.Declarations[id]
-	if !ok || d.Version != expectedVersion {
-		return 0, models.ErrSarVersionConflict
-	}
-	d.Document, d.Analysis, d.ExtraInfo, d.StructuredContext = document, analysis, extraInfo, sc
-	d.Version++
-	d.UpdatedAt = time.Now()
-	r.Declarations[id] = d
-	return d.Version, nil
+	return r.updateVersioned(id, expectedVersion, func(d *models.SarDeclaration) {
+		d.Document, d.Analysis, d.ExtraInfo, d.StructuredContext = document, analysis, extraInfo, sc
+	})
 }
 
 func (r *fakeRepo) BumpSarDeclarationVersion(_ context.Context, _ repositories.Executor, id uuid.UUID,
 	expectedVersion int,
 ) (int, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	d, ok := r.Declarations[id]
-	if !ok || d.Version != expectedVersion {
-		return 0, models.ErrSarVersionConflict
-	}
-	d.Version++
-	d.UpdatedAt = time.Now()
-	r.Declarations[id] = d
-	return d.Version, nil
+	return r.updateVersioned(id, expectedVersion, nil)
 }
 
 func (r *fakeRepo) ListSarDeclarationDocuments(_ context.Context, _ repositories.Executor, declarationId uuid.UUID) ([]models.SarDeclarationDocument, error) {

@@ -214,10 +214,6 @@ func manualValuesChangedFor(kind core.TaskKind, spec *core.Spec, before, after *
 			allowEmptyTombstone = leaf
 		}
 	}
-	return manualValuesChangedExcept(before, after, allowEmptyTombstone)
-}
-
-func manualValuesChangedExcept(before, after *core.Document, allowEmptyTombstone core.Path) []core.Path {
 	var out []core.Path
 	for p, old := range before.Values {
 		if old.Origin != core.OriginManual && !old.Reviewed {

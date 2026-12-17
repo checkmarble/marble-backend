@@ -1,6 +1,7 @@
 package sargen
 
 import (
+	"cmp"
 	"context"
 	"maps"
 	"mime"
@@ -13,8 +14,10 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/checkmarble/marble-backend/models"
+	"github.com/checkmarble/marble-backend/pure_utils"
 	"github.com/checkmarble/marble-backend/repositories"
 	"github.com/checkmarble/marble-backend/usecases/sargen/core"
+	"github.com/checkmarble/marble-backend/utils"
 )
 
 // CaseFileReader lists the files attached to a case.
@@ -117,21 +120,13 @@ func (uc *Usecase) UpdateDocuments(ctx context.Context, declarationId uuid.UUID,
 		if err != nil {
 			return err
 		}
-		filesById := make(map[uuid.UUID]models.CaseFile, len(caseFiles))
-		for _, cf := range caseFiles {
-			if id, parseErr := uuid.Parse(cf.Id); parseErr == nil {
-				filesById[id] = cf
-			}
-		}
+		filesById := indexCaseFiles(caseFiles)
 
 		existingRows, err := uc.repository.ListSarDeclarationDocuments(ctx, tx, d.Id)
 		if err != nil {
 			return err
 		}
-		existingById := make(map[uuid.UUID]models.SarDeclarationDocument, len(existingRows))
-		for _, row := range existingRows {
-			existingById[row.CaseFileId] = row
-		}
+		existingById := indexDocuments(existingRows)
 
 		// Build the proposed final set of linked documents in memory before writing.
 		proposed := maps.Clone(existingById)
@@ -172,17 +167,12 @@ func (uc *Usecase) UpdateDocuments(ctx context.Context, declarationId uuid.UUID,
 					CreatedAt:     now,
 				}
 				if len(constraints.DeliveryModes) > 0 {
-					def := constraints.DeliveryModes[0]
-					doc.DeliveryMode = &def
+					doc.DeliveryMode = utils.Ptr(constraints.DeliveryModes[0])
 				}
 			} else if doc.Size == nil || doc.MimeType == "" {
 				if meta, ok := prefetched[u.CaseFileId]; ok {
-					if doc.Size == nil {
-						doc.Size = meta.size
-					}
-					if doc.MimeType == "" {
-						doc.MimeType = meta.mimeType
-					}
+					doc.Size = cmp.Or(doc.Size, meta.size)
+					doc.MimeType = cmp.Or(doc.MimeType, meta.mimeType)
 				}
 			}
 			if u.DeliveryModeSet {
@@ -300,10 +290,7 @@ func (uc *Usecase) buildDocumentsState(
 	if err != nil {
 		return core.DocumentsState{}, err
 	}
-	linkedById := make(map[uuid.UUID]models.SarDeclarationDocument, len(linkedRows))
-	for _, row := range linkedRows {
-		linkedById[row.CaseFileId] = row
-	}
+	linkedById := indexDocuments(linkedRows)
 
 	docs := make([]core.DeclarationDocumentView, 0, len(caseFiles))
 	for _, cf := range caseFiles {
@@ -311,40 +298,27 @@ func (uc *Usecase) buildDocumentsState(
 		if parseErr != nil {
 			continue
 		}
-		if linked, ok := linkedById[fileId]; ok {
-			mimeType := linked.MimeType
-			if mimeType == "" {
-				mimeType = detectMimeFromFilename(cf.FileName)
-			}
-			source := linked.Source
-			if source == "" {
-				source = models.SarDocumentSourceCaseFile
-			}
-			docs = append(docs, core.DeclarationDocumentView{
-				CaseFileId:      fileId,
-				FileName:        cf.FileName,
-				MimeType:        mimeType,
-				Size:            linked.Size,
-				Source:          source,
-				SourceLabel:     linked.SourceLabel,
-				CreatedAt:       cf.CreatedAt,
-				Selected:        true,
-				DeliveryMode:    linked.DeliveryMode,
-				AttachmentType:  linked.AttachmentType,
-				Label:           linked.Label,
-				IdentityDetails: linked.IdentityDetails,
-			})
-			continue
-		}
-		docs = append(docs, core.DeclarationDocumentView{
+		view := core.DeclarationDocumentView{
 			CaseFileId: fileId,
 			FileName:   cf.FileName,
-			MimeType:   detectMimeFromFilename(cf.FileName),
-			Size:       nil,
 			Source:     models.SarDocumentSourceCaseFile,
 			CreatedAt:  cf.CreatedAt,
-			Selected:   false,
-		})
+		}
+		if linked, ok := linkedById[fileId]; ok {
+			view.MimeType = linked.MimeType
+			view.Size = linked.Size
+			view.Source = cmp.Or(linked.Source, view.Source)
+			view.SourceLabel = linked.SourceLabel
+			view.Selected = true
+			view.DeliveryMode = linked.DeliveryMode
+			view.AttachmentType = linked.AttachmentType
+			view.Label = linked.Label
+			view.IdentityDetails = linked.IdentityDetails
+		}
+		if view.MimeType == "" {
+			view.MimeType = detectMimeFromFilename(cf.FileName)
+		}
+		docs = append(docs, view)
 	}
 
 	exportInvalidated, err := uc.isExportInvalidatedByDocuments(ctx, exec, d, linkedRows)
@@ -391,15 +365,10 @@ func (uc *Usecase) resolveCaseFileMeta(ctx context.Context, cf models.CaseFile) 
 	var mimeType string
 	var size *int64
 	if cf.FileReference != "" {
-		bucket := cf.BucketName
-		if bucket == "" {
-			bucket = uc.bucketUrl
-		}
-		if bucket != "" {
+		if bucket := cmp.Or(cf.BucketName, uc.bucketUrl); bucket != "" {
 			if attrs, err := uc.blobRepository.GetBlobAttributes(ctx, bucket, cf.FileReference); err == nil {
 				if attrs.Size >= 0 {
-					s := attrs.Size
-					size = &s
+					size = utils.Ptr(attrs.Size)
 				}
 				if attrs.ContentType != "" {
 					mimeType = mediaType(attrs.ContentType)
@@ -459,22 +428,13 @@ func (uc *Usecase) snapshotExportDocuments(
 	if err != nil {
 		return nil, err
 	}
-	fileNames := make(map[uuid.UUID]string, len(caseFiles))
-	for _, cf := range caseFiles {
-		if id, parseErr := uuid.Parse(cf.Id); parseErr == nil {
-			fileNames[id] = cf.FileName
-		}
-	}
+	filesById := indexCaseFiles(caseFiles)
 	out := make([]models.SarExportDocument, 0, len(linked))
 	for _, doc := range linked {
-		mimeType := doc.MimeType
-		if mimeType == "" {
-			mimeType = "application/octet-stream"
-		}
 		out = append(out, models.SarExportDocument{
 			CaseFileId:     doc.CaseFileId,
-			FileName:       fileNames[doc.CaseFileId],
-			MimeType:       mimeType,
+			FileName:       filesById[doc.CaseFileId].FileName,
+			MimeType:       cmp.Or(doc.MimeType, "application/octet-stream"),
 			Size:           doc.Size,
 			AttachmentType: doc.AttachmentType,
 			Label:          doc.Label,
@@ -484,17 +444,36 @@ func (uc *Usecase) snapshotExportDocuments(
 	return out, nil
 }
 
+func indexCaseFiles(files []models.CaseFile) map[uuid.UUID]models.CaseFile {
+	byId := make(map[uuid.UUID]models.CaseFile, len(files))
+	for _, cf := range files {
+		if id, err := uuid.Parse(cf.Id); err == nil {
+			byId[id] = cf
+		}
+	}
+	return byId
+}
+
+func indexDocuments(rows []models.SarDeclarationDocument) map[uuid.UUID]models.SarDeclarationDocument {
+	return pure_utils.MapSliceToMap(rows, func(r models.SarDeclarationDocument) (uuid.UUID, models.SarDeclarationDocument) {
+		return r.CaseFileId, r
+	})
+}
+
 func validateLinkedDocuments(
 	linked map[uuid.UUID]models.SarDeclarationDocument, c core.DocumentConstraints,
 ) []core.Issue {
 	var issues []core.Issue
-	if c.MaxCount != nil && len(linked) > *c.MaxCount {
+	addIssue := func(path core.Path, code, message string) {
 		issues = append(issues, core.Issue{
-			Path:     "documents",
-			Code:     "max_count",
+			Path:     path,
+			Code:     code,
 			Severity: core.SeverityBlocking,
-			Message:  "too many documents linked to this SAR",
+			Message:  message,
 		})
+	}
+	if c.MaxCount != nil && len(linked) > *c.MaxCount {
+		addIssue("documents", "max_count", "too many documents linked to this SAR")
 	}
 
 	validTypeCodes := map[string]bool{}
@@ -506,11 +485,9 @@ func validateLinkedDocuments(
 
 	var totalSize int64
 	// Sort ids for deterministic issue order.
-	ids := make([]uuid.UUID, 0, len(linked))
-	for id := range linked {
-		ids = append(ids, id)
-	}
-	slices.SortFunc(ids, func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) })
+	ids := slices.SortedFunc(maps.Keys(linked), func(a, b uuid.UUID) int {
+		return strings.Compare(a.String(), b.String())
+	})
 
 	requiresSize := c.MaxFileSizeBytes != nil || c.MaxTotalSizeBytes != nil
 	for _, id := range ids {
@@ -518,76 +495,36 @@ func validateLinkedDocuments(
 		docPath := core.Path("documents." + id.String())
 		if doc.Size == nil {
 			if requiresSize {
-				issues = append(issues, core.Issue{
-					Path:     docPath,
-					Code:     "file_size_unavailable",
-					Severity: core.SeverityBlocking,
-					Message:  "document size could not be verified",
-				})
+				addIssue(docPath, "file_size_unavailable", "document size could not be verified")
 			}
 		} else {
 			totalSize += *doc.Size
 			if c.MaxFileSizeBytes != nil && *doc.Size > *c.MaxFileSizeBytes {
-				issues = append(issues, core.Issue{
-					Path:     docPath,
-					Code:     "file_too_large",
-					Severity: core.SeverityBlocking,
-					Message:  "document exceeds the maximum file size",
-				})
+				addIssue(docPath, "file_too_large", "document exceeds the maximum file size")
 			}
 		}
 		if len(c.AllowedMimeTypes) > 0 && !slices.Contains(c.AllowedMimeTypes, doc.MimeType) {
-			issues = append(issues, core.Issue{
-				Path:     docPath,
-				Code:     "unsupported_mime_type",
-				Severity: core.SeverityBlocking,
-				Message:  "document MIME type is not accepted by this format",
-			})
+			addIssue(docPath, "unsupported_mime_type", "document MIME type is not accepted by this format")
 		}
 		if doc.DeliveryMode != nil && len(c.DeliveryModes) > 0 && !slices.Contains(c.DeliveryModes, *doc.DeliveryMode) {
-			issues = append(issues, core.Issue{
-				Path:     docPath,
-				Code:     "invalid_delivery_mode",
-				Severity: core.SeverityBlocking,
-				Message:  "delivery mode is not supported by this format",
-			})
+			addIssue(docPath, "invalid_delivery_mode", "delivery mode is not supported by this format")
 		}
 		if doc.AttachmentType != nil && *doc.AttachmentType != "" && len(validTypeCodes) > 0 && !validTypeCodes[*doc.AttachmentType] {
-			issues = append(issues, core.Issue{
-				Path:     docPath,
-				Code:     "invalid_attachment_type",
-				Severity: core.SeverityBlocking,
-				Message:  "unknown attachment type code",
-			})
+			addIssue(docPath, "invalid_attachment_type", "unknown attachment type code")
 		}
 		if doc.Label != nil && c.LabelMaxLength != nil && utf8.RuneCountInString(*doc.Label) > *c.LabelMaxLength {
-			issues = append(issues, core.Issue{
-				Path:     docPath,
-				Code:     "label_too_long",
-				Severity: core.SeverityBlocking,
-				Message:  "document label exceeds the format limit",
-			})
+			addIssue(docPath, "label_too_long", "document label exceeds the format limit")
 		}
 		if doc.AttachmentType != nil && slices.Contains(c.IdentityTypeCodes, *doc.AttachmentType) {
 			if doc.IdentityDetails == nil || doc.IdentityDetails.DocumentNumber == nil || strings.TrimSpace(*doc.IdentityDetails.DocumentNumber) == "" {
-				issues = append(issues, core.Issue{
-					Path:     docPath,
-					Code:     "missing_identity_details",
-					Severity: core.SeverityBlocking,
-					Message:  "identity document number is required for this attachment type",
-				})
+				addIssue(docPath, "missing_identity_details", "identity document number is required for this attachment type")
 			}
 		}
 		if doc.IdentityDetails != nil {
 			for _, datePtr := range []*string{doc.IdentityDetails.IssueDate, doc.IdentityDetails.ExpiryDate} {
 				if datePtr != nil && *datePtr != "" {
 					if _, err := time.Parse("2006-01-02", *datePtr); err != nil {
-						issues = append(issues, core.Issue{
-							Path:     docPath,
-							Code:     "invalid_identity_date",
-							Severity: core.SeverityBlocking,
-							Message:  "identity date must use YYYY-MM-DD format",
-						})
+						addIssue(docPath, "invalid_identity_date", "identity date must use YYYY-MM-DD format")
 					}
 				}
 			}
@@ -595,12 +532,7 @@ func validateLinkedDocuments(
 	}
 
 	if c.MaxTotalSizeBytes != nil && totalSize > *c.MaxTotalSizeBytes {
-		issues = append(issues, core.Issue{
-			Path:     "documents",
-			Code:     "max_total_size",
-			Severity: core.SeverityBlocking,
-			Message:  "total size of linked documents exceeds the format limit",
-		})
+		addIssue("documents", "max_total_size", "total size of linked documents exceeds the format limit")
 	}
 	return issues
 }
@@ -609,11 +541,7 @@ func trimOptionalString(s *string) *string {
 	if s == nil {
 		return nil
 	}
-	trimmed := strings.TrimSpace(*s)
-	if trimmed == "" {
-		return nil
-	}
-	return &trimmed
+	return pure_utils.NilIfZero(strings.TrimSpace(*s))
 }
 
 func normalizeIdentityDetails(d *models.SarDocumentIdentityDetails) *models.SarDocumentIdentityDetails {

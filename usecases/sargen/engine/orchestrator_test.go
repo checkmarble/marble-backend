@@ -966,6 +966,11 @@ func TestRunJob_PlacementIsFollowedByTheMappedValues(t *testing.T) {
 
 func TestRunJob_NarrativeDraft(t *testing.T) {
 	ctx := context.Background()
+	writeAnalyse := func(_ core.TaskKind, d *core.Document, raw json.RawMessage) error {
+		n, _ := core.NarrativeOf(raw)
+		d.Values[core.Path("analyse")] = core.Value{Value: n, Origin: core.OriginLLM}
+		return nil
+	}
 	t.Run("stored on declaration", func(t *testing.T) {
 		o, f := newTestOrchestrator(t)
 		f.Format.Waves = [][]core.TaskSpec{{Spec(core.TaskKindNarrative, "")}}
@@ -997,18 +1002,14 @@ func TestRunJob_NarrativeDraft(t *testing.T) {
 			Actions:  models.SarStructuredContextSection{Text: "Account frozen.", Origin: string(core.OriginManual), Reviewed: true},
 		}
 		f.Format.Waves = [][]core.TaskSpec{{Spec(core.TaskKindNarrative, "")}}
-		f.Format.StructuredFn = func(_ core.TaskKind, doc *core.Document, raw json.RawMessage) error {
-			n, _ := core.NarrativeOf(raw)
-			doc.Values[core.Path("analyse")] = core.Value{Value: n, Origin: core.OriginLLM}
-			return nil
-		}
+		f.Format.StructuredFn = writeAnalyse
 		f.Runner.On(core.TaskKindNarrative, "", Step{Out: core.TaskOutput{Structured: json.RawMessage(`{"narrative":"Drafted analysis."}`)}})
 
 		require.NoError(t, o.RunJob(ctx, f.JobId))
 
-		var doc core.Document
-		require.NoError(t, json.Unmarshal(f.Repo.decl.Document, &doc))
-		assert.Equal(t, "Drafted analysis.\n\nAccount frozen.", doc.Values[core.Path("analyse")].Value)
+		v, ok := valueOf(t, f, "analyse")
+		require.True(t, ok)
+		assert.Equal(t, "Drafted analysis.\n\nAccount frozen.", v.Value)
 		assert.Equal(t, "Drafted analysis.", f.Repo.decl.NarrativeDraft)
 	})
 	t.Run("rejects narrative whose composition with actions exceeds format limit", func(t *testing.T) {
@@ -1018,11 +1019,7 @@ func TestRunJob_NarrativeDraft(t *testing.T) {
 			Actions:  models.SarStructuredContextSection{Text: strings.Repeat("b", 4000), Origin: string(core.OriginManual), Reviewed: true},
 		}
 		f.Format.Waves = [][]core.TaskSpec{{Spec(core.TaskKindNarrative, "")}}
-		f.Format.StructuredFn = func(_ core.TaskKind, doc *core.Document, raw json.RawMessage) error {
-			n, _ := core.NarrativeOf(raw)
-			doc.Values[core.Path("analyse")] = core.Value{Value: n, Origin: core.OriginLLM}
-			return nil
-		}
+		f.Format.StructuredFn = writeAnalyse
 		f.Runner.On(core.TaskKindNarrative, "", Step{Out: core.TaskOutput{Structured: json.RawMessage(`{"narrative":"` + strings.Repeat("a", 19500) + `"}`)}})
 
 		require.Error(t, o.RunJob(ctx, f.JobId))
@@ -1031,18 +1028,11 @@ func TestRunJob_NarrativeDraft(t *testing.T) {
 	t.Run("fills analyst leaf after prior manual clear", func(t *testing.T) {
 		o, f := newTestOrchestrator(t)
 		// Simulate analyst saving text then clearing it before generation (manual tombstone).
-		doc := core.NewDocument()
-		doc.Values[core.Path("analyse")] = core.Value{Value: "", Origin: core.OriginManual}
-		raw, err := json.Marshal(doc)
-		require.NoError(t, err)
-		f.Repo.decl.Document = raw
-
+		seedDocument(t, f, func(d *core.Document) {
+			d.Values[core.Path("analyse")] = core.Value{Value: "", Origin: core.OriginManual}
+		})
 		f.Format.Waves = [][]core.TaskSpec{{Spec(core.TaskKindNarrative, "")}}
-		f.Format.StructuredFn = func(_ core.TaskKind, d *core.Document, raw json.RawMessage) error {
-			n, _ := core.NarrativeOf(raw)
-			d.Values[core.Path("analyse")] = core.Value{Value: n, Origin: core.OriginLLM}
-			return nil
-		}
+		f.Format.StructuredFn = writeAnalyse
 		f.Runner.On(core.TaskKindNarrative, "", Step{Out: core.TaskOutput{Structured: json.RawMessage(`{"narrative":"Drafted after clear."}`)}})
 
 		require.NoError(t, o.RunJob(ctx, f.JobId))
@@ -1050,18 +1040,11 @@ func TestRunJob_NarrativeDraft(t *testing.T) {
 	})
 	t.Run("nonempty manual analysis rejects narrative without completing task", func(t *testing.T) {
 		o, f := newTestOrchestrator(t)
-		doc := core.NewDocument()
-		doc.Values[core.Path("analyse")] = core.Value{Value: "Analyst text", Origin: core.OriginManual}
-		raw, err := json.Marshal(doc)
-		require.NoError(t, err)
-		f.Repo.decl.Document = raw
-
+		seedDocument(t, f, func(d *core.Document) {
+			d.Values[core.Path("analyse")] = core.Value{Value: "Analyst text", Origin: core.OriginManual}
+		})
 		f.Format.Waves = [][]core.TaskSpec{{Spec(core.TaskKindNarrative, "")}}
-		f.Format.StructuredFn = func(_ core.TaskKind, d *core.Document, raw json.RawMessage) error {
-			n, _ := core.NarrativeOf(raw)
-			d.Values[core.Path("analyse")] = core.Value{Value: n, Origin: core.OriginLLM}
-			return nil
-		}
+		f.Format.StructuredFn = writeAnalyse
 		f.Runner.On(core.TaskKindNarrative, "", Step{Out: core.TaskOutput{Structured: json.RawMessage(`{"narrative":"Overwrite attempt."}`)}})
 
 		require.Error(t, o.RunJob(ctx, f.JobId))
