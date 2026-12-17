@@ -128,7 +128,7 @@ func withShortAnalysis(todo []core.TodoItem, spec *core.Spec, analysis string) (
 	if n == 0 || n >= minAnalysisLength {
 		return todo, nil
 	}
-	path, err := analystLeaf(spec)
+	path, err := spec.AnalystLeaf()
 	if err != nil || path == "" {
 		return todo, err
 	}

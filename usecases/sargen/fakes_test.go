@@ -27,7 +27,7 @@ import (
 func writeAnalysis(ctx context.Context, uc *Usecase, id uuid.UUID, version int, analysis string) (core.DeclarationState, error) {
 	return uc.editDeclaration(ctx, id, version, func(e *declarationEdit) error {
 		e.Analysis = analysis
-		path, err := analystLeaf(e.Format.Spec())
+		path, err := e.Format.Spec().AnalystLeaf()
 		if err != nil || path == "" {
 			return err
 		}

@@ -340,18 +340,18 @@ func TestAnalystLeaf(t *testing.T) {
 	uc, f, declId := selSetup(t)
 	st, err := uc.GetDeclaration(f.Ctx, declId)
 	require.NoError(t, err)
-	path, err := analystLeaf(st.Format.Spec())
+	path, err := st.Format.Spec().AnalystLeaf()
 	require.NoError(t, err)
 	assert.Equal(t, core.Path("analyse"), path)
 
-	none, err := analystLeaf(&core.Spec{Root: &core.Node{}})
+	none, err := (&core.Spec{Root: &core.Node{}}).AnalystLeaf()
 	require.NoError(t, err)
 	assert.Equal(t, core.Path(""), none)
 
-	two, err := analystLeaf(&core.Spec{Root: &core.Node{Children: []*core.Node{
+	two, err := (&core.Spec{Root: &core.Node{Children: []*core.Node{
 		{Template: "a", Kind: core.NodeField, Nature: core.NatureAnalyst},
 		{Template: "b", Kind: core.NodeField, Nature: core.NatureAnalyst},
-	}}})
+	}}}).AnalystLeaf()
 	require.Error(t, err)
 	assert.Equal(t, core.Path(""), two)
 }

@@ -11,6 +11,7 @@ import (
 
 	"github.com/cockroachdb/errors"
 	"github.com/google/uuid"
+	"gocloud.dev/blob"
 
 	"github.com/checkmarble/marble-backend/models"
 	"github.com/checkmarble/marble-backend/pure_utils"
@@ -88,6 +89,8 @@ type BlobStore interface {
 	OpenStream(ctx context.Context, bucketUrl, key string, fileName string) (io.WriteCloser, error)
 	GetBlob(ctx context.Context, bucketUrl, key string, opts ...repositories.GetBlobOption) (models.Blob, error)
 	DeleteFile(ctx context.Context, bucketUrl, key string) error
+	// GetBlobAttributes reads size and content type without the file bytes.
+	GetBlobAttributes(ctx context.Context, bucketUrl, key string) (blob.Attributes, error)
 }
 
 // GenerationMaxAttempts is the number of River attempts of a generation job,
@@ -345,16 +348,9 @@ func (uc *Usecase) buildState(ctx context.Context, exec repositories.Executor, d
 	}
 	actions := allowedActions(d.Status)
 	if d.Status == models.SarStatusFiled {
-		siblings, err := uc.repository.ListSarDeclarationsByCase(ctx, exec, d.CaseId)
+		hasCurrent, err := uc.caseHasCurrentSar(ctx, exec, d.CaseId)
 		if err != nil {
 			return core.DeclarationState{}, err
-		}
-		hasCurrent := false
-		for _, s := range siblings {
-			if s.Status.IsCurrent() {
-				hasCurrent = true
-				break
-			}
 		}
 		if !hasCurrent {
 			actions = append(actions, models.SarActionDraftComplement)
@@ -377,6 +373,15 @@ func (uc *Usecase) buildState(ctx context.Context, exec repositories.Executor, d
 		RatingSections:       core.RatingSections(format.Spec()),
 		LinkedDocumentsCount: linkedDocsCount,
 	}, nil
+}
+
+// caseHasCurrentSar tells whether the case holds a Pending or In review SAR.
+func (uc *Usecase) caseHasCurrentSar(ctx context.Context, exec repositories.Executor, caseId uuid.UUID) (bool, error) {
+	siblings, err := uc.repository.ListSarDeclarationsByCase(ctx, exec, caseId)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(siblings, func(s models.SarDeclaration) bool { return s.Status.IsCurrent() }), nil
 }
 
 // CreateDeclaration checks case access, the format (unknown -> BadParameterError;
@@ -494,14 +499,12 @@ func (uc *Usecase) CreateDeclarationWithComplement(
 
 		// One current SAR per case (backed by a unique index for concurrent
 		// creations): a new one waits until the current one is filed or cancelled.
-		existing, err := uc.repository.ListSarDeclarationsByCase(ctx, tx, caseId)
+		hasCurrent, err := uc.caseHasCurrentSar(ctx, tx, caseId)
 		if err != nil {
 			return err
 		}
-		for _, e := range existing {
-			if e.Status.IsCurrent() {
-				return models.ErrSarCurrentExists
-			}
+		if hasCurrent {
+			return models.ErrSarCurrentExists
 		}
 
 		if source != nil {
@@ -665,6 +668,17 @@ type declarationEdit struct {
 	NarrativeDraft     string
 	NarrativeDraftedAt *time.Time
 	AfterSave          func(tx repositories.Transaction) error
+}
+
+// effectiveContext is the structured context of the declaration as edited so
+// far (core.EffectiveStructuredContext).
+func (e *declarationEdit) effectiveContext() models.SarStructuredContext {
+	return core.EffectiveStructuredContext(models.SarDeclaration{
+		Analysis:           e.Analysis,
+		NarrativeDraft:     e.NarrativeDraft,
+		NarrativeDraftedAt: e.NarrativeDraftedAt,
+		StructuredContext:  e.StructuredContext,
+	}, e.Doc, e.Format.Spec())
 }
 
 // editDeclaration loads the declaration, checks access, locks the row, refuses
@@ -971,12 +985,7 @@ func (uc *Usecase) MarkReviewed(ctx context.Context, id uuid.UUID, version int, 
 		}
 		if e.StructuredContext != nil {
 			if leaf, err := e.Format.Spec().AnalystLeaf(); err == nil && leaf != "" && slices.Contains(paths, leaf) {
-				sc := core.EffectiveStructuredContext(models.SarDeclaration{
-					Analysis:           e.Analysis,
-					NarrativeDraft:     e.NarrativeDraft,
-					NarrativeDraftedAt: e.NarrativeDraftedAt,
-					StructuredContext:  e.StructuredContext,
-				}, e.Doc, e.Format.Spec())
+				sc := e.effectiveContext()
 				now := uc.now().UTC().Truncate(time.Microsecond)
 				if strings.TrimSpace(sc.Analysis.Text) != "" && !sc.Analysis.Reviewed {
 					sc.Analysis.Reviewed = true
@@ -992,8 +1001,6 @@ func (uc *Usecase) MarkReviewed(ctx context.Context, id uuid.UUID, version int, 
 		return nil
 	})
 }
-
-func analystLeaf(spec *core.Spec) (core.Path, error) { return spec.AnalystLeaf() }
 
 // keyedAncestors lists every keyed item prefix of a path, outermost first:
 // `a[x].b[y].c` -> `a[x]`, `a[x].b[y]`.

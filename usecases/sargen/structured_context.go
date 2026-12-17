@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -13,7 +14,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/checkmarble/marble-backend/models"
-	"github.com/checkmarble/marble-backend/repositories"
 	"github.com/checkmarble/marble-backend/usecases/sargen/core"
 )
 
@@ -34,43 +34,9 @@ func (uc *Usecase) UpdateStructuredContext(
 			models.BadParameterError, models.SarCodeInvalidRequest, "either text or accept=true must be provided")
 	}
 
-	exec := uc.executorFactory.NewExecutor()
-	if _, err := uc.loadDeclaration(ctx, exec, id); err != nil {
-		return core.DeclarationState{}, err
-	}
-
-	var state core.DeclarationState
-	err := uc.transactionFactory.Transaction(ctx, func(tx repositories.Transaction) error {
-		d, err := uc.repository.GetSarDeclarationForUpdate(ctx, tx, id)
-		if err != nil {
-			return err
-		}
-		if err := uc.checkDeclarationAccess(ctx, tx, d); err != nil {
-			return err
-		}
-		if err := requirePending(d); err != nil {
-			return err
-		}
-		if err := uc.requireNoActiveJob(ctx, tx, id); err != nil {
-			return err
-		}
-		if d.Version != version {
-			return models.ErrSarVersionConflict
-		}
-		format, err := uc.formatOf(d)
-		if err != nil {
-			return err
-		}
-		doc, err := decodeDocument(d.Document)
-		if err != nil {
-			return err
-		}
-		beforeDoc, err := json.Marshal(doc)
-		if err != nil {
-			return errors.Wrap(err, "cannot encode declaration document")
-		}
-		spec := format.Spec()
-		sc := core.EffectiveStructuredContext(d, doc, spec)
+	return uc.editDeclaration(ctx, id, version, func(e *declarationEdit) error {
+		spec := e.Format.Spec()
+		sc := e.effectiveContext()
 		maxLen := core.StructuredContextLimits(spec)
 		now := uc.now().UTC().Truncate(time.Microsecond)
 
@@ -81,13 +47,8 @@ func (uc *Usecase) UpdateStructuredContext(
 		sectionChanged := false
 		if text != nil {
 			if present := utf8.RuneCountInString(*text); maxLen != nil && present > *maxLen {
-				return NewIssuesError(models.SarCodeInvalidField, []core.Issue{{
-					Path:     core.Path("structured_context." + string(section)),
-					Code:     "max_length",
-					Severity: core.SeverityBlocking,
-					Message:  fmt.Sprintf("must be at most %d characters", *maxLen),
-					Params:   core.Params("max", fmt.Sprintf("%d", *maxLen), "present", fmt.Sprintf("%d", present), "unit", "characters"),
-				}})
+				return NewIssuesError(models.SarCodeInvalidField, []core.Issue{maxLengthIssue(
+					core.Path("structured_context."+string(section)), "must be", *maxLen, present)})
 			}
 			if target.Text != *text || target.Origin != string(core.OriginManual) || !target.Reviewed {
 				target.Text = *text
@@ -97,12 +58,10 @@ func (uc *Usecase) UpdateStructuredContext(
 				sectionChanged = true
 			}
 		}
-		if accept != nil && *accept {
-			if !target.Reviewed {
-				target.Reviewed = true
-				target.UpdatedAt = &now
-				sectionChanged = true
-			}
+		if accept != nil && *accept && !target.Reviewed {
+			target.Reviewed = true
+			target.UpdatedAt = &now
+			sectionChanged = true
 		}
 
 		// Compose into the format's analyst leaf and validate against its limits.
@@ -112,48 +71,44 @@ func (uc *Usecase) UpdateStructuredContext(
 			if leafPath == "" {
 				leafPath = "structured_context"
 			}
-			return NewIssuesError(models.SarCodeInvalidField, []core.Issue{{
-				Path:     leafPath,
-				Code:     "max_length",
-				Severity: core.SeverityBlocking,
-				Message:  fmt.Sprintf("composed context must be at most %d characters", *maxLen),
-				Params:   core.Params("max", fmt.Sprintf("%d", *maxLen), "present", fmt.Sprintf("%d", present), "unit", "characters"),
-			}})
+			return NewIssuesError(models.SarCodeInvalidField, []core.Issue{maxLengthIssue(
+				leafPath, "composed context must be", *maxLen, present)})
 		}
 
-		if err := applyComposedContextToDocument(spec, doc, sc, composed); err != nil {
-			return err
-		}
-
-		nextAnalysis := d.Analysis
-		if section == models.SarContextSectionAnalysis && text != nil {
-			nextAnalysis = sc.Analysis.Text
-		}
-
-		afterDoc, err := json.Marshal(doc)
+		beforeDoc, err := json.Marshal(e.Doc)
 		if err != nil {
 			return errors.Wrap(err, "cannot encode declaration document")
 		}
-		docChanged := !bytes.Equal(afterDoc, beforeDoc)
-		if docChanged || sectionChanged || nextAnalysis != d.Analysis {
-			newVersion, err := uc.repository.UpdateSarDeclarationStructuredContext(
-				ctx, tx, id, version, afterDoc, nextAnalysis, &sc)
-			if err != nil {
-				return err
-			}
-			d.Document = afterDoc
-			d.Analysis = nextAnalysis
-			d.StructuredContext = &sc
-			d.Version = newVersion
+		if err := applyComposedContextToDocument(spec, e.Doc, sc, composed); err != nil {
+			return err
+		}
+		afterDoc, err := json.Marshal(e.Doc)
+		if err != nil {
+			return errors.Wrap(err, "cannot encode declaration document")
 		}
 
-		state, err = uc.buildState(ctx, tx, d)
-		return err
+		nextAnalysis := e.Analysis
+		if section == models.SarContextSectionAnalysis && text != nil {
+			nextAnalysis = sc.Analysis.Text
+		}
+		// The effective context is stored only along with a change: a no-op
+		// edit of a legacy declaration keeps it without a stored context.
+		if sectionChanged || nextAnalysis != e.Analysis || !bytes.Equal(afterDoc, beforeDoc) {
+			e.Analysis = nextAnalysis
+			e.StructuredContext = &sc
+		}
+		return nil
 	})
-	if err != nil {
-		return core.DeclarationState{}, err
+}
+
+func maxLengthIssue(path core.Path, what string, maxLen, present int) core.Issue {
+	return core.Issue{
+		Path:     path,
+		Code:     core.CodeMaxLength,
+		Severity: core.SeverityBlocking,
+		Message:  fmt.Sprintf("%s at most %d characters", what, maxLen),
+		Params:   core.Params("max", strconv.Itoa(maxLen), "present", strconv.Itoa(present), "unit", "characters"),
 	}
-	return state, nil
 }
 
 func applyComposedContextToDocument(

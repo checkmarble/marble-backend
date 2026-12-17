@@ -199,18 +199,13 @@ func sourcesOutsideSelection(before, after *core.Document, sc scope) []core.Obje
 	return bad
 }
 
-// manualValuesChanged lists the paths whose value in before was written by the
-// analyst (origin manual) or reviewed, and that changed (value, origin or
+// manualValuesChangedFor lists the paths whose value in before was written by
+// the analyst (origin manual) or reviewed, and that changed (value, origin or
 // reviewed flag) or disappeared in after. A structured output must leave them
-// untouched; the result is sorted.
-func manualValuesChanged(before, after *core.Document) []core.Path {
-	return manualValuesChangedExcept(before, after, "")
-}
-
-// manualValuesChangedFor runs manualValuesChanged while allowing a narrative
-// task to fill an empty manual tombstone on the format's analyst leaf (when
-// the analyst typed and cleared an analysis before starting generation).
-// Nonempty manual values and all other tombstones remain protected.
+// untouched; the result is sorted. A narrative task may still fill an empty
+// manual tombstone on the format's analyst leaf (when the analyst typed and
+// cleared an analysis before starting generation). Nonempty manual values and
+// all other tombstones remain protected.
 func manualValuesChangedFor(kind core.TaskKind, spec *core.Spec, before, after *core.Document) []core.Path {
 	var allowEmptyTombstone core.Path
 	if kind == core.TaskKindNarrative && spec != nil {

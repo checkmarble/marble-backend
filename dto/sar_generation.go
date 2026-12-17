@@ -720,32 +720,24 @@ type SarMappingsDto struct {
 
 func AdaptSarMappingsDto(in []models.SarTableMapping) SarMappingsDto {
 	return SarMappingsDto{Tables: pure_utils.Map(in, func(t models.SarTableMapping) SarMappingTableDto {
-		out := SarMappingTableDto{
-			Table: t.TableName, Customized: t.Customized,
+		return SarMappingTableDto{
+			Table: t.TableName, Customized: t.Customized, ItemKind: pure_utils.NilIfZero(t.ItemKind),
 			Fields: pure_utils.Map(t.Fields, func(f models.SarFieldMapping) SarMappingFieldDto {
 				return SarMappingFieldDto{Field: f.FieldName, ItemKind: f.ItemKind, FactPath: f.FactPath}
 			}),
 		}
-		if t.ItemKind != "" {
-			kind := t.ItemKind
-			out.ItemKind = &kind
-		}
-		return out
 	})}
 }
 
 func AdaptSarMappingsInput(in SarMappingsDto) []models.SarTableMapping {
 	return pure_utils.Map(in.Tables, func(t SarMappingTableDto) models.SarTableMapping {
-		out := models.SarTableMapping{
+		return models.SarTableMapping{
 			TableName: t.Table,
+			ItemKind:  pure_utils.PtrValueOrDefault(t.ItemKind, ""),
 			Fields: pure_utils.Map(t.Fields, func(f SarMappingFieldDto) models.SarFieldMapping {
 				return models.SarFieldMapping{FieldName: f.Field, ItemKind: f.ItemKind, FactPath: f.FactPath}
 			}),
 		}
-		if t.ItemKind != nil {
-			out.ItemKind = *t.ItemKind
-		}
-		return out
 	})
 }
 
@@ -965,34 +957,14 @@ func AdaptSarDocumentsResponseDto(st core.DocumentsState) SarDocumentsResponseDt
 	}
 }
 
-// SarPatchField distinguishes an omitted JSON property (Set=false) from an
-// explicit null or value (Set=true).
-type SarPatchField[T any] struct {
-	Set   bool
-	Value *T
-}
-
-func (f *SarPatchField[T]) UnmarshalJSON(data []byte) error {
-	f.Set = true
-	if string(data) == "null" {
-		f.Value = nil
-		return nil
-	}
-	var v T
-	if err := json.Unmarshal(data, &v); err != nil {
-		return err
-	}
-	f.Value = &v
-	return nil
-}
-
 type SarDocumentUpdateInput struct {
-	CaseFileId      uuid.UUID                                    `json:"case_file_id" binding:"required"`
-	Selected        *bool                                        `json:"selected" binding:"required"`
-	DeliveryMode    SarPatchField[string]                        `json:"delivery_mode"`
-	AttachmentType  SarPatchField[string]                        `json:"attachment_type"`
-	Label           SarPatchField[string]                        `json:"label"`
-	IdentityDetails SarPatchField[SarDocumentIdentityDetailsDto] `json:"identity_details"`
+	CaseFileId uuid.UUID `json:"case_file_id" binding:"required"`
+	Selected   *bool     `json:"selected" binding:"required"`
+	// Omitted leaves the value as is, null clears it.
+	DeliveryMode    pure_utils.Null[string]                        `json:"delivery_mode"`
+	AttachmentType  pure_utils.Null[string]                        `json:"attachment_type"`
+	Label           pure_utils.Null[string]                        `json:"label"`
+	IdentityDetails pure_utils.Null[SarDocumentIdentityDetailsDto] `json:"identity_details"`
 }
 
 type SarUpdateDocumentsInput struct {
@@ -1012,17 +984,16 @@ func AdaptSarDocumentUpdates(in []SarDocumentUpdateInput) []core.DocumentUpdate 
 			Selected:           u.Selected != nil && *u.Selected,
 			DeliveryModeSet:    u.DeliveryMode.Set,
 			AttachmentTypeSet:  u.AttachmentType.Set,
-			AttachmentType:     u.AttachmentType.Value,
+			AttachmentType:     u.AttachmentType.Ptr(),
 			LabelSet:           u.Label.Set,
-			Label:              u.Label.Value,
+			Label:              u.Label.Ptr(),
 			IdentityDetailsSet: u.IdentityDetails.Set,
 		}
-		if u.DeliveryMode.Value != nil {
-			m := models.SarDocumentDeliveryMode(*u.DeliveryMode.Value)
+		if u.DeliveryMode.Valid {
+			m := models.SarDocumentDeliveryMode(u.DeliveryMode.Value())
 			out.DeliveryMode = &m
 		}
-		if u.IdentityDetails.Value != nil {
-			d := u.IdentityDetails.Value
+		if d := u.IdentityDetails.Ptr(); d != nil {
 			out.IdentityDetails = &models.SarDocumentIdentityDetails{
 				DocumentNumber: d.DocumentNumber, IssuingAuthority: d.IssuingAuthority,
 				IssuingCountry: d.IssuingCountry, IssueDate: d.IssueDate, ExpiryDate: d.ExpiryDate,

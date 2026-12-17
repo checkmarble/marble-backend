@@ -6,6 +6,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/checkmarble/marble-backend/models"
+	"github.com/checkmarble/marble-backend/pure_utils"
 )
 
 // StructuredContextSectionView is the API view of one Structured context
@@ -60,10 +61,10 @@ func EffectiveStructuredContext(d models.SarDeclaration, doc *Document, spec *Sp
 		// Hydrate draft text if the Case Agent drafted a narrative after creation.
 		if d.NarrativeDraft != "" {
 			draft := d.NarrativeDraft
-			if sc.Analysis.DraftText == nil || (d.NarrativeDraftedAt != nil && (sc.Analysis.UpdatedAt == nil || d.NarrativeDraftedAt.After(*sc.Analysis.UpdatedAt))) {
+			newerDraft := d.NarrativeDraftedAt != nil && (sc.Analysis.UpdatedAt == nil || d.NarrativeDraftedAt.After(*sc.Analysis.UpdatedAt))
+			if sc.Analysis.DraftText == nil || newerDraft {
 				sc.Analysis.DraftText = &draft
 			}
-			newerDraft := d.NarrativeDraftedAt != nil && (sc.Analysis.UpdatedAt == nil || d.NarrativeDraftedAt.After(*sc.Analysis.UpdatedAt))
 			if strings.TrimSpace(sc.Analysis.Text) == "" && (!sc.Analysis.Reviewed || newerDraft) {
 				sc.Analysis.Text = d.NarrativeDraft
 				sc.Analysis.Origin = string(OriginLLM)
@@ -82,11 +83,7 @@ func EffectiveStructuredContext(d models.SarDeclaration, doc *Document, spec *Sp
 		}
 	}
 
-	var draftPtr *string
-	if d.NarrativeDraft != "" {
-		draft := d.NarrativeDraft
-		draftPtr = &draft
-	}
+	draftPtr := pure_utils.NilIfZero(d.NarrativeDraft)
 
 	analysis := models.SarStructuredContextSection{
 		Origin: string(OriginManual),
