@@ -1,5 +1,10 @@
+x-common-env: &common-env
+  env_file:
+    - .env
+
 services:
   db:
+    <<: *common-env
     image: postgis/postgis:18-3.6-alpine
     platform: linux/x86_64
     shm_size: 1g
@@ -19,6 +24,7 @@ services:
       timeout: 1s
       retries: 5
   elasticsearch:
+    <<: *common-env
     image: docker.elastic.co/elasticsearch/elasticsearch:9.4.0
     ports:
       - "9200:9200"
@@ -45,6 +51,7 @@ services:
       retries: 5
       start_period: 30s
   yente:
+    <<: *common-env
     image: ghcr.io/opensanctions/yente:5.3.0
     depends_on:
       elasticsearch:
@@ -60,6 +67,7 @@ services:
     extra_hosts:
       - "marble-backend:host-gateway"
   worker-monitor:
+    <<: *common-env
     image: ghcr.io/riverqueue/riverui:latest
     ports:
       - "8001:8080"
@@ -70,6 +78,7 @@ services:
     depends_on:
       - db
   redis:
+    <<: *common-env
     image: redis:8-alpine
     ports:
       - "6379:6379"
@@ -79,6 +88,7 @@ services:
       timeout: 1s
       retries: 5
   dex:
+    <<: *common-env
     profiles: [oidc]
     image: ghcr.io/dexidp/dex:v2.41.1
     command: [dex, serve, /etc/dex/config.yaml]
@@ -87,6 +97,7 @@ services:
     volumes:
       - ./contrib/dex/config.yaml:/etc/dex/config.yaml:ro
   motiva:
+    <<: *common-env
     image: ghcr.io/apognu/motiva:v0.13.1
     platform: linux/x86_64
     ports:
@@ -103,6 +114,7 @@ services:
     extra_hosts:
       - "marble-backend:host-gateway"
   firebase-emulator:
+    <<: *common-env
     image: docker.io/andreysenov/firebase-tools:latest
     user: root  # Cannot write to volume otherwise
     command: firebase emulators:start --project $FIREBASE_PROJECT_ID --only auth --import /state/firebase --export-on-exit
