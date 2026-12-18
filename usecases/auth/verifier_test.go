@@ -65,6 +65,22 @@ func TestGenerator_VerifyToken_APIKey(t *testing.T) {
 		assert.Equal(t, apiKey.OrganizationId, intoCreds.IntoCredentials().OrganizationId)
 	})
 
+	t.Run("personal access token cannot be exchanged for a token", func(t *testing.T) {
+		userId := models.UserId("user_id")
+		personalKey := apiKey
+		personalKey.UserId = &userId
+
+		mockRepository := new(mocks.Database)
+		mockRepository.On("GetApiKeyByHash", ctx, keyHash).
+			Return(personalKey, nil)
+
+		verifier := auth.NewVerifier(map[string]idp.TokenRepository{infra.MockFirebaseIssuer: idpTokenVerifier}, mockRepository, "", nil)
+		_, _, err := verifier.Verify(ctx, auth.Credentials{Type: auth.CredentialsApiKey, Value: key})
+
+		assert.ErrorIs(t, err, models.ForbiddenError)
+		mockRepository.AssertExpectations(t)
+	})
+
 	t.Run("GetApiKeyByHash error", func(t *testing.T) {
 		mockRepository := new(mocks.Database)
 		mockRepository.On("GetApiKeyByHash", ctx, keyHash).

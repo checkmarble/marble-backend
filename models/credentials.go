@@ -34,6 +34,9 @@ type Credentials struct {
 	// request (client IP). It holds no evaluation time, since credentials can
 	// outlive the request they were built for: its clock is read at every check.
 	RoleBindingBundle RoleBindingBundle
+	// PersonalAccessToken is set for credentials built from a personal access
+	// token, which are only accepted by the routes that opt in.
+	PersonalAccessToken bool
 }
 
 func (c Credentials) HasRole(roles ...Role) bool {
@@ -84,9 +87,10 @@ func (k ApiKey) IntoCredentials() Credentials {
 			ApiKeyId:   k.Id,
 			ApiKeyName: k.DisplayString,
 		},
-		OrganizationId:    k.OrganizationId,
-		RoleBindings:      k.RoleBindings,
-		RoleBindingBundle: RoleBindingBundle{SecondFactorExempt: true},
+		OrganizationId:      k.OrganizationId,
+		RoleBindings:        k.RoleBindings,
+		RoleBindingBundle:   RoleBindingBundle{SecondFactorExempt: true},
+		PersonalAccessToken: k.UserId != nil,
 	}
 }
 

@@ -193,6 +193,101 @@ func TestValidator_Validate_APIKey(t *testing.T) {
 	})
 }
 
+func TestValidator_Validate_PersonalAccessToken(t *testing.T) {
+	key := "api_key"
+	// hash of "api_key"
+	keyHash, err := hex.DecodeString("2e9bc6c94a4cbdfe2a31d2df79103a5eb3702eaf5d7018d47a774e9540a8ec29")
+	assert.NoError(t, err)
+
+	userId := models.UserId("user_id")
+	stored := []models.Permission{
+		models.MCP_ACCESS, models.SCENARIO_READ, models.CASE_READ_WRITE, models.ANY_ORGANIZATION_ID_IN_CONTEXT,
+	}
+	apiKey := models.ApiKey{
+		Id:             "api_key_id",
+		OrganizationId: utils.TextToUUID("organization_id"),
+		Prefix:         "abc",
+		UserId:         &userId,
+		Permissions:    stored,
+	}
+	organization := models.Organization{
+		Id:       apiKey.OrganizationId,
+		Name:     "organization",
+		TenantId: utils.TextToUUID("tenant_id"),
+	}
+	userGrant := func(permissions ...models.Permission) models.RoleBinding {
+		return models.RoleBinding{Role: "org/custom", OrgId: apiKey.OrganizationId, Permissions: permissions}
+	}
+
+	ctx := context.Background()
+	required := true
+
+	for name, test := range map[string]struct {
+		userGrants  []models.RoleBinding
+		permissions []models.Permission
+		err         error
+	}{
+		"user holds every permission": {
+			userGrants:  []models.RoleBinding{userGrant(models.MCP_ACCESS, models.SCENARIO_READ, models.CASE_READ_WRITE)},
+			permissions: []models.Permission{models.MCP_ACCESS, models.SCENARIO_READ},
+		},
+		"user lost a permission": {
+			userGrants:  []models.RoleBinding{userGrant(models.SCENARIO_READ, models.CASE_READ_WRITE)},
+			permissions: []models.Permission{models.SCENARIO_READ},
+		},
+		"permissions of the user outside of the token are not granted": {
+			userGrants: []models.RoleBinding{{
+				Role: models.ADMIN, OrgId: apiKey.OrganizationId, Permissions: models.ADMIN.Permissions(),
+			}},
+			permissions: []models.Permission{models.MCP_ACCESS, models.SCENARIO_READ},
+		},
+		"user has no grant": {
+			userGrants: []models.RoleBinding{},
+			err:        models.UnAuthorizedError,
+		},
+		"user only has a grant on another organization": {
+			userGrants: []models.RoleBinding{{
+				Role: "org/custom", OrgId: utils.TextToUUID("other_organization_id"),
+				Permissions: stored,
+			}},
+			err: models.UnAuthorizedError,
+		},
+		"second factor of the user is not exempted": {
+			userGrants: []models.RoleBinding{{
+				Role: "org/custom", OrgId: apiKey.OrganizationId, Permissions: stored,
+				Conditions: models.RoleBindingConditions{UsedSecondFactor: &required},
+			}},
+			err: models.UnAuthorizedError,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			mockGetter := new(mocks.Database)
+			mockGetter.On("GetApiKeyByHash", ctx, keyHash).Return(apiKey, nil)
+			mockGetter.On("GetOrganizationByID", ctx, apiKey.OrganizationId).Return(organization, nil)
+			mockGetter.On("ActiveGrantsForPrincipal", mock.Anything, "user", "user_id").Return(test.userGrants, nil)
+
+			v := Validator{getter: mockGetter}
+
+			credentials, err := v.ValidateTokenOrKey(ctx, "", key, nil)
+			if test.err != nil {
+				assert.ErrorIs(t, err, test.err)
+				return
+			}
+
+			assert.NoError(t, err)
+			assert.True(t, credentials.PersonalAccessToken)
+			assert.Equal(t, apiKey.OrganizationId, credentials.OrganizationId)
+			assert.ElementsMatch(t, test.permissions, credentials.Permissions)
+			for _, permission := range test.permissions {
+				assert.True(t, credentials.HasPermission(permission), permission)
+			}
+			assert.False(t, credentials.HasRole(models.ADMIN, models.VIEWER), "tokens have no role")
+			assert.NoError(t, utils.EnforceOrganizationAccess(credentials, apiKey.OrganizationId))
+			assert.Len(t, apiKey.Permissions, len(stored), "stored permissions must not be modified")
+		})
+	}
+}
+
 func TestValidator_Validate_Token(t *testing.T) {
 	token := "token"
 	ctx := context.Background()

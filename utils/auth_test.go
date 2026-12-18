@@ -50,6 +50,36 @@ func TestAuthedBy(t *testing.T) {
 			expectedStatus: http.StatusOK,
 		},
 		{
+			name:    "personal access token is refused by default",
+			methods: []AuthType{PublicApiKey, ApiKeyAsBearerToken},
+			setupHeaders: func(r *http.Request) {
+				r.Header.Set("X-API-Key", "test-pat")
+			},
+			setupValidator: func(v *MockValidator) {
+				v.On("ValidateTokenOrKey", mock.Anything, "", "test-pat", mock.Anything).
+					Return(models.Credentials{
+						ActorIdentity:       models.Identity{ApiKeyName: "test"},
+						PersonalAccessToken: true,
+					}, nil)
+			},
+			expectedStatus: http.StatusForbidden,
+		},
+		{
+			name:    "personal access token is accepted when the route opts in",
+			methods: []AuthType{PublicApiKey, PersonalAccessToken},
+			setupHeaders: func(r *http.Request) {
+				r.Header.Set("X-API-Key", "test-pat")
+			},
+			setupValidator: func(v *MockValidator) {
+				v.On("ValidateTokenOrKey", mock.Anything, "", "test-pat", mock.Anything).
+					Return(models.Credentials{
+						ActorIdentity:       models.Identity{ApiKeyName: "test"},
+						PersonalAccessToken: true,
+					}, nil)
+			},
+			expectedStatus: http.StatusOK,
+		},
+		{
 			name:    "success with BearerToken",
 			methods: []AuthType{ApiKeyAsBearerToken},
 			setupHeaders: func(r *http.Request) {

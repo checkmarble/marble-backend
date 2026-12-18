@@ -206,6 +206,10 @@ func (v MarbleVerifier) Verify(ctx context.Context, creds Credentials) (models.I
 		if err != nil {
 			return nil, nil, errors.Errorf("getter.GetApiKeyByHash error: %w", err)
 		}
+		// A token would not keep track of the owner, whose permissions limit the ones of the key.
+		if apiKey.UserId != nil {
+			return nil, nil, errors.Wrap(models.ForbiddenError, "personal access tokens cannot be exchanged for a token")
+		}
 
 		organization, err := v.repository.GetOrganizationByID(ctx, apiKey.OrganizationId)
 		if err != nil {

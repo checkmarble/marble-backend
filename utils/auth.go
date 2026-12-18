@@ -24,6 +24,9 @@ const (
 	PublicApiKey
 	ApiKeyAsBearerToken
 	ScreeningIndexerToken
+	// PersonalAccessToken does not read any credential, it lets the route accept
+	// API keys that are personal access tokens, which are refused otherwise.
+	PersonalAccessToken
 )
 
 const screeningIndexerTokenPrefix = "Token "
@@ -144,6 +147,12 @@ func (a *Authentication) Authenticate(methods ...AuthType) gin.HandlerFunc {
 			LoggerFromContext(ctx).ErrorContext(ctx, "errors while validating token", "error", err)
 
 			c.AbortWithStatus(http.StatusInternalServerError)
+			return
+		}
+
+		if credentials.PersonalAccessToken && !slices.Contains(methods, PersonalAccessToken) {
+			_ = c.Error(crdberrors.Errorf("personal access tokens are not accepted on this route: %w", models.ForbiddenError))
+			c.AbortWithStatus(http.StatusForbidden)
 			return
 		}
 

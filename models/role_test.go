@@ -12,6 +12,14 @@ func TestSystemRoleIsInternal(t *testing.T) {
 	assert.Equal(t, Role(""), RoleFromString("SYSTEM"))
 }
 
+func TestMcpAccessIsForUsersOnly(t *testing.T) {
+	for _, role := range GetValidUserRoles() {
+		assert.True(t, role.HasPermission(MCP_ACCESS), role)
+	}
+
+	assert.False(t, API_CLIENT.HasPermission(MCP_ACCESS))
+}
+
 func TestSystemRoleHasWorkerPermissionsOnly(t *testing.T) {
 	for _, permission := range []Permission{
 		ANY_ORGANIZATION_ID_IN_CONTEXT,

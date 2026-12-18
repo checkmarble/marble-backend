@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"net"
+	"slices"
 	"time"
 
 	"github.com/checkmarble/marble-backend/models"
@@ -44,7 +45,46 @@ func (v *Validator) fromAPIKey(ctx context.Context, key string, clientIp net.IP)
 	credentials.RoleBindingBundle.ClientIp = clientIp
 	credentials.RoleBindingBundle.Location = organization.Timezone()
 
+	if apiKey.UserId != nil {
+		return v.personalAccessTokenCredentials(ctx, credentials, apiKey, organization.TenantId)
+	}
+
 	return v.withRoleBindings(ctx, credentials, organization.TenantId)
+}
+
+// personalAccessTokenCredentials gives a personal access token its stored
+// permissions, limited to the ones its owner currently holds in the
+// organization: removing a permission from the user also removes it from their
+// tokens. The second factor is not exempted, since the user is not the one
+// authenticating. The token gets no role, so no check based on roles passes.
+func (v *Validator) personalAccessTokenCredentials(
+	ctx context.Context,
+	credentials models.Credentials,
+	apiKey models.ApiKey,
+	tenantId uuid.UUID,
+) (models.Credentials, error) {
+	grants, err := v.getter.ActiveGrantsForPrincipal(ctx, "user", string(*apiKey.UserId))
+	if err != nil {
+		return models.Credentials{}, errors.Errorf("ActiveGrantsForPrincipal error: %w", err)
+	}
+
+	userBundle := credentials.RoleBindingBundle
+	userBundle.SecondFactorExempt = false
+
+	owned := models.RoleBindingsPermissions(models.ScopeRoleBindings(grants, credentials.OrganizationId, tenantId), userBundle)
+	if len(owned) == 0 {
+		return models.Credentials{}, errors.Errorf("%w: token owner has no active access to the organization", models.UnAuthorizedError)
+	}
+
+	permissions := slices.DeleteFunc(slices.Clone(apiKey.Permissions), func(permission models.Permission) bool {
+		return !slices.Contains(models.PERSONAL_ACCESS_TOKEN_PERMISSIONS, permission) || !slices.Contains(owned, permission)
+	})
+
+	credentials.TenantId = tenantId
+	credentials.RoleBindings = []models.RoleBinding{{OrgId: credentials.OrganizationId, Permissions: permissions}}
+	credentials.Permissions = permissions
+
+	return credentials, nil
 }
 
 func (v *Validator) fromMarbleToken(ctx context.Context, marbleToken string, clientIp net.IP) (models.Credentials, error) {

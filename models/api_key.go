@@ -14,6 +14,11 @@ type ApiKey struct {
 	OrganizationId uuid.UUID
 	Prefix         string
 	RoleBindings   []RoleBinding
+	// UserId is set for personal access tokens, which act on behalf of a user.
+	UserId *UserId
+	// Permissions are only set for personal access tokens, which do not have
+	// grants. They only apply as far as the user holds them.
+	Permissions []Permission
 
 	DisplayString string
 }
