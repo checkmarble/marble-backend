@@ -208,6 +208,7 @@ func TestMain(m *testing.M) {
 		BatchTimeout:        55 * time.Second,
 		DecisionTimeout:     10 * time.Second,
 		DefaultTimeout:      5 * time.Second,
+		AnalyticsTimeout:    10 * time.Second,
 		FirebaseConfig: api.FirebaseConfig{
 			ProjectId: "project",
 		},
@@ -242,6 +243,11 @@ func TestMain(m *testing.M) {
 
 	tokenVerifier := infra.NewMockedFirebaseTokenVerifier()
 	firebaseClient := idp.NewFirebaseClient("project", tokenVerifier)
+
+	// The MCP routes (and the ones of personal access tokens) are only registered when the flag is on.
+	if err := os.Setenv("ENABLE_MCP", "all"); err != nil {
+		cleanupAndFatal("Could not enable MCP: %s", err)
+	}
 
 	deps, _ := api.InitDependencies(ctx, apiConfig, dbPool, privateKey, tokenVerifier)
 
