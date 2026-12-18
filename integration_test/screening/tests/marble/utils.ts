@@ -8,7 +8,25 @@ export const uri = (
 	container: StartedTestContainer,
 	port: number,
 ): string => {
-	const host = container.getIpAddress(network.getName());
+	return `http://localhost:${container.getMappedPort(port)}`;
+};
 
-	return `http://${host}:${port}`;
+export const waitFor = async <T>(
+	description: string,
+	fn: () => Promise<T | undefined>,
+	timeoutMs: number,
+): Promise<T> => {
+	const deadline = Date.now() + timeoutMs;
+
+	while (Date.now() < deadline) {
+		const result = await fn();
+
+		if (result !== undefined) {
+			return result;
+		}
+
+		await new Promise((resolve) => setTimeout(resolve, 1000));
+	}
+
+	throw new Error(`timed out after ${timeoutMs}ms waiting for ${description}`);
 };
