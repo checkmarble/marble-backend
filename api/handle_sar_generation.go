@@ -442,19 +442,19 @@ func handleGetSarSelection(uc usecases.Usecases) gin.HandlerFunc {
 	}
 }
 
-// handleGetSarSuggestions lists the values the data-model mappings read for
+// handleGetSarFieldSuggestions lists the values the data-model mappings read for
 // the fields of the declaration's items; the frontend offers them as answers.
-func handleGetSarSuggestions(uc usecases.Usecases) gin.HandlerFunc {
+func handleGetSarFieldSuggestions(uc usecases.Usecases) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		id, ok := sarUuidParam(c, "id")
 		if !ok {
 			return
 		}
-		out, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().GetSuggestions(c.Request.Context(), id)
+		out, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().GetFieldSuggestions(c.Request.Context(), id)
 		if presentSarError(c, err) {
 			return
 		}
-		c.JSON(http.StatusOK, pure_utils.Map(out, dto.AdaptSarSuggestionDto))
+		c.JSON(http.StatusOK, pure_utils.Map(out, dto.AdaptSarFieldSuggestionDto))
 	}
 }
 

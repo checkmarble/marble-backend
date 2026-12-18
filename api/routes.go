@@ -514,7 +514,7 @@ func addRoutes(r *gin.Engine, conf Configuration, uc usecases.Usecases, auth uti
 	router.GET("/sar-declarations/:id/navigate", tom, handleNavigateSar(uc))
 	router.GET("/sar-declarations/:id/selection", tom, handleGetSarSelection(uc))
 	router.PATCH("/sar-declarations/:id/selection", tom, handleUpdateSarSelection(uc))
-	router.GET("/sar-declarations/:id/suggestions", tom, handleGetSarSuggestions(uc))
+	router.GET("/sar-declarations/:id/field-suggestions", tom, handleGetSarFieldSuggestions(uc))
 	router.GET("/sar-data-model-mappings", tom, handleGetSarDataModelMappings(uc))
 	router.PUT("/sar-data-model-mappings", tom, handlePutSarDataModelMappings(uc))
 	router.DELETE("/sar-data-model-mappings/:table", tom, handleDeleteSarDataModelMapping(uc))

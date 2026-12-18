@@ -789,17 +789,17 @@ type SarMappingsDto struct {
 	Tables []SarMappingTableDto `json:"tables" binding:"max=500,dive"`
 }
 
-// SarSuggestionDto is a value the organization's data-model mappings read
+// SarFieldSuggestionDto is a value the organization's data-model mappings read
 // for a field (or, for a repeatable field, the list it would be added to),
 // offered to the analyst as a possible answer.
-type SarSuggestionDto struct {
+type SarFieldSuggestionDto struct {
 	Path   string          `json:"path"`
 	Value  string          `json:"value"`
 	Source SarSourceRefDto `json:"source"`
 }
 
-func AdaptSarSuggestionDto(s core.Suggestion) SarSuggestionDto {
-	return SarSuggestionDto{
+func AdaptSarFieldSuggestionDto(s core.Suggestion) SarFieldSuggestionDto {
+	return SarFieldSuggestionDto{
 		Path: string(s.Path), Value: s.Value,
 		Source: SarSourceRefDto{
 			Table: s.Source.Object.Table, ObjectId: s.Source.Object.ObjectID,
