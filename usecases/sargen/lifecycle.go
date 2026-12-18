@@ -136,11 +136,6 @@ func (uc *Usecase) Transition(ctx context.Context, id uuid.UUID, version int,
 			"the comment is longer than %d characters", MaxTransitionNoteLength)
 	}
 	return uc.transition(ctx, id, version, action, func(tx repositories.Transaction, d *models.SarDeclaration) (recordedTransition, error) {
-		if uc.requireConfidenceRatings && action == models.SarActionSendForReview {
-			if err := uc.checkRatingsFor(ctx, tx, *d, models.SarRatingRoleAnalyst); err != nil {
-				return recordedTransition{}, err
-			}
-		}
 		now := uc.now().UTC().Truncate(time.Microsecond)
 		switch action {
 		case models.SarActionSendForReview:
@@ -229,18 +224,6 @@ func (uc *Usecase) transition(ctx context.Context, id uuid.UUID, version int, ac
 		return core.DeclarationState{}, err
 	}
 	return state, nil
-}
-
-// checkRatingsFor refuses (sar_ratings_incomplete) while role has not rated
-// every section of the SAR's format.
-func (uc *Usecase) checkRatingsFor(ctx context.Context, exec repositories.Executor,
-	d models.SarDeclaration, role models.SarConfidenceRatingRole,
-) error {
-	format, err := uc.formatOf(d)
-	if err != nil {
-		return err
-	}
-	return uc.checkConfidenceRatingsComplete(ctx, exec, format, d, role)
 }
 
 // ListTransitions returns the state changes of a SAR, oldest first.

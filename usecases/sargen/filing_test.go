@@ -41,7 +41,7 @@ func fileInput(f *fakes, d models.SarDeclaration, e models.SarDeclarationExport,
 		ExportId:         e.Id,
 		ReceiptReference: "  ERMES-2026-0042 ",
 		FiledAt:          f.Clock.Now().UTC().Format(time.DateOnly),
-		AcknowledgmentId: a.Id,
+		AcknowledgmentId: &a.Id,
 	}
 }
 
@@ -66,7 +66,7 @@ func TestFiling_MarksThePendingSarAsFiled(t *testing.T) {
 	require.Equal(t, e.Id, st.Declaration.Filing.ExportId)
 	require.Equal(t, "ERMES-2026-0042", st.Declaration.Filing.ReceiptReference)
 	require.Equal(t, in.FiledAt, st.Declaration.Filing.FiledAt.Format(time.DateOnly))
-	require.Equal(t, a.Id, st.Declaration.Filing.AcknowledgmentId)
+	require.Equal(t, &a.Id, st.Declaration.Filing.AcknowledgmentId)
 	require.NotNil(t, st.Acknowledgment)
 	require.Equal(t, a.Id, st.Acknowledgment.Id)
 	require.Equal(t, []models.SarDeclarationAction{models.SarActionDraftComplement}, st.AllowedActions,
@@ -94,6 +94,30 @@ func TestFiling_MarksThePendingSarAsFiled(t *testing.T) {
 	complement, err := uc.CreateDeclarationWithComplement(f.Ctx, f.CaseId, tracfinFormatKey, &d.Id)
 	require.NoError(t, err)
 	require.Equal(t, "ERMES-2026-0042", *complement.Declaration.ComplementOfReceiptReference)
+}
+
+func TestFiling_WithoutAcknowledgment(t *testing.T) {
+	uc, f := newTestUsecase(t)
+	d := seedValidDeclaration(t, uc, f)
+	e := exportForFiling(t, uc, f, d)
+
+	in := FileInput{
+		Version:          d.Version,
+		ExportId:         e.Id,
+		ReceiptReference: "ERMES-2026-0043",
+		FiledAt:          f.Clock.Now().UTC().Format(time.DateOnly),
+	}
+	st, err := uc.File(f.Ctx, d.Id, in)
+	require.NoError(t, err)
+	require.Equal(t, models.SarStatusFiled, st.Declaration.Status)
+	require.NotNil(t, st.Declaration.Filing)
+	require.Nil(t, st.Declaration.Filing.AcknowledgmentId)
+	require.Nil(t, st.Acknowledgment)
+
+	st, err = uc.GetDeclaration(f.Ctx, d.Id)
+	require.NoError(t, err)
+	require.Equal(t, "ERMES-2026-0043", st.Declaration.Filing.ReceiptReference)
+	require.Nil(t, st.Acknowledgment)
 }
 
 func TestFiling_FilesAnInReviewSar(t *testing.T) {
@@ -209,10 +233,11 @@ func TestFiling_Refusals(t *testing.T) {
 		uc, f, d, in := setup(t)
 		other := models.SarAcknowledgment{Id: uuid.New(), DeclarationId: uuid.New()}
 		f.Repo.Acknowledgments[other.Id] = other
-		in.AcknowledgmentId = other.Id
+		in.AcknowledgmentId = &other.Id
 		_, err := uc.File(f.Ctx, d.Id, in)
 		require.ErrorIs(t, err, models.NotFoundError)
-		in.AcknowledgmentId = uuid.New()
+		unknown := uuid.New()
+		in.AcknowledgmentId = &unknown
 		_, err = uc.File(f.Ctx, d.Id, in)
 		require.ErrorIs(t, err, models.NotFoundError)
 		requireNotFiled(t, f, d)
@@ -236,18 +261,6 @@ func TestFiling_Refusals(t *testing.T) {
 		_, err := uc.File(f.Ctx, d.Id, in)
 		require.ErrorIs(t, err, models.ForbiddenError)
 	})
-}
-
-func TestFiling_RequiresTheRatingsOfTheFilingSide(t *testing.T) {
-	uc, f := newTestUsecase(t)
-	uc.requireConfidenceRatings = true
-	d := seedValidDeclaration(t, uc, f)
-	e := exportForFiling(t, uc, f, d)
-	a := uploadAck(t, uc, f, d.Id)
-
-	_, err := uc.File(f.Ctx, d.Id, fileInput(f, d, e, a))
-	requireSarCode(t, err, models.SarCodeRatingsIncomplete)
-	require.Equal(t, models.SarStatusPending, f.Repo.Declarations[d.Id].Status)
 }
 
 func TestAcknowledgment_UploadAndDownload(t *testing.T) {

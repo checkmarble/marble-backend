@@ -205,18 +205,6 @@ func TestSarDeclaration_DocumentsStructuredContextRatingsAndComplement(t *testin
 	require.NoError(t, err)
 	assert.Equal(t, 3, v3)
 
-	// Confidence ratings persistence.
-	require.NoError(t, repo.UpsertSarConfidenceRating(ctx, exec, models.SarConfidenceRating{
-		DeclarationId: decl.Id, SectionKey: "analyse", Role: models.SarRatingRoleAnalyst,
-		Rating: models.SarConfidenceLow, Note: utils.Ptr("Needs verification"), UpdatedAt: now, ContentHash: "h1",
-	}))
-	ratings, err := repo.ListSarConfidenceRatings(ctx, exec, decl.Id)
-	require.NoError(t, err)
-	require.Len(t, ratings, 1)
-	assert.Equal(t, models.SarConfidenceLow, ratings[0].Rating)
-	assert.Equal(t, "Needs verification", *ratings[0].Note)
-	assert.Equal(t, "h1", ratings[0].ContentHash)
-
 	// Complement FK persistence.
 	loaded.Status = models.SarStatusFiled
 	require.NoError(t, repo.UpdateSarDeclarationStatus(ctx, exec, loaded, models.SarDeclarationTransition{
@@ -262,7 +250,7 @@ func TestSarDeclaration_Filing(t *testing.T) {
 	filedAt := time.Date(2026, 12, 17, 0, 0, 0, 0, time.UTC)
 	d.Status = models.SarStatusFiled
 	d.Filing = &models.SarFiling{
-		ExportId: export.Id, ReceiptReference: "ERMES-1", FiledAt: filedAt, RecordedAt: now, AcknowledgmentId: ack.Id,
+		ExportId: export.Id, ReceiptReference: "ERMES-1", FiledAt: filedAt, RecordedAt: now, AcknowledgmentId: &ack.Id,
 	}
 	require.NoError(t, repo.UpdateSarDeclarationStatus(ctx, exec, d, models.SarDeclarationTransition{
 		Id: uuid.New(), DeclarationId: d.Id, Action: models.SarActionFile, FromStatus: models.SarStatusPending,
@@ -277,11 +265,19 @@ func TestSarDeclaration_Filing(t *testing.T) {
 	assert.Equal(t, "ERMES-1", filed.Filing.ReceiptReference)
 	assert.Equal(t, "2026-12-17", filed.Filing.FiledAt.Format(time.DateOnly))
 	assert.Equal(t, now, filed.Filing.RecordedAt.UTC())
-	assert.Equal(t, ack.Id, filed.Filing.AcknowledgmentId)
+	assert.Equal(t, &ack.Id, filed.Filing.AcknowledgmentId)
 
 	// The filing columns are set together or not at all.
 	_, err = pgPool.Exec(ctx, "UPDATE sar_declarations SET receipt_reference = NULL WHERE id = $1", d.Id)
 	require.Error(t, err)
+
+	// The acknowledgment of receipt is optional on a filing.
+	_, err = pgPool.Exec(ctx, "UPDATE sar_declarations SET acknowledgment_id = NULL WHERE id = $1", d.Id)
+	require.NoError(t, err)
+	filed, err = repo.GetSarDeclaration(ctx, exec, d.Id)
+	require.NoError(t, err)
+	require.NotNil(t, filed.Filing)
+	assert.Nil(t, filed.Filing.AcknowledgmentId)
 
 	// Deleting the SAR deletes its exports and acknowledgments, which it refers to.
 	_, err = pgPool.Exec(ctx, "DELETE FROM sar_declarations WHERE id = $1", d.Id)

@@ -39,7 +39,6 @@ const (
 	SarCodeLocked                    SarErrorCode = "sar_locked"
 	SarCodeCurrentExists             SarErrorCode = "sar_current_exists"
 	SarCodeDocumentsInvalid          SarErrorCode = "sar_documents_invalid"
-	SarCodeRatingsIncomplete         SarErrorCode = "sar_ratings_incomplete"
 	SarCodeAnalysisHumanWritten      SarErrorCode = "sar_analysis_human_written"
 	SarCodeAnalysisOverwrite         SarErrorCode = "sar_analysis_overwrite_unconfirmed"
 	// SarCodeExportOutdated: the export to file is not the latest one of the
@@ -131,7 +130,9 @@ type SarFiling struct {
 	FiledAt          time.Time
 	FiledBy          *uuid.UUID
 	RecordedAt       time.Time
-	AcknowledgmentId uuid.UUID
+	// AcknowledgmentId is the acknowledgment of receipt, when the analyst
+	// uploaded one: it is optional.
+	AcknowledgmentId *uuid.UUID
 }
 
 // SarAcknowledgment is the acknowledgment of receipt the regulator sent back,
@@ -334,46 +335,6 @@ type SarExportArtifact struct {
 	FileName     string                `json:"file_name"`
 	Size         *int64                `json:"size,omitempty"`
 	DownloadPath *string               `json:"download_path,omitempty"`
-}
-
-type SarConfidenceLevel string
-
-const (
-	SarConfidenceHigh   SarConfidenceLevel = "high"
-	SarConfidenceMedium SarConfidenceLevel = "medium"
-	SarConfidenceLow    SarConfidenceLevel = "low"
-)
-
-func (l SarConfidenceLevel) Valid() bool {
-	return l == SarConfidenceHigh || l == SarConfidenceMedium || l == SarConfidenceLow
-}
-
-type SarConfidenceRatingRole string
-
-const (
-	SarRatingRoleAnalyst   SarConfidenceRatingRole = "analyst"
-	SarRatingRoleValidator SarConfidenceRatingRole = "validator"
-)
-
-type SarConfidenceRating struct {
-	DeclarationId uuid.UUID
-	SectionKey    string
-	Role          SarConfidenceRatingRole
-	UserId        *uuid.UUID
-	Rating        SarConfidenceLevel
-	Note          *string
-	UpdatedAt     time.Time
-	// ContentHash fingerprints the section as it was when rated
-	// (core.SectionContentHash).
-	ContentHash string
-	// Outdated: the section changed since it was rated (computed on read, not
-	// stored). An outdated rating does not count as a rating.
-	Outdated bool
-}
-
-type SarRatingSection struct {
-	Key   string
-	Label string
 }
 
 // SarFieldMapping maps a field of a data-model table to a fact of a SAR: the

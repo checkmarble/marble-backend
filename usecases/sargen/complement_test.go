@@ -25,7 +25,7 @@ func markDeclarationFiled(t *testing.T, f *fakes, id uuid.UUID, receiptRef strin
 		ReceiptReference: receiptRef,
 		FiledAt:          f.Clock.Now().UTC().Truncate(24 * time.Hour),
 		RecordedAt:       f.Clock.Now(),
-		AcknowledgmentId: ack.Id,
+		AcknowledgmentId: &ack.Id,
 	}
 	f.Repo.Declarations[id] = d
 	f.Repo.Transitions = append(f.Repo.Transitions, models.SarDeclarationTransition{

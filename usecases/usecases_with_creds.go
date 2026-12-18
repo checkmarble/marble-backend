@@ -588,7 +588,6 @@ func (usecases *UsecasesWithCreds) NewSarGenerationUsecase() *sargen.Usecase {
 		Enqueuer:                 usecases.Repositories.TaskQueueRepository,
 		AiAccess:                 sargen.AiAccessFromCaseReview(utils.Ptr(usecases.NewAiAgentUsecase())),
 		JobTimeout:               utils.GetEnvDuration("SAR_GENERATION_TIMEOUT", engine.DefaultTimeout),
-		RequireConfidenceRatings: utils.GetEnv("SAR_REQUIRE_CONFIDENCE_RATINGS", false),
 	})
 }
 

@@ -19,7 +19,6 @@ const (
 	TABLE_SAR_FIELD_MAPPINGS      = "sar_field_mappings"
 	TABLE_SAR_TRANSITIONS         = "sar_declaration_transitions"
 	TABLE_SAR_DOCUMENTS           = "sar_declaration_documents"
-	TABLE_SAR_CONFIDENCE_RATINGS  = "sar_confidence_ratings"
 	TABLE_SAR_ACKNOWLEDGMENTS     = "sar_declaration_acknowledgments"
 )
 
@@ -76,15 +75,14 @@ func AdaptSarDeclaration(db DBSarDeclaration) (models.SarDeclaration, error) {
 		return models.SarDeclaration{}, errors.Wrap(err, "invalid sar structured_context")
 	}
 	var filing *models.SarFiling
-	if db.FiledExportId != nil && db.ReceiptReference != nil && db.FiledAt != nil &&
-		db.FilingRecordedAt != nil && db.AcknowledgmentId != nil {
+	if db.FiledExportId != nil && db.ReceiptReference != nil && db.FiledAt != nil && db.FilingRecordedAt != nil {
 		filing = &models.SarFiling{
 			ExportId:         *db.FiledExportId,
 			ReceiptReference: *db.ReceiptReference,
 			FiledAt:          *db.FiledAt,
 			FiledBy:          db.FiledBy,
 			RecordedAt:       *db.FilingRecordedAt,
-			AcknowledgmentId: *db.AcknowledgmentId,
+			AcknowledgmentId: db.AcknowledgmentId,
 		}
 	}
 	return models.SarDeclaration{
@@ -266,32 +264,6 @@ func AdaptSarDeclarationDocument(db DBSarDeclarationDocument) (models.SarDeclara
 		IdentityDetails: idDetails,
 		CreatedAt:       db.CreatedAt,
 		UpdatedAt:       db.UpdatedAt,
-	}, nil
-}
-
-type DBSarConfidenceRating struct {
-	DeclarationId uuid.UUID  `db:"declaration_id"`
-	SectionKey    string     `db:"section_key"`
-	Role          string     `db:"role"`
-	UserId        *uuid.UUID `db:"user_id"`
-	Rating        string     `db:"rating"`
-	Note          *string    `db:"note"`
-	UpdatedAt     time.Time  `db:"updated_at"`
-	ContentHash   string     `db:"content_hash"`
-}
-
-var SarConfidenceRatingColumns = utils.ColumnList[DBSarConfidenceRating]()
-
-func AdaptSarConfidenceRating(db DBSarConfidenceRating) (models.SarConfidenceRating, error) {
-	return models.SarConfidenceRating{
-		DeclarationId: db.DeclarationId,
-		SectionKey:    db.SectionKey,
-		Role:          models.SarConfidenceRatingRole(db.Role),
-		UserId:        db.UserId,
-		Rating:        models.SarConfidenceLevel(db.Rating),
-		Note:          db.Note,
-		UpdatedAt:     db.UpdatedAt,
-		ContentHash:   db.ContentHash,
 	}, nil
 }
 

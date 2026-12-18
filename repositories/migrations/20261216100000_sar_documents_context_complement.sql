@@ -46,23 +46,10 @@ SET artifacts = jsonb_build_array(jsonb_build_object(
 ))
 WHERE file_reference <> ''
   AND artifacts = '[]'::jsonb;
-
--- Per-section analyst and validator confidence ratings (never bumps SAR version).
-CREATE TABLE sar_confidence_ratings (
-    declaration_id uuid NOT NULL REFERENCES sar_declarations(id) ON DELETE CASCADE,
-    section_key text NOT NULL,
-    role text NOT NULL CHECK (role IN ('analyst', 'validator')),
-    user_id uuid REFERENCES users(id) ON DELETE SET NULL,
-    rating text NOT NULL CHECK (rating IN ('high', 'medium', 'low')),
-    note text,
-    updated_at timestamp with time zone NOT NULL DEFAULT now(),
-    PRIMARY KEY (declaration_id, section_key, role)
-);
 -- +goose StatementEnd
 
 -- +goose Down
 -- +goose StatementBegin
-DROP TABLE sar_confidence_ratings;
 ALTER TABLE sar_declaration_exports
     DROP COLUMN artifacts,
     DROP COLUMN documents;

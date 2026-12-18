@@ -860,20 +860,3 @@ func handleUpdateSarStructuredContext(uc usecases.Usecases) gin.HandlerFunc {
 		sarState(c, http.StatusOK, st, err)
 	}
 }
-
-func handlePutSarConfidenceRating(uc usecases.Usecases) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		id, ok := sarUuidParam(c, "id")
-		if !ok {
-			return
-		}
-		sectionKey := c.Param("section_key")
-		var in dto.SarPutConfidenceRatingInput
-		if !sarBindJSON(c, &in) {
-			return
-		}
-		st, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().PutConfidenceRating(
-			c.Request.Context(), id, sectionKey, models.SarConfidenceLevel(in.Rating), in.Note)
-		sarState(c, http.StatusOK, st, err)
-	}
-}
