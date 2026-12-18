@@ -29,7 +29,7 @@ jobs:
         run: mv "$RUNNER_TEMP/dist/app" "$RUNNER_TEMP/$BINARY"
 
       - name: Attest binary
-        uses: actions/attest-build-provenance@v3
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: ${{ runner.temp }}/${{ env.BINARY }}
 
