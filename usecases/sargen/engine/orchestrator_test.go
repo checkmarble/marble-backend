@@ -959,6 +959,11 @@ func TestRunJob_NarrativeDraft(t *testing.T) {
 			Analysis: models.SarStructuredContextSection{Origin: string(core.OriginManual)},
 			Actions:  models.SarStructuredContextSection{Text: "Account frozen.", Origin: string(core.OriginManual), Reviewed: true},
 		}
+		// What UpdateStructuredContext writes when Actions is saved before
+		// Analysis: the composed leaf holds the Actions text, manual and reviewed.
+		seedDocument(t, f, func(d *core.Document) {
+			d.Values["analyse"] = core.Value{Value: "Account frozen.", Origin: core.OriginManual, Reviewed: true}
+		})
 		f.Format.Waves = [][]core.TaskSpec{{Spec(core.TaskKindNarrative, "")}}
 		f.Format.StructuredFn = writeAnalyse
 		f.Runner.On(core.TaskKindNarrative, "", Step{Out: core.TaskOutput{Structured: json.RawMessage(`{"narrative":"Drafted analysis."}`)}})
