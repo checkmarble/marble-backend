@@ -13,11 +13,13 @@ import (
 	"github.com/checkmarble/marble-backend/pure_utils"
 )
 
-// Mappings: how the fields of the selected objects reach the document without
-// the Case Agent. The organization maps a field of its data model to a fact of
-// an object-backed item of the format (a FactTarget: the kind of item, the chain
-// of fact keys below it). MappedFills turns the mapped values of the objects an
-// item was built from into fills of the document.
+// Mappings: how the fields of the selected objects are offered to the analyst.
+// The organization maps a field of its data model to a fact of an
+// object-backed item of the format (a FactTarget: the kind of item, the chain
+// of fact keys below it). MappingSuggestions turns the mapped values of the
+// objects an item was built from into suggestions for its fields; they are
+// never written to the document on their own (the Case Agent fills the
+// document from the column descriptions).
 
 // FactTarget designates a fact below an object-backed item, independently of
 // the format: ItemKind is the fact key of the item's group (natural_person,
@@ -177,18 +179,28 @@ func dateOf(s string) string {
 	return s
 }
 
-// MappedFills returns the fills that copy the mapped data values into doc, for
-// every object-backed item built from selected objects: each value cites the
-// field it comes from as its source and is not reviewed. The first object of an
-// item (in the order of the item's sources) that holds a value for a fact wins.
-// Fills that the format refuses are refused by ApplyFills (ApplyMappings
-// applies them and leaves those out).
-func MappedFills(spec *Spec, doc *Document, snapshots map[ObjectRef]map[string]any, mappings Mappings) []Fill {
+// Suggestion is a value the organization's data-model mappings read, in the
+// frozen snapshot of a selected object, for a field of an item of the
+// document. The analyst is offered it as a possible answer; it is never
+// written on its own.
+type Suggestion struct {
+	// Path is the field the value is for or, for a repeatable field (the first
+	// names of a person), the list it would be added to.
+	Path   Path
+	Value  string
+	Source SourceRef
+}
+
+// MappingSuggestions returns the suggestions for every object-backed item of
+// doc, whatever its fields hold now: by item, then by source of the item (in
+// order), then by field name. A date is cut to YYYY-MM-DD; a value the format
+// refuses (not in its code list, wrong type) is left out, as is a value
+// already offered for the same path.
+func MappingSuggestions(spec *Spec, doc *Document, snapshots map[ObjectRef]map[string]any, mappings Mappings) []Suggestion {
 	if len(mappings) == 0 {
 		return nil
 	}
-	var out []Fill
-	counter := 0
+	var out []Suggestion
 	for _, container := range doc.ItemContainers() {
 		node := spec.NodeAt(container.Template() + "[]")
 		if node == nil || !node.ObjectItem {
@@ -199,7 +211,7 @@ func MappedFills(spec *Spec, doc *Document, snapshots map[ObjectRef]map[string]a
 		})
 		for _, key := range doc.ItemKeys(container) {
 			item := container.Key(key)
-			written := map[Path]bool{}
+			offered := map[Path][]string{}
 			for _, src := range doc.ItemSources(item) {
 				fields := mappings[src.Table]
 				for _, field := range slices.Sorted(maps.Keys(fields)) {
@@ -211,18 +223,18 @@ func MappedFills(spec *Spec, doc *Document, snapshots map[ObjectRef]map[string]a
 					if !ok {
 						continue
 					}
-					path, slot, free := inputPath(doc, item, fnode, &counter)
-					if !free || written[slot] {
-						continue
-					}
 					raw, ok := inputString(fnode, snapshots[src][field])
 					if !ok {
 						continue
 					}
-					written[slot] = true
-					out = append(out, Fill{
-						Path: path, Value: raw, Origin: OriginMapping,
-						Sources: []SourceRef{{Object: src, Field: field, RawValue: raw}},
+					path, valuePath := factPath(item, fnode)
+					if slices.Contains(offered[path], raw) || ValidateValue(spec, valuePath, raw).Blocks() {
+						continue
+					}
+					offered[path] = append(offered[path], raw)
+					out = append(out, Suggestion{
+						Path: path, Value: raw,
+						Source: SourceRef{Object: src, Field: field, RawValue: raw},
 					})
 				}
 			}
@@ -231,43 +243,22 @@ func MappedFills(spec *Spec, doc *Document, snapshots map[ObjectRef]map[string]a
 	return out
 }
 
-// inputPath returns where a fact of an item is written. A repeatable field
-// takes a new item when it holds no value yet (free false when it does: the
-// Case Agent or the analyst filled it already). A single field is always
-// free: an existing value is dealt with by the overwrite policy.
-//
-// slot is what one value of the item may fill: the path of a single field, the
-// container of a repeatable one.
-func inputPath(doc *Document, item Path, f *Node, counter *int) (path, slot Path, free bool) {
+// factPath returns the path of the fact f of item: the field itself, or the
+// list of a repeatable field. valuePath is where one value would be written
+// (a new element of the list), to check the value against the format.
+func factPath(item Path, f *Node) (path, valuePath Path) {
 	rel := strings.TrimPrefix(f.Template, item.Template()+".")
 	segs := strings.Split(rel, ".")
 	p := item
 	for i, seg := range segs {
 		name, repeatable := strings.CutSuffix(seg, "[]")
 		if i == len(segs)-1 && repeatable {
-			container := p.Child(name)
-			for _, k := range doc.ItemKeys(container) {
-				if v, ok := doc.Values[container.Key(k)]; ok && (v.Value != "" || isTombstone(v)) {
-					return "", "", false
-				}
-			}
-			*counter++
-			return container.Key("+m" + strconv.Itoa(*counter)), container, true
+			list := p.Child(name)
+			return list, list.Key("+s")
 		}
 		p = p.Child(name)
 	}
-	return p, p, true
-}
-
-// ApplyMappings writes the mapped data values and reports whether doc changed.
-// A value the format refuses is left out: the field stays empty for the Case
-// Agent or the analyst. It is idempotent.
-func ApplyMappings(spec *Spec, doc *Document, snapshots map[ObjectRef]map[string]any, mappings Mappings) bool {
-	fills := MappedFills(spec, doc, snapshots, mappings)
-	if len(fills) == 0 {
-		return false
-	}
-	return len(ApplyFills(spec, doc, fills, ApplyOptions{Overwrite: OverwriteNever}).Applied) > 0
+	return p, p
 }
 
 const (
@@ -376,7 +367,7 @@ func EffectiveTableMappings(dm models.DataModel, stored []models.SarTableMapping
 	return out
 }
 
-// MappingsOf reduces table mappings to what MappedFills reads.
+// MappingsOf reduces table mappings to what MappingSuggestions reads.
 func MappingsOf(tables []models.SarTableMapping) Mappings {
 	out := make(Mappings, len(tables))
 	for _, t := range tables {

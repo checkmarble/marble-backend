@@ -34,6 +34,43 @@ func (uc *Usecase) GetDataModelMappings(ctx context.Context) ([]models.SarTableM
 	return uc.effectiveMappings(ctx, orgId, dm)
 }
 
+// GetSuggestions returns the values the organization's data-model mappings
+// read, in the frozen snapshots of the selection, for the fields of the
+// document's items (core.MappingSuggestions). The frontend offers them as
+// possible answers; nothing is written.
+func (uc *Usecase) GetSuggestions(ctx context.Context, id uuid.UUID) ([]core.Suggestion, error) {
+	exec := uc.executorFactory.NewExecutor()
+	d, err := uc.loadDeclaration(ctx, exec, id)
+	if err != nil {
+		return nil, err
+	}
+	format, err := uc.formatOf(d)
+	if err != nil {
+		return nil, err
+	}
+	doc, err := decodeDocument(d.Document)
+	if err != nil {
+		return nil, err
+	}
+	selection, err := uc.selectionRepo.ListSarSelection(ctx, exec, d.Id)
+	if err != nil {
+		return nil, err
+	}
+	dm, err := uc.dataModelReader.GetDataModel(ctx, d.OrganizationId, models.DataModelReadOptions{}, true)
+	if err != nil {
+		return nil, errors.Wrap(err, "cannot read the data model")
+	}
+	tables, err := uc.effectiveMappings(ctx, d.OrganizationId, dm)
+	if err != nil {
+		return nil, err
+	}
+	snapshots := make(map[core.ObjectRef]map[string]any, len(selection))
+	for _, o := range selection {
+		snapshots[rowRef(o)] = o.Snapshot
+	}
+	return core.MappingSuggestions(format.Spec(), doc, snapshots, core.MappingsOf(tables)), nil
+}
+
 func (uc *Usecase) effectiveMappings(ctx context.Context, orgId uuid.UUID, dm models.DataModel) ([]models.SarTableMapping, error) {
 	stored, err := uc.mappingsRepo.ListSarTableMappings(ctx, uc.executorFactory.NewExecutor(), orgId)
 	if err != nil {

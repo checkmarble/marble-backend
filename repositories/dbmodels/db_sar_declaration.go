@@ -277,6 +277,7 @@ type DBSarConfidenceRating struct {
 	Rating        string     `db:"rating"`
 	Note          *string    `db:"note"`
 	UpdatedAt     time.Time  `db:"updated_at"`
+	ContentHash   string     `db:"content_hash"`
 }
 
 var SarConfidenceRatingColumns = utils.ColumnList[DBSarConfidenceRating]()
@@ -290,6 +291,7 @@ func AdaptSarConfidenceRating(db DBSarConfidenceRating) (models.SarConfidenceRat
 		Rating:        models.SarConfidenceLevel(db.Rating),
 		Note:          db.Note,
 		UpdatedAt:     db.UpdatedAt,
+		ContentHash:   db.ContentHash,
 	}, nil
 }
 

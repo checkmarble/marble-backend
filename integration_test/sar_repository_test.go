@@ -208,13 +208,14 @@ func TestSarDeclaration_DocumentsStructuredContextRatingsAndComplement(t *testin
 	// Confidence ratings persistence.
 	require.NoError(t, repo.UpsertSarConfidenceRating(ctx, exec, models.SarConfidenceRating{
 		DeclarationId: decl.Id, SectionKey: "analyse", Role: models.SarRatingRoleAnalyst,
-		Rating: models.SarConfidenceLow, Note: utils.Ptr("Needs verification"), UpdatedAt: now,
+		Rating: models.SarConfidenceLow, Note: utils.Ptr("Needs verification"), UpdatedAt: now, ContentHash: "h1",
 	}))
 	ratings, err := repo.ListSarConfidenceRatings(ctx, exec, decl.Id)
 	require.NoError(t, err)
 	require.Len(t, ratings, 1)
 	assert.Equal(t, models.SarConfidenceLow, ratings[0].Rating)
 	assert.Equal(t, "Needs verification", *ratings[0].Note)
+	assert.Equal(t, "h1", ratings[0].ContentHash)
 
 	// Complement FK persistence.
 	loaded.Status = models.SarStatusFiled

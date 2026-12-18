@@ -70,6 +70,10 @@ func (uc *Usecase) PutConfidenceRating(
 				models.BadParameterError, models.SarCodeInvalidRequest, "unknown rating section: %s", sectionKey)
 		}
 
+		doc, err := decodeDocument(d.Document)
+		if err != nil {
+			return err
+		}
 		r := models.SarConfidenceRating{
 			DeclarationId: d.Id,
 			SectionKey:    sectionKey,
@@ -78,6 +82,7 @@ func (uc *Usecase) PutConfidenceRating(
 			Rating:        rating,
 			Note:          cleanNote,
 			UpdatedAt:     uc.now().UTC().Truncate(time.Microsecond),
+			ContentHash:   core.SectionContentHash(format.Spec(), doc, sectionKey),
 		}
 		if err := uc.repository.UpsertSarConfidenceRating(ctx, tx, r); err != nil {
 			return err
@@ -103,18 +108,44 @@ func actingRatingRole(status models.SarDeclarationStatus) (models.SarConfidenceR
 	}
 }
 
+// listConfidenceRatings returns the ratings of a declaration, each flagged
+// Outdated when its section changed since it was rated.
+func (uc *Usecase) listConfidenceRatings(ctx context.Context, exec repositories.Executor,
+	spec *core.Spec, doc *core.Document, declarationId uuid.UUID,
+) ([]models.SarConfidenceRating, error) {
+	ratings, err := uc.repository.ListSarConfidenceRatings(ctx, exec, declarationId)
+	if err != nil {
+		return nil, err
+	}
+	hashes := map[string]string{}
+	for i, r := range ratings {
+		h, ok := hashes[r.SectionKey]
+		if !ok {
+			h = core.SectionContentHash(spec, doc, r.SectionKey)
+			hashes[r.SectionKey] = h
+		}
+		ratings[i].Outdated = r.ContentHash != h
+	}
+	return ratings, nil
+}
+
 // checkConfidenceRatingsComplete verifies that every ratable section of the
-// format has a rating for role, and that every Low rating includes a non-empty
-// note. Refuses with sar_ratings_incomplete when anything is missing.
+// format has a rating for role that is not outdated, and that every Low rating
+// includes a non-empty note. Refuses with sar_ratings_incomplete when anything
+// is missing.
 func (uc *Usecase) checkConfidenceRatingsComplete(
 	ctx context.Context, exec repositories.Executor, format core.Format,
-	declarationId uuid.UUID, role models.SarConfidenceRatingRole,
+	d models.SarDeclaration, role models.SarConfidenceRatingRole,
 ) error {
 	sections := core.RatingSections(format.Spec())
 	if len(sections) == 0 {
 		return nil
 	}
-	ratings, err := uc.repository.ListSarConfidenceRatings(ctx, exec, declarationId)
+	doc, err := decodeDocument(d.Document)
+	if err != nil {
+		return err
+	}
+	ratings, err := uc.listConfidenceRatings(ctx, exec, format.Spec(), doc, d.Id)
 	if err != nil {
 		return err
 	}
@@ -124,21 +155,25 @@ func (uc *Usecase) checkConfidenceRatingsComplete(
 			bySection[r.SectionKey] = r
 		}
 	}
-	var missing, missingNotes int
+	var missing, outdated, missingNotes int
 	for _, s := range sections {
 		r, ok := bySection[s.Key]
 		if !ok {
 			missing++
 			continue
 		}
+		if r.Outdated {
+			outdated++
+			continue
+		}
 		if r.Rating == models.SarConfidenceLow && (r.Note == nil || strings.TrimSpace(*r.Note) == "") {
 			missingNotes++
 		}
 	}
-	if missing > 0 || missingNotes > 0 {
+	if missing > 0 || outdated > 0 || missingNotes > 0 {
 		return models.NewSarErrorf(models.ConflictError, models.SarCodeRatingsIncomplete,
-			"all sections must be rated before continuing (%d missing, %d low ratings without a note)",
-			missing, missingNotes)
+			"all sections must be rated before continuing (%d missing, %d changed since rated, %d low ratings without a note)",
+			missing, outdated, missingNotes)
 	}
 	return nil
 }

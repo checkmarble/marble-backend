@@ -785,6 +785,8 @@ func preconditionMessage(issues []core.Issue) string {
 		switch i.Code {
 		case CodePreconditionSelectionEmpty:
 			parts = append(parts, "the selection is empty")
+		case CodePreconditionAnalysisEmpty:
+			parts = append(parts, "the analysis is empty")
 		default:
 			settings++
 		}

@@ -340,7 +340,7 @@ func (uc *Usecase) buildState(ctx context.Context, exec repositories.Executor, d
 	if err != nil {
 		return core.DeclarationState{}, err
 	}
-	ratings, err := uc.repository.ListSarConfidenceRatings(ctx, exec, d.Id)
+	ratings, err := uc.listConfidenceRatings(ctx, exec, format.Spec(), doc, d.Id)
 	if err != nil {
 		return core.DeclarationState{}, err
 	}

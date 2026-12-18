@@ -1337,7 +1337,7 @@ func (uc *AiAgentUsecase) HasAiCaseReviewEnabled(ctx context.Context, orgId uuid
 	return featureAccess.CaseAiAssist.IsAllowed(), nil
 }
 
-// CheckSarGenerationConfigured refuses (a SarError of kind BadParameterError, code
+// CheckSarGenerationConfigured refuses (a SarError of kind ForbiddenError, code
 // SarCodeAiNotConfigured) when the AI configuration cannot run a SAR generation: no
 // usable provider, no model resolved for one of the two tiers, or a generation prompt
 // missing. It reads the server configuration only.
@@ -1357,17 +1357,17 @@ func (uc *AiAgentUsecase) CheckSarGenerationConfigured() error {
 			continue
 		}
 		if uc.promptsFS == nil {
-			return sarNotConfigured("declaration generation prompts missing")
+			return errors.Wrap(sarNotConfigured("declaration generation prompts missing"), "no prompt files")
 		}
 		if _, err := fs.Stat(uc.promptsFS, name); err != nil {
-			return sarNotConfigured("declaration generation prompts missing")
+			return errors.Wrapf(sarNotConfigured("declaration generation prompts missing"), "prompt file %s missing", name)
 		}
 	}
 	return nil
 }
 
 func sarNotConfigured(message string) error {
-	return models.NewSarError(models.BadParameterError, models.SarCodeAiNotConfigured, message)
+	return models.NewSarError(models.ForbiddenError, models.SarCodeAiNotConfigured, message)
 }
 
 var templateFuncMap = template.FuncMap{

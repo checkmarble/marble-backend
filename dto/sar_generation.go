@@ -534,7 +534,7 @@ type SarCandidateDto struct {
 	Links    []SarLinkOptionDto `json:"links"`
 	Selected bool               `json:"selected"`
 	// ContextOnly: selected by the system as context of the selected objects
-	// (within three links, in both directions). The analyst can remove it, or
+	// (a direct parent of one of them). The analyst can remove it, or
 	// move it into the report (select it) to have it declared. It is context for
 	// the generation, never declared on its own. ReachedFrom is the object and
 	// link it was reached through.
@@ -789,6 +789,25 @@ type SarMappingsDto struct {
 	Tables []SarMappingTableDto `json:"tables" binding:"max=500,dive"`
 }
 
+// SarSuggestionDto is a value the organization's data-model mappings read
+// for a field (or, for a repeatable field, the list it would be added to),
+// offered to the analyst as a possible answer.
+type SarSuggestionDto struct {
+	Path   string          `json:"path"`
+	Value  string          `json:"value"`
+	Source SarSourceRefDto `json:"source"`
+}
+
+func AdaptSarSuggestionDto(s core.Suggestion) SarSuggestionDto {
+	return SarSuggestionDto{
+		Path: string(s.Path), Value: s.Value,
+		Source: SarSourceRefDto{
+			Table: s.Source.Object.Table, ObjectId: s.Source.Object.ObjectID,
+			Field: s.Source.Field, RawValue: s.Source.RawValue,
+		},
+	}
+}
+
 func AdaptSarMappingsDto(in []models.SarTableMapping) SarMappingsDto {
 	return SarMappingsDto{Tables: pure_utils.Map(in, func(t models.SarTableMapping) SarMappingTableDto {
 		return SarMappingTableDto{
@@ -920,12 +939,14 @@ type SarConfidenceRatingDto struct {
 	Rating     string     `json:"rating"`
 	Note       *string    `json:"note"`
 	UpdatedAt  time.Time  `json:"updated_at"`
+	// Outdated: the section changed since it was rated; it must be rated again.
+	Outdated bool `json:"outdated"`
 }
 
 func AdaptSarConfidenceRatingDto(r models.SarConfidenceRating) SarConfidenceRatingDto {
 	return SarConfidenceRatingDto{
 		SectionKey: r.SectionKey, Role: string(r.Role), UserId: r.UserId,
-		Rating: string(r.Rating), Note: r.Note, UpdatedAt: r.UpdatedAt,
+		Rating: string(r.Rating), Note: r.Note, UpdatedAt: r.UpdatedAt, Outdated: r.Outdated,
 	}
 }
 

@@ -363,6 +363,12 @@ type SarConfidenceRating struct {
 	Rating        SarConfidenceLevel
 	Note          *string
 	UpdatedAt     time.Time
+	// ContentHash fingerprints the section as it was when rated
+	// (core.SectionContentHash).
+	ContentHash string
+	// Outdated: the section changed since it was rated (computed on read, not
+	// stored). An outdated rating does not count as a rating.
+	Outdated bool
 }
 
 type SarRatingSection struct {

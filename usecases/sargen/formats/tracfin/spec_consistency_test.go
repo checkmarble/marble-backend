@@ -1,6 +1,7 @@
 package tracfin_test
 
 import (
+	"encoding/json"
 	"regexp"
 	"slices"
 	"strings"
@@ -383,66 +384,53 @@ func TestSpec_MappableTargetsAndDefaults(t *testing.T) {
 	assert.Empty(t, core.DefaultTableMapping(models.Table{SemanticType: models.SemanticTypeAccount, Fields: twice}).ItemKind)
 }
 
-func TestApplyMappings(t *testing.T) {
+func TestMappingSuggestions(t *testing.T) {
 	s := currentSpec(t)
 	customer := core.ObjectRef{Table: "customers", ObjectID: "c1"}
+	other := core.ObjectRef{Table: "customers", ObjectID: "c2"}
 	doc := core.NewDocument()
-	pp := doc.AddItem("personnes.pp", "pp", customer)
+	pp := doc.AddItem("personnes.pp", "pp", customer, other)
 	iban := doc.AddItem(core.Path(string(pp)+".referencesFinancieres.referenceFinanciereIban"), "iban", customer)
+	emailPath := core.Path(string(pp) + ".coordonnees.courriel")
+	doc.Values[emailPath] = core.Value{Value: "typed@example.com", Origin: core.OriginManual}
 
-	snapshots := map[core.ObjectRef]map[string]any{customer: {
-		"first_name": "Jeanne",
-		"born":       time.Date(1980, 5, 17, 0, 0, 0, 0, time.UTC),
-		"iban":       "FR7630006000011234567890189",
-		"email":      "jeanne@example.com",
-		"city":       "Paris",
-		"bad_sex":    "zzz-not-a-code",
-	}}
+	snapshots := map[core.ObjectRef]map[string]any{
+		customer: {
+			"first_name": "Jeanne",
+			"born":       time.Date(1980, 5, 17, 0, 0, 0, 0, time.UTC),
+			"iban":       "FR7630006000011234567890189",
+			"email":      "jeanne@example.com",
+			"bad_sex":    "zzz-not-a-code",
+		},
+		other: {"first_name": "Marie", "email": "jeanne@example.com"},
+	}
 	mappings := core.Mappings{"customers": {
 		"first_name": {ItemKind: "natural_person", FactPath: "civil_status.first_name"},
 		"born":       {ItemKind: "natural_person", FactPath: "civil_status.birth_date"},
 		"email":      {ItemKind: "natural_person", FactPath: "contact_details.email"},
-		"city":       {ItemKind: "natural_person", FactPath: "contact_details.address.city"},
 		"bad_sex":    {ItemKind: "natural_person", FactPath: "civil_status.sex"},
 		"iban":       {ItemKind: "iban_reference", FactPath: "iban"},
 		"unknown":    {ItemKind: "natural_person", FactPath: "no.such.fact"},
 	}}
+	before, err := json.Marshal(doc)
+	require.NoError(t, err)
 
-	require.True(t, core.ApplyMappings(s, doc, snapshots, mappings))
+	got := core.MappingSuggestions(s, doc, snapshots, mappings)
 
-	birth := doc.Values[core.Path(string(pp)+".etatCivil.dateNaissance")]
-	assert.Equal(t, "1980-05-17", birth.Value)
-	assert.Equal(t, core.OriginMapping, birth.Origin)
-	assert.False(t, birth.Reviewed)
-	require.Len(t, birth.Sources, 1)
-	assert.Equal(t, "born", birth.Sources[0].Field)
+	type sugg struct{ path, value, field string }
+	var flat []sugg
+	for _, g := range got {
+		flat = append(flat, sugg{string(g.Path), g.Value, g.Source.Field})
+	}
+	assert.ElementsMatch(t, []sugg{
+		{string(pp) + ".etatCivil.dateNaissance", "1980-05-17", "born"},
+		{string(emailPath), "jeanne@example.com", "email"},
+		{string(pp) + ".etatCivil.prenom", "Jeanne", "first_name"},
+		{string(pp) + ".etatCivil.prenom", "Marie", "first_name"},
+		{string(iban) + ".iban", "FR7630006000011234567890189", "iban"},
+	}, flat, "every source of the item is offered, a filled field too; refused and repeated values are left out")
 
-	assert.Equal(t, "Paris", doc.Values[core.Path(string(pp)+".coordonnees.adresse.ville")].Value)
-	assert.Equal(t, "FR7630006000011234567890189", doc.Values[core.Path(string(iban)+".iban")].Value)
-	assert.NotContains(t, doc.Values, core.Path(string(pp)+".etatCivil.sexe"), "invalid mapped values are left out")
-
-	keys := doc.ItemKeys(core.Path(string(pp) + ".etatCivil.prenom"))
-	require.Len(t, keys, 1)
-	assert.Equal(t, "Jeanne", doc.Values[core.Path(string(pp)+".etatCivil.prenom["+keys[0]+"]")].Value)
-
-	// Idempotent: a second pass changes nothing and adds no repeated value.
-	assert.False(t, core.ApplyMappings(s, doc, snapshots, mappings))
-	assert.Len(t, doc.ItemKeys(core.Path(string(pp)+".etatCivil.prenom")), 1)
-
-	// Clearing a repeatable field leaves a manual tombstone that mappings must not refill.
-	firstNamePath := core.Path(string(pp) + ".etatCivil.prenom[" + keys[0] + "]")
-	core.ApplyFills(s, doc, []core.Fill{{Path: firstNamePath, Value: "", Origin: core.OriginManual}}, core.ApplyOptions{Overwrite: core.OverwriteAll})
-	assert.False(t, core.ApplyMappings(s, doc, snapshots, mappings))
-	assert.Len(t, doc.ItemKeys(core.Path(string(pp)+".etatCivil.prenom")), 1)
-	assert.Empty(t, doc.Values[firstNamePath].Value)
-
-	// The Case Agent does not replace a mapped value (reports a conflict instead).
-	emailPath := core.Path(string(pp) + ".coordonnees.courriel")
-	res := core.ApplyFills(s, doc, []core.Fill{{
-		Path: emailPath, Value: "other@example.com", Origin: core.OriginLLM, Confidence: core.ConfidenceHigh,
-		Sources: []core.SourceRef{{Object: customer, Field: "email", RawValue: "other@example.com"}},
-	}}, core.ApplyOptions{Overwrite: core.OverwriteNonManual})
-	assert.Empty(t, res.Applied)
-	require.Len(t, res.Conflicts, 1)
-	assert.Equal(t, "jeanne@example.com", doc.Values[emailPath].Value)
+	after, err := json.Marshal(doc)
+	require.NoError(t, err)
+	assert.JSONEq(t, string(before), string(after), "nothing is written")
 }

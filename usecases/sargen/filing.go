@@ -90,7 +90,20 @@ func (uc *Usecase) UploadAcknowledgment(ctx context.Context, declarationId uuid.
 		CreatedBy:     actorId(ctx),
 		CreatedAt:     uc.now().UTC().Truncate(time.Microsecond),
 	}
-	if err := uc.repository.CreateSarAcknowledgment(ctx, exec, a); err != nil {
+	// The SAR may have been filed or cancelled during the upload: its status is
+	// checked again under lock with the insert.
+	err = uc.transactionFactory.Transaction(ctx, func(tx repositories.Transaction) error {
+		locked, err := uc.repository.GetSarDeclarationForUpdate(ctx, tx, d.Id)
+		if err != nil {
+			return err
+		}
+		if !locked.Status.IsCurrent() {
+			return models.NewSarErrorf(models.ConflictError, models.SarCodeLocked,
+				"this SAR is %s: it can no longer be filed", statusLabel(locked.Status))
+		}
+		return uc.repository.CreateSarAcknowledgment(ctx, tx, a)
+	})
+	if err != nil {
 		uc.deleteBlob(ctx, key, "acknowledgment")
 		return models.SarAcknowledgment{}, err
 	}

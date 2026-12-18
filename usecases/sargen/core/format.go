@@ -81,8 +81,8 @@ type StructuredContext struct {
 	// cited field exists. Nil: not known, the check is skipped.
 	Snapshots map[ObjectRef]map[string]any
 	// AutoAdded holds the selected objects the server added on its own as
-	// context of the analyst's choices (up to three links away, in both
-	// directions; the API calls them context-only). They are context: readable and
+	// context of the analyst's choices (their direct parents; the API calls
+	// them context-only). They are context: readable and
 	// citable like any selected object, but a format must not declare an entity
 	// from one alone (it asks the analyst instead). Nil: none.
 	AutoAdded map[ObjectRef]bool
