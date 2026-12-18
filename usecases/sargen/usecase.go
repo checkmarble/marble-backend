@@ -58,10 +58,6 @@ type SarDeclarationRepository interface {
 		doc models.SarDeclarationDocument) error
 	DeleteSarDeclarationDocument(ctx context.Context, exec repositories.Executor,
 		declarationId, caseFileId uuid.UUID) error
-	ListSarConfidenceRatings(ctx context.Context, exec repositories.Executor,
-		declarationId uuid.UUID) ([]models.SarConfidenceRating, error)
-	UpsertSarConfidenceRating(ctx context.Context, exec repositories.Executor,
-		r models.SarConfidenceRating) error
 	CreateSarAcknowledgment(ctx context.Context, exec repositories.Executor, a models.SarAcknowledgment) error
 	GetSarAcknowledgment(ctx context.Context, exec repositories.Executor, id uuid.UUID) (models.SarAcknowledgment, error)
 }
@@ -131,9 +127,6 @@ type Usecase struct {
 	// formatGetter resolves a format key; defaults to formats.Get. Tests inject
 	// deprecated/retired fake formats through it.
 	formatGetter func(core.FormatKey) (core.Format, bool)
-	// requireConfidenceRatings gates send-for-review (and future filing) on
-	// complete section ratings when enabled.
-	requireConfidenceRatings bool
 }
 
 // Deps groups the collaborators of Usecase.
@@ -167,9 +160,6 @@ type Deps struct {
 	JobTimeout time.Duration
 	// Now is the clock (nil -> time.Now).
 	Now func() time.Time
-	// RequireConfidenceRatings gates send-for-review on complete analyst
-	// confidence ratings when true.
-	RequireConfidenceRatings bool
 }
 
 func NewUsecase(d Deps) *Usecase {
@@ -204,7 +194,6 @@ func NewUsecase(d Deps) *Usecase {
 		ingestedReader:           d.IngestedReader,
 		dataModelReader:          d.DataModelReader,
 		formatGetter:             formats.Get,
-		requireConfidenceRatings: d.RequireConfidenceRatings,
 	}
 }
 
@@ -340,17 +329,13 @@ func (uc *Usecase) buildState(ctx context.Context, exec repositories.Executor, d
 	if err != nil {
 		return core.DeclarationState{}, err
 	}
-	ratings, err := uc.listConfidenceRatings(ctx, exec, format.Spec(), doc, d.Id)
-	if err != nil {
-		return core.DeclarationState{}, err
-	}
 	linkedDocsCount, err := uc.repository.CountSarDeclarationDocuments(ctx, exec, d.Id)
 	if err != nil {
 		return core.DeclarationState{}, err
 	}
 	var acknowledgment *models.SarAcknowledgment
-	if d.Filing != nil {
-		a, err := uc.repository.GetSarAcknowledgment(ctx, exec, d.Filing.AcknowledgmentId)
+	if d.Filing != nil && d.Filing.AcknowledgmentId != nil {
+		a, err := uc.repository.GetSarAcknowledgment(ctx, exec, *d.Filing.AcknowledgmentId)
 		if err != nil {
 			return core.DeclarationState{}, err
 		}
@@ -380,8 +365,6 @@ func (uc *Usecase) buildState(ctx context.Context, exec repositories.Executor, d
 		AnalysisGeneration:   uc.lastJobState(jobs, models.SarJobKindAnalysis, now),
 		AllowedActions:       actions,
 		StructuredContext:    core.BuildStructuredContextView(d, doc, format.Spec()),
-		ConfidenceRatings:    ratings,
-		RatingSections:       core.RatingSections(format.Spec()),
 		LinkedDocumentsCount: linkedDocsCount,
 		Acknowledgment:       acknowledgment,
 	}, nil

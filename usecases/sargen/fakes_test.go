@@ -265,7 +265,6 @@ type fakeRepo struct {
 	Transitions []models.SarDeclarationTransition
 	CaseEvents  []models.CreateCaseEventAttributes
 	Documents   map[uuid.UUID]map[uuid.UUID]models.SarDeclarationDocument
-	Ratings     map[uuid.UUID]map[string]models.SarConfidenceRating
 	// Acknowledgments are the uploaded acknowledgments of receipt; FailAcknowledgmentCreate
 	// makes CreateSarAcknowledgment fail.
 	Acknowledgments          map[uuid.UUID]models.SarAcknowledgment
@@ -279,7 +278,6 @@ func newFakeRepo() *fakeRepo {
 		Settings:     map[string]models.SarOrgFormatSettings{},
 		Exports:      map[uuid.UUID]models.SarDeclarationExport{},
 		Documents:    map[uuid.UUID]map[uuid.UUID]models.SarDeclarationDocument{},
-		Ratings:      map[uuid.UUID]map[string]models.SarConfidenceRating{},
 
 		Acknowledgments: map[uuid.UUID]models.SarAcknowledgment{},
 	}
@@ -485,37 +483,6 @@ func (r *fakeRepo) DeleteSarDeclarationDocument(_ context.Context, _ repositorie
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	delete(r.Documents[declarationId], caseFileId)
-	return nil
-}
-
-func ratingKey(sectionKey string, role models.SarConfidenceRatingRole) string {
-	return sectionKey + "|" + string(role)
-}
-
-func (r *fakeRepo) ListSarConfidenceRatings(_ context.Context, _ repositories.Executor, declarationId uuid.UUID) ([]models.SarConfidenceRating, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	m := r.Ratings[declarationId]
-	out := make([]models.SarConfidenceRating, 0, len(m))
-	for _, rating := range m {
-		out = append(out, rating)
-	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].SectionKey != out[j].SectionKey {
-			return out[i].SectionKey < out[j].SectionKey
-		}
-		return out[i].Role < out[j].Role
-	})
-	return out, nil
-}
-
-func (r *fakeRepo) UpsertSarConfidenceRating(_ context.Context, _ repositories.Executor, rating models.SarConfidenceRating) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.Ratings[rating.DeclarationId] == nil {
-		r.Ratings[rating.DeclarationId] = map[string]models.SarConfidenceRating{}
-	}
-	r.Ratings[rating.DeclarationId][ratingKey(rating.SectionKey, rating.Role)] = rating
 	return nil
 }
 

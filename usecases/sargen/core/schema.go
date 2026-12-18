@@ -2,13 +2,10 @@ package core
 
 import (
 	"cmp"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"slices"
 	"strings"
 
-	"github.com/checkmarble/marble-backend/models"
 	"github.com/checkmarble/marble-backend/pure_utils"
 )
 
@@ -251,57 +248,6 @@ func schemaSource(n Nature) SchemaSource {
 
 // SchemaCodeListOf converts a spec CodeList into a format-agnostic SchemaCodeList.
 func SchemaCodeListOf(l CodeList) SchemaCodeList { return schemaCodeList(l) }
-
-// RatingSections returns the exported top-level sections of a format for
-// confidence ratings, in format order, matching the frontend's schema sections.
-func RatingSections(spec *Spec) []models.SarRatingSection {
-	if spec == nil || spec.Root == nil {
-		return []models.SarRatingSection{}
-	}
-	out := make([]models.SarRatingSection, 0, len(spec.Root.Children))
-	for _, c := range spec.Root.Children {
-		if c.ExportID || !c.Export {
-			continue
-		}
-		key := cmp.Or(c.Name, c.Template)
-		out = append(out, models.SarRatingSection{Key: key, Label: nodeLabel(c, key)})
-	}
-	return out
-}
-
-// SectionContentHash fingerprints what is rated in the section sectionKey of
-// RatingSections: the values of doc under the section's node, by path.
-// Editing, clearing or adding a value changes it; marking one reviewed does
-// not. A confidence rating stores it to tell when the section changed since.
-func SectionContentHash(spec *Spec, doc *Document, sectionKey string) string {
-	var tmpl string
-	if spec != nil && spec.Root != nil {
-		for _, c := range spec.Root.Children {
-			if cmp.Or(c.Name, c.Template) == sectionKey {
-				tmpl = c.Template
-				break
-			}
-		}
-	}
-	var paths []Path
-	if tmpl != "" && doc != nil {
-		for p := range doc.Values {
-			t := p.Template()
-			if t == tmpl || strings.HasPrefix(t, tmpl+".") || strings.HasPrefix(t, tmpl+"[]") {
-				paths = append(paths, p)
-			}
-		}
-	}
-	slices.Sort(paths)
-	h := sha256.New()
-	for _, p := range paths {
-		h.Write([]byte(p))
-		h.Write([]byte{0})
-		h.Write([]byte(doc.Values[p].Value))
-		h.Write([]byte{0})
-	}
-	return hex.EncodeToString(h.Sum(nil))
-}
 
 func schemaCodeList(l CodeList) SchemaCodeList {
 	otherCodes := slices.Clone(l.OtherCodes)

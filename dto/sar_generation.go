@@ -200,8 +200,6 @@ type SarDeclarationDto struct {
 	CancelReason *string       `json:"cancel_reason"`
 
 	StructuredContext            *SarStructuredContextDto `json:"structured_context"`
-	ConfidenceRatings            []SarConfidenceRatingDto `json:"confidence_ratings"`
-	RatingSections               []SarRatingSectionDto    `json:"rating_sections"`
 	LinkedDocumentsCount         int                      `json:"linked_documents_count"`
 	ComplementOf                 *uuid.UUID               `json:"complement_of"`
 	ComplementOfReceiptReference *string                  `json:"complement_of_receipt_reference"`
@@ -305,13 +303,13 @@ type SarCancelInput struct {
 }
 
 // SarFileInput marks a SAR as filed: filed_at is the date the regulator
-// received it (YYYY-MM-DD).
+// received it (YYYY-MM-DD). The acknowledgment of receipt is optional.
 type SarFileInput struct {
-	Version          int       `json:"version" binding:"required,min=1"`
-	ExportId         uuid.UUID `json:"export_id" binding:"required"`
-	ReceiptReference string    `json:"receipt_reference" binding:"required,max=200"`
-	FiledAt          string    `json:"filed_at" binding:"required"`
-	AcknowledgmentId uuid.UUID `json:"acknowledgment_id" binding:"required"`
+	Version          int        `json:"version" binding:"required,min=1"`
+	ExportId         uuid.UUID  `json:"export_id" binding:"required"`
+	ReceiptReference string     `json:"receipt_reference" binding:"required,max=200"`
+	FiledAt          string     `json:"filed_at" binding:"required"`
+	AcknowledgmentId *uuid.UUID `json:"acknowledgment_id"`
 }
 
 type SarAcknowledgmentDto struct {
@@ -705,8 +703,6 @@ func AdaptSarDeclarationDto(st core.DeclarationState) SarDeclarationDto {
 		Filing:      adaptSarFilingDto(d.Filing, st.Acknowledgment),
 		CancelledAt: d.CancelledAt, CancelledBy: d.CancelledBy, CancelReason: d.CancelReason,
 		StructuredContext:            AdaptSarStructuredContextDto(st.StructuredContext),
-		ConfidenceRatings:            pure_utils.Map(st.ConfidenceRatings, AdaptSarConfidenceRatingDto),
-		RatingSections:               pure_utils.Map(st.RatingSections, AdaptSarRatingSectionDto),
 		LinkedDocumentsCount:         st.LinkedDocumentsCount,
 		ComplementOf:                 d.ComplementOf,
 		ComplementOfReceiptReference: d.ComplementOfReceiptReference,
@@ -920,40 +916,6 @@ type SarUpdateStructuredContextInput struct {
 // the analyst wrote is never replaced.
 type SarGenerateAnalysisInput struct {
 	Overwrite bool `json:"overwrite"`
-}
-
-// ---- Confidence ratings ----
-
-type SarConfidenceRatingDto struct {
-	SectionKey string     `json:"section_key"`
-	Role       string     `json:"role"`
-	UserId     *uuid.UUID `json:"user_id"`
-	Rating     string     `json:"rating"`
-	Note       *string    `json:"note"`
-	UpdatedAt  time.Time  `json:"updated_at"`
-	// Outdated: the section changed since it was rated; it must be rated again.
-	Outdated bool `json:"outdated"`
-}
-
-func AdaptSarConfidenceRatingDto(r models.SarConfidenceRating) SarConfidenceRatingDto {
-	return SarConfidenceRatingDto{
-		SectionKey: r.SectionKey, Role: string(r.Role), UserId: r.UserId,
-		Rating: string(r.Rating), Note: r.Note, UpdatedAt: r.UpdatedAt, Outdated: r.Outdated,
-	}
-}
-
-type SarRatingSectionDto struct {
-	Key   string `json:"key"`
-	Label string `json:"label"`
-}
-
-func AdaptSarRatingSectionDto(s models.SarRatingSection) SarRatingSectionDto {
-	return SarRatingSectionDto{Key: s.Key, Label: s.Label}
-}
-
-type SarPutConfidenceRatingInput struct {
-	Rating string  `json:"rating" binding:"required"`
-	Note   *string `json:"note"`
 }
 
 // ---- Documents ----

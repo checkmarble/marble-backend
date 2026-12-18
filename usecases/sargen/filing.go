@@ -20,9 +20,9 @@ import (
 )
 
 // Marking a SAR as filed records that an analyst downloaded its XML and filed
-// it on the regulator's platform: Marble does not send anything. The analyst
-// first uploads the acknowledgment of receipt (UploadAcknowledgment), then
-// files the SAR with it (File).
+// it on the regulator's platform: Marble does not send anything. When the
+// regulator sent an acknowledgment of receipt, the analyst first uploads it
+// (UploadAcknowledgment), then files the SAR with it (File); it is optional.
 
 // maxAcknowledgmentFileNameLength bounds the stored file name, in characters.
 const maxAcknowledgmentFileNameLength = 255
@@ -165,22 +165,22 @@ func (uc *Usecase) acknowledgmentOf(ctx context.Context, exec repositories.Execu
 
 // FileInput is what the analyst records when marking a SAR as filed: the
 // export filed, the regulator's receipt reference, the date the regulator
-// received it (YYYY-MM-DD) and the acknowledgment uploaded beforehand.
+// received it (YYYY-MM-DD) and, optionally, the acknowledgment uploaded
+// beforehand.
 type FileInput struct {
 	Version          int
 	ExportId         uuid.UUID
 	ReceiptReference string
 	FiledAt          string
-	AcknowledgmentId uuid.UUID
+	AcknowledgmentId *uuid.UUID
 }
 
 // File marks a Pending or In review SAR as filed, with the checks of every
 // transition (see transition) and these: the export is the latest one of the
-// current version (sar_export_outdated); the acknowledgment belongs to the SAR; the receipt
-// reference is set and the filing date is neither in the future nor before the
-// export. When confidence ratings are required, the side filing (analyst on a
-// Pending SAR, validator on an In review one) rated every section. The SAR is
-// then Filed for good, and the case event carries the receipt reference.
+// current version (sar_export_outdated); the acknowledgment, when given, belongs
+// to the SAR; the receipt reference is set and the filing date is neither in
+// the future nor before the export. The SAR is then Filed for good, and the
+// case event carries the receipt reference.
 func (uc *Usecase) File(ctx context.Context, id uuid.UUID, in FileInput) (core.DeclarationState, error) {
 	receipt := strings.TrimSpace(in.ReceiptReference)
 	if receipt == "" {
@@ -204,15 +204,6 @@ func (uc *Usecase) File(ctx context.Context, id uuid.UUID, in FileInput) (core.D
 
 	return uc.transition(ctx, id, in.Version, models.SarActionFile,
 		func(tx repositories.Transaction, d *models.SarDeclaration) (recordedTransition, error) {
-			if uc.requireConfidenceRatings {
-				role := models.SarRatingRoleAnalyst
-				if d.Status == models.SarStatusInReview {
-					role = models.SarRatingRoleValidator
-				}
-				if err := uc.checkRatingsFor(ctx, tx, *d, role); err != nil {
-					return recordedTransition{}, err
-				}
-			}
 			e, err := uc.fileableExport(ctx, tx, *d, in.ExportId)
 			if err != nil {
 				return recordedTransition{}, err
@@ -222,9 +213,13 @@ func (uc *Usecase) File(ctx context.Context, id uuid.UUID, in FileInput) (core.D
 				return recordedTransition{}, models.NewSarError(models.BadParameterError, models.SarCodeInvalidRequest,
 					"the filing date is before this XML was generated")
 			}
-			a, err := uc.acknowledgmentOf(ctx, tx, d.Id, in.AcknowledgmentId)
-			if err != nil {
-				return recordedTransition{}, err
+			var acknowledgmentId *uuid.UUID
+			if in.AcknowledgmentId != nil {
+				a, err := uc.acknowledgmentOf(ctx, tx, d.Id, *in.AcknowledgmentId)
+				if err != nil {
+					return recordedTransition{}, err
+				}
+				acknowledgmentId = &a.Id
 			}
 			now := uc.now().UTC().Truncate(time.Microsecond)
 			d.Filing = &models.SarFiling{
@@ -233,7 +228,7 @@ func (uc *Usecase) File(ctx context.Context, id uuid.UUID, in FileInput) (core.D
 				FiledAt:          filedAt,
 				FiledBy:          actorId(ctx),
 				RecordedAt:       now,
-				AcknowledgmentId: a.Id,
+				AcknowledgmentId: acknowledgmentId,
 			}
 			return recordedTransition{exportId: &e.Id, eventValue: receipt, at: now}, nil
 		})
