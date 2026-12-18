@@ -132,3 +132,22 @@ type FieldStatistics struct {
 	Format    string
 	MaxLength int
 }
+
+// IngestedFieldValuesProbe checks which of the given values match at least one currently
+// valid row of TableName.FieldName whose object_id is not in ExcludeObjectIds.
+// Exactly one of StringValues, FloatValues or IntValues is populated.
+type IngestedFieldValuesProbe struct {
+	TableName        string
+	FieldName        string
+	StringValues     []string
+	FloatValues      []float64
+	IntValues        []int64
+	ExcludeObjectIds []string
+}
+
+// IngestedFieldValuesMatch holds the subset of probed values that matched at least one row.
+type IngestedFieldValuesMatch struct {
+	StringValues map[string]bool
+	FloatValues  map[float64]bool
+	IntValues    map[int64]bool
+}
