@@ -34,11 +34,11 @@ func (uc *Usecase) GetDataModelMappings(ctx context.Context) ([]models.SarTableM
 	return uc.effectiveMappings(ctx, orgId, dm)
 }
 
-// GetSuggestions returns the values the organization's data-model mappings
+// GetFieldSuggestions returns the values the organization's data-model mappings
 // read, in the frozen snapshots of the selection, for the fields of the
 // document's items (core.MappingSuggestions). The frontend offers them as
 // possible answers; nothing is written.
-func (uc *Usecase) GetSuggestions(ctx context.Context, id uuid.UUID) ([]core.Suggestion, error) {
+func (uc *Usecase) GetFieldSuggestions(ctx context.Context, id uuid.UUID) ([]core.Suggestion, error) {
 	exec := uc.executorFactory.NewExecutor()
 	d, err := uc.loadDeclaration(ctx, exec, id)
 	if err != nil {
