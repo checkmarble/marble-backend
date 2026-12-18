@@ -394,3 +394,93 @@ func TestCandidates_ToManyOptionOnAnIntFieldIsNotOffered(t *testing.T) {
 	_, _, err = uc.Navigate(f.Ctx, declId, selRef("accounts", "a1"), "transactions.account_id", nil, 10)
 	require.ErrorIs(t, err, models.BadParameterError, "the option is not offered, so it is not followed either")
 }
+
+func TestListCandidates_FiltersEmptyAndDeclaredLinksInBatch(t *testing.T) {
+	uc, f, declId := selSetup(t)
+	selDataModel(f)
+	now := time.Now()
+
+	// t1 points to ingested a1; t2 points to missing a_missing; t3 has no account_id;
+	// t4 points to a2 which exists only in another organization.
+	f.Decisions.Add(f.OrgId, "transactions", map[string]any{"object_id": "t1", "account_id": "a1"}, now)
+	f.Decisions.Add(f.OrgId, "transactions", map[string]any{"object_id": "t2", "account_id": "a_missing"}, now.Add(-time.Minute))
+	f.Decisions.Add(f.OrgId, "transactions", map[string]any{"object_id": "t3"}, now.Add(-2*time.Minute))
+	f.Decisions.Add(f.OrgId, "transactions", map[string]any{"object_id": "t4", "account_id": "a2"}, now.Add(-3*time.Minute))
+	f.Ingested.Put("accounts", "a1", map[string]any{"object_id": "a1"}, now)
+	f.Ingested.PutInOrg(f.OtherOrgId, "accounts", "a2", map[string]any{"object_id": "a2"}, now)
+
+	// a1 has to-many transactions (t10); a_empty has none.
+	selAddCaseEntity(f, "accounts", "a1", map[string]any{"object_id": "a1"})
+	selAddCaseEntity(f, "accounts", "a_empty", map[string]any{"object_id": "a_empty"})
+	f.Ingested.Put("transactions", "t10", map[string]any{"object_id": "t10", "account_id": "a1"}, now)
+
+	linksByRef := func(cands []core.Candidate) map[core.ObjectRef][]string {
+		m := map[core.ObjectRef][]string{}
+		for _, c := range cands {
+			names := make([]string, len(c.Links))
+			for i, l := range c.Links {
+				names[i] = l.Name
+			}
+			m[c.Ref] = names
+		}
+		return m
+	}
+
+	cands, err := uc.ListCandidates(f.Ctx, declId)
+	require.NoError(t, err)
+	got := linksByRef(cands)
+	assert.Equal(t, []string{"account"}, got[selRef("transactions", "t1")])
+	assert.Empty(t, got[selRef("transactions", "t2")], "missing parent must be hidden")
+	assert.Empty(t, got[selRef("transactions", "t3")], "empty foreign key must be hidden")
+	assert.Empty(t, got[selRef("transactions", "t4")], "other org parent must be hidden")
+	assert.Equal(t, []string{"transactions.account_id"}, got[selRef("accounts", "a1")])
+	assert.Empty(t, got[selRef("accounts", "a_empty")], "to-many with no rows must be hidden")
+
+	// All links targeting (accounts, object_id) and (transactions, account_id) are batched
+	// into 1 call with 2 probes total (not 1 per candidate).
+	require.Len(t, f.Ingested.ProbeBatches, 1)
+	assert.Len(t, f.Ingested.ProbeBatches[0], 2)
+
+	// Selecting t1 auto-adds a1 as context-only: a1 is STILL addable (can be declared),
+	// so t1's link to a1 stays offered.
+	_, err = uc.UpdateSelection(f.Ctx, declId, 1, []core.SelectionAdd{{Ref: selRef("transactions", "t1")}}, nil)
+	require.NoError(t, err)
+	cands, err = uc.ListCandidates(f.Ctx, declId)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"account"}, linksByRef(cands)[selRef("transactions", "t1")],
+		"context-only target can still be declared")
+
+	// Declaring a1 and t10 explicitly hides both links (and skips probing declared a1 on object_id).
+	_, err = uc.UpdateSelection(f.Ctx, declId, 2, []core.SelectionAdd{
+		{Ref: selRef("accounts", "a1")},
+		{Ref: selRef("transactions", "t10"), ReachedFrom: &models.SarReachedFrom{
+			TableName: "accounts", ObjectId: "a1", Link: "transactions.account_id",
+		}},
+	}, nil)
+	require.NoError(t, err)
+	f.Ingested.ProbeBatches = nil
+
+	cands, err = uc.ListCandidates(f.Ctx, declId)
+	require.NoError(t, err)
+	got = linksByRef(cands)
+	assert.Empty(t, got[selRef("transactions", "t1")], "declared parent must be hidden")
+	assert.Empty(t, got[selRef("accounts", "a1")], "to-many with only declared rows must be hidden")
+}
+
+func TestListCandidates_SelectedCandidateLinkUsesFrozenSnapshot(t *testing.T) {
+	uc, f, declId := selSetup(t)
+	selDataModel(f)
+	base := time.Now().Add(-time.Hour)
+	f.Decisions.Add(f.OrgId, "transactions", map[string]any{"object_id": "t1", "account_id": "a_missing"}, base)
+	f.Ingested.Put("accounts", "a2", map[string]any{"object_id": "a2"}, base)
+
+	_, err := uc.UpdateSelection(f.Ctx, declId, 1, []core.SelectionAdd{{Ref: selRef("transactions", "t1")}}, nil)
+	require.NoError(t, err)
+	// A newer decision updates live t1 to point to existing a2, but frozen snapshot still points to a_missing.
+	f.Decisions.Add(f.OrgId, "transactions", map[string]any{"object_id": "t1", "account_id": "a2"}, time.Now())
+
+	cands, err := uc.ListCandidates(f.Ctx, declId)
+	require.NoError(t, err)
+	require.Len(t, cands, 1)
+	assert.Empty(t, cands[0].Links, "link reachability must follow the frozen snapshot like Navigate does")
+}

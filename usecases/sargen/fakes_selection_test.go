@@ -137,6 +137,8 @@ type fakeIngested struct {
 	model *fakeDataModel
 	// Reads counts GetIngestedObject + ReadIngestedClientObjects calls.
 	Reads int
+	// ProbeBatches records each MatchIngestedFieldValues call's probes.
+	ProbeBatches [][]models.IngestedFieldValuesProbe
 	// OrgIds records the organization of every call of the reader.
 	OrgIds []uuid.UUID
 }
@@ -293,6 +295,78 @@ func (i *fakeIngested) ReadPivotObjectsFromValues(_ context.Context, orgId uuid.
 		return nil, nil
 	}
 	return i.Pivots, nil
+}
+
+func (i *fakeIngested) MatchIngestedFieldValues(_ context.Context, orgId uuid.UUID, _ *models.DataModel,
+	probes []models.IngestedFieldValuesProbe,
+) ([]models.IngestedFieldValuesMatch, error) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	i.OrgIds = append(i.OrgIds, orgId)
+	i.ProbeBatches = append(i.ProbeBatches, probes)
+	results := make([]models.IngestedFieldValuesMatch, len(probes))
+	if i.deleted {
+		return results, nil
+	}
+	for idx, p := range probes {
+		excluded := make(map[string]bool, len(p.ExcludeObjectIds))
+		for _, id := range p.ExcludeObjectIds {
+			excluded[id] = true
+		}
+		strWant := make(map[string]bool, len(p.StringValues))
+		for _, v := range p.StringValues {
+			strWant[v] = true
+		}
+		floatWant := make(map[float64]bool, len(p.FloatValues))
+		for _, v := range p.FloatValues {
+			floatWant[v] = true
+		}
+		intWant := make(map[int64]bool, len(p.IntValues))
+		for _, v := range p.IntValues {
+			intWant[v] = true
+		}
+		match := models.IngestedFieldValuesMatch{
+			StringValues: map[string]bool{},
+			FloatValues:  map[float64]bool{},
+			IntValues:    map[int64]bool{},
+		}
+		for _, e := range i.objects {
+			if e.orgId != orgId || e.obj.Metadata.ObjectType != p.TableName {
+				continue
+			}
+			objId, ok := objectIdOf(e.obj.Data)
+			if !ok || excluded[objId] {
+				continue
+			}
+			v, ok := e.obj.Data[p.FieldName]
+			if !ok || v == nil {
+				continue
+			}
+			switch x := v.(type) {
+			case string:
+				if strWant[x] {
+					match.StringValues[x] = true
+				}
+			case float64:
+				if floatWant[x] {
+					match.FloatValues[x] = true
+				}
+				if iv := int64(x); float64(iv) == x && intWant[iv] {
+					match.IntValues[iv] = true
+				}
+			case int:
+				if intWant[int64(x)] {
+					match.IntValues[int64(x)] = true
+				}
+			case int64:
+				if intWant[x] {
+					match.IntValues[x] = true
+				}
+			}
+		}
+		results[idx] = match
+	}
+	return results, nil
 }
 
 // ---- case entities ----

@@ -57,6 +57,8 @@ type IngestedDataReader interface {
 		input models.ClientDataListRequestBody, fieldsToRead ...string,
 	) ([]models.ClientObjectDetail, []models.FieldStatistics, models.ClientDataListPagination, error)
 	ReadPivotObjectsFromValues(ctx context.Context, orgId uuid.UUID, values []models.PivotDataWithCount) ([]models.PivotObject, error)
+	MatchIngestedFieldValues(ctx context.Context, orgId uuid.UUID, dataModel *models.DataModel,
+		probes []models.IngestedFieldValuesProbe) ([]models.IngestedFieldValuesMatch, error)
 }
 
 // DataModelReader reads the organization data model.
@@ -312,6 +314,13 @@ func (uc *Usecase) toCandidate(c selectionContext, ref core.ObjectRef, reason st
 	for i, l := range links {
 		opts[i] = l.LinkOption
 	}
+	return uc.toCandidateWithLinks(c, ref, reason, data, opts)
+}
+
+func (uc *Usecase) toCandidateWithLinks(c selectionContext, ref core.ObjectRef, reason string, data map[string]any, opts []core.LinkOption) core.Candidate {
+	if opts == nil {
+		opts = []core.LinkOption{}
+	}
 	sel, selected := c.selected[ref]
 	cand := core.Candidate{Ref: ref, Reason: reason, Data: data, Links: opts, Selected: selected}
 	if selected {
@@ -320,10 +329,283 @@ func (uc *Usecase) toCandidate(c selectionContext, ref core.ObjectRef, reason st
 	return cand
 }
 
+type linkProbeKey struct {
+	table    string
+	field    string
+	dataType models.DataType
+}
+
+type linkProbeGroup struct {
+	key       linkProbeKey
+	strSet    map[string]bool
+	strVals   []string
+	floatSet  map[float64]bool
+	floatVals []float64
+	intSet    map[int64]bool
+	intVals   []int64
+}
+
+type pendingLinkCheck struct {
+	opt        core.LinkOption
+	keepDirect bool
+	groupIdx   int
+	strVal     string
+	floatVal   float64
+	intVal     int64
+}
+
+func intValue(v any) (int64, bool) {
+	switch x := v.(type) {
+	case int:
+		return int64(x), true
+	case int32:
+		return int64(x), true
+	case int64:
+		return x, true
+	case float64:
+		if float64(int64(x)) == x {
+			return int64(x), true
+		}
+		return 0, false
+	case string:
+		n, err := strconv.ParseInt(x, 10, 64)
+		return n, err == nil
+	default:
+		return 0, false
+	}
+}
+
+// filterAddableCandidateLinks keeps only the links of each candidate that reach at
+// least one ingested object not already declared in the SAR (context-only objects still
+// count as addable). All links targeting the same (table, field) are batched into one
+// probe query on the client database.
+func (uc *Usecase) filterAddableCandidateLinks(
+	ctx context.Context,
+	orgId uuid.UUID,
+	c selectionContext,
+) (map[core.ObjectRef][]core.LinkOption, error) {
+	declaredByTable := map[string]map[string]bool{}
+	for ref, sel := range c.selected {
+		if sel.AutoAdded {
+			continue
+		}
+		if declaredByTable[ref.Table] == nil {
+			declaredByTable[ref.Table] = map[string]bool{}
+		}
+		declaredByTable[ref.Table][ref.ObjectID] = true
+	}
+
+	linksByTable := map[string][]linkInfo{}
+	linksFor := func(table string) []linkInfo {
+		if cached, ok := linksByTable[table]; ok {
+			return cached
+		}
+		ls := linksOf(c.dataModel, table)
+		linksByTable[table] = ls
+		return ls
+	}
+
+	groupIndex := map[linkProbeKey]int{}
+	var groups []*linkProbeGroup
+	groupFor := func(key linkProbeKey) (int, *linkProbeGroup) {
+		if idx, ok := groupIndex[key]; ok {
+			return idx, groups[idx]
+		}
+		idx := len(groups)
+		g := &linkProbeGroup{key: key}
+		groups = append(groups, g)
+		groupIndex[key] = idx
+		return idx, g
+	}
+
+	checksByRef := make(map[core.ObjectRef][]pendingLinkCheck, len(c.order))
+	for _, ref := range c.order {
+		fromData, ok := c.dataOf(ref)
+		if !ok || fromData == nil {
+			continue
+		}
+		for _, l := range linksFor(ref.Table) {
+			var targetTable, targetField string
+			var targetType models.DataType
+			var strVal string
+			var floatVal float64
+			var intVal int64
+			var keepDirect bool
+
+			if l.single != nil {
+				targetTable, targetField = l.single.ParentTableName, l.single.ParentFieldName
+				raw := fromData[l.single.ChildFieldName]
+				sv, ok := valueString(raw)
+				if !ok {
+					continue
+				}
+				targetTbl, ok := c.dataModel.Tables[targetTable]
+				if !ok {
+					continue
+				}
+				if f, ok := targetTbl.Fields[targetField]; ok {
+					targetType = f.DataType
+				} else if targetField == "object_id" {
+					targetType = models.String
+				} else {
+					continue
+				}
+				if targetField == "object_id" && declaredByTable[targetTable][sv] {
+					continue
+				}
+				switch targetType {
+				case models.String:
+					strVal = sv
+				case models.Float:
+					fv, err := filterValue(models.Float, raw)
+					if err != nil {
+						continue
+					}
+					floatVal = *fv.FloatValue
+				case models.Int:
+					iv, ok := intValue(raw)
+					if !ok {
+						continue
+					}
+					intVal = iv
+				default:
+					keepDirect = true
+				}
+			} else {
+				targetTable, targetField = l.nav.TargetTableName, l.nav.FilterFieldName
+				raw := fromData[l.nav.SourceFieldName]
+				if raw == nil {
+					continue
+				}
+				targetTbl, ok := c.dataModel.Tables[targetTable]
+				if !ok {
+					continue
+				}
+				f, ok := targetTbl.Fields[targetField]
+				if !ok {
+					continue
+				}
+				fv, err := filterValue(f.DataType, raw)
+				if err != nil {
+					continue
+				}
+				targetType = f.DataType
+				if fv.StringValue != nil {
+					strVal = *fv.StringValue
+					if targetField == "object_id" && declaredByTable[targetTable][strVal] {
+						continue
+					}
+				} else if fv.FloatValue != nil {
+					floatVal = *fv.FloatValue
+				} else {
+					continue
+				}
+			}
+
+			if keepDirect {
+				checksByRef[ref] = append(checksByRef[ref], pendingLinkCheck{opt: l.LinkOption, keepDirect: true})
+				continue
+			}
+
+			idx, g := groupFor(linkProbeKey{table: targetTable, field: targetField, dataType: targetType})
+			switch targetType {
+			case models.String:
+				if g.strSet == nil {
+					g.strSet = map[string]bool{}
+				}
+				if !g.strSet[strVal] {
+					g.strSet[strVal] = true
+					g.strVals = append(g.strVals, strVal)
+				}
+			case models.Float:
+				if g.floatSet == nil {
+					g.floatSet = map[float64]bool{}
+				}
+				if !g.floatSet[floatVal] {
+					g.floatSet[floatVal] = true
+					g.floatVals = append(g.floatVals, floatVal)
+				}
+			case models.Int:
+				if g.intSet == nil {
+					g.intSet = map[int64]bool{}
+				}
+				if !g.intSet[intVal] {
+					g.intSet[intVal] = true
+					g.intVals = append(g.intVals, intVal)
+				}
+			}
+			checksByRef[ref] = append(checksByRef[ref], pendingLinkCheck{
+				opt:      l.LinkOption,
+				groupIdx: idx,
+				strVal:   strVal,
+				floatVal: floatVal,
+				intVal:   intVal,
+			})
+		}
+	}
+
+	var matches []models.IngestedFieldValuesMatch
+	if len(groups) > 0 {
+		probes := make([]models.IngestedFieldValuesProbe, len(groups))
+		for i, g := range groups {
+			p := models.IngestedFieldValuesProbe{
+				TableName:    g.key.table,
+				FieldName:    g.key.field,
+				StringValues: g.strVals,
+				FloatValues:  g.floatVals,
+				IntValues:    g.intVals,
+			}
+			// For object_id probes, declared ids were already filtered out above.
+			if g.key.field != "object_id" && len(declaredByTable[g.key.table]) > 0 {
+				excl := make([]string, 0, len(declaredByTable[g.key.table]))
+				for id := range declaredByTable[g.key.table] {
+					excl = append(excl, id)
+				}
+				slices.Sort(excl)
+				p.ExcludeObjectIds = excl
+			}
+			probes[i] = p
+		}
+		var err error
+		matches, err = uc.ingestedReader.MatchIngestedFieldValues(ctx, orgId, &c.dataModel, probes)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	out := make(map[core.ObjectRef][]core.LinkOption, len(c.order))
+	for _, ref := range c.order {
+		checks := checksByRef[ref]
+		opts := make([]core.LinkOption, 0, len(checks))
+		for _, chk := range checks {
+			if chk.keepDirect {
+				opts = append(opts, chk.opt)
+				continue
+			}
+			m := matches[chk.groupIdx]
+			var matched bool
+			switch groups[chk.groupIdx].key.dataType {
+			case models.String:
+				matched = m.StringValues[chk.strVal]
+			case models.Float:
+				matched = m.FloatValues[chk.floatVal]
+			case models.Int:
+				matched = m.IntValues[chk.intVal]
+			}
+			if matched {
+				opts = append(opts, chk.opt)
+			}
+		}
+		out[ref] = opts
+	}
+	return out, nil
+}
+
 // ListCandidates returns the trigger objects of all the case decisions (most
 // recent decision first), the pivot objects and the case entities (each by table
 // then object id), deduplicated by ObjectRef: the same case always gives the
-// same order.
+// same order. Each candidate carries only the links that currently reach at
+// least one non-declared ingested object.
 func (uc *Usecase) ListCandidates(ctx context.Context, id uuid.UUID) ([]core.Candidate, error) {
 	exec := uc.executorFactory.NewExecutor()
 	d, err := uc.loadDeclaration(ctx, exec, id)
@@ -334,10 +616,14 @@ func (uc *Usecase) ListCandidates(ctx context.Context, id uuid.UUID) ([]core.Can
 	if err != nil {
 		return nil, err
 	}
+	addableLinks, err := uc.filterAddableCandidateLinks(ctx, d.OrganizationId, c)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]core.Candidate, 0, len(c.order))
 	for _, ref := range c.order {
 		cand := c.candidates[ref]
-		out = append(out, uc.toCandidate(c, ref, cand.reason, cand.data))
+		out = append(out, uc.toCandidateWithLinks(c, ref, cand.reason, cand.data, addableLinks[ref]))
 	}
 	return out, nil
 }

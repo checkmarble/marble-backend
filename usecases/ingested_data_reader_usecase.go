@@ -14,6 +14,7 @@ import (
 	"github.com/checkmarble/marble-backend/utils"
 	"github.com/cockroachdb/errors"
 	"github.com/google/uuid"
+	"golang.org/x/sync/errgroup"
 )
 
 type ingestedDataReaderClientDbRepository interface {
@@ -44,6 +45,12 @@ type ingestedDataReaderClientDbRepository interface {
 	) ([]models.DataModelObject, error)
 	GatherFieldStatistics(ctx context.Context, exec repositories.Executor, table models.Table,
 		orgId uuid.UUID) ([]models.FieldStatistics, error)
+	FindMatchingFieldValues(
+		ctx context.Context,
+		exec repositories.Executor,
+		table models.Table,
+		probe models.IngestedFieldValuesProbe,
+	) (models.IngestedFieldValuesMatch, error)
 }
 
 type ingestedDataReaderRepository interface {
@@ -136,6 +143,65 @@ func (usecase IngestedDataReaderUsecase) GetIngestedObject(
 		clientObjects[i] = toClientObjectDetail(object, objectType)
 	}
 	return clientObjects, nil
+}
+
+const matchFieldValuesConcurrency = 8
+
+// MatchIngestedFieldValues checks each probe against the organization's client DB
+// and returns the matching subset of values at the corresponding index.
+func (usecase IngestedDataReaderUsecase) MatchIngestedFieldValues(
+	ctx context.Context,
+	orgId uuid.UUID,
+	dataModel *models.DataModel,
+	probes []models.IngestedFieldValuesProbe,
+) ([]models.IngestedFieldValuesMatch, error) {
+	if len(probes) == 0 {
+		return nil, nil
+	}
+	if dataModel == nil {
+		d, err := usecase.dataModelUsecase.GetDataModel(ctx, orgId, models.DataModelReadOptions{}, true)
+		if err != nil {
+			return nil, err
+		}
+		dataModel = &d
+	}
+
+	db, err := usecase.executorFactory.NewClientDbExecutor(ctx, orgId)
+	if err != nil {
+		return nil, err
+	}
+
+	results := make([]models.IngestedFieldValuesMatch, len(probes))
+	runOne := func(ctx context.Context, idx int) error {
+		probe := probes[idx]
+		table, ok := dataModel.Tables[probe.TableName]
+		if !ok {
+			return nil
+		}
+		match, err := usecase.clientDbRepository.FindMatchingFieldValues(ctx, db, table, probe)
+		if err != nil {
+			return err
+		}
+		results[idx] = match
+		return nil
+	}
+
+	if len(probes) == 1 {
+		if err := runOne(ctx, 0); err != nil {
+			return nil, err
+		}
+		return results, nil
+	}
+
+	g, gCtx := errgroup.WithContext(ctx)
+	g.SetLimit(matchFieldValuesConcurrency)
+	for i := range probes {
+		g.Go(func() error { return runOne(gCtx, i) })
+	}
+	if err := g.Wait(); err != nil {
+		return nil, err
+	}
+	return results, nil
 }
 
 // toClientObjectDetail expects the object to be read with the "valid_from" metadata field.
