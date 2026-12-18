@@ -42,11 +42,11 @@ func TestCheckSarGenerationConfigured(t *testing.T) {
 	}
 }
 
-// requireNotConfigured checks the refusal reaches the front as its own code, not
-// as a generic invalid request.
+// requireNotConfigured checks the refusal reaches the front as a 403 with its own
+// code, apart from sar_ai_unavailable (license).
 func requireNotConfigured(t *testing.T, err error) {
 	t.Helper()
-	require.ErrorIs(t, err, models.BadParameterError)
+	require.ErrorIs(t, err, models.ForbiddenError)
 	var sarErr *models.SarError
 	require.ErrorAs(t, err, &sarErr)
 	require.Equal(t, models.SarCodeAiNotConfigured, sarErr.Code)
@@ -81,6 +81,9 @@ func TestCheckSarGenerationConfigured_MissingPrompts(t *testing.T) {
 			err := uc.CheckSarGenerationConfigured()
 			requireNotConfigured(t, err)
 			require.Contains(t, err.Error(), "declaration generation prompts missing")
+			if name == "one missing" {
+				require.Contains(t, err.Error(), models.SarGenerationTracfinReviewPromptPath)
+			}
 		})
 	}
 }

@@ -104,7 +104,7 @@ func countAuto(f *fakes) int {
 	return n
 }
 
-func TestAutoParents_ContextGoesThreeLinksAway(t *testing.T) {
+func TestAutoParents_OnlyDirectParentsAreAdded(t *testing.T) {
 	uc, f, declId := selSetup(t)
 	parentsModel(f)
 	putChain(f)
@@ -112,17 +112,13 @@ func TestAutoParents_ContextGoesThreeLinksAway(t *testing.T) {
 
 	_, err := uc.UpdateSelection(f.Ctx, declId, 1, []core.SelectionAdd{{Ref: selRef("transactions", "t1")}}, nil)
 	require.NoError(t, err)
-	assert.Equal(t, map[string]bool{"transactions/t1": false, "accounts/a1": true, "persons/p1": true, "companies/c1": true}, selectedTables(f),
-		"the account, its holder and the holder's company are within three links; the group is not")
+	assert.Equal(t, map[string]bool{"transactions/t1": false, "accounts/a1": true}, selectedTables(f),
+		"the account is a direct parent; its holder is the analyst's choice")
 	a := rowsByKey(f)["accounts/a1"]
 	assert.Equal(t, models.SarOriginKindIngested, a.Origin)
 	assert.Nil(t, a.SourceDecisionId, "read from the ingested data, not from a decision")
 	require.NotNil(t, a.ReachedFrom)
 	assert.Equal(t, models.SarReachedFrom{TableName: "transactions", ObjectId: "t1", Link: "accounts"}, *a.ReachedFrom)
-	c := rowsByKey(f)["companies/c1"]
-	require.NotNil(t, c.ReachedFrom)
-	assert.Equal(t, models.SarReachedFrom{TableName: "persons", ObjectId: "p1", Link: "companies"}, *c.ReachedFrom,
-		"reached from the object just before it")
 }
 
 func TestAutoParents_TableWithoutSemanticsIsAdded(t *testing.T) {
@@ -140,7 +136,7 @@ func TestAutoParents_TableWithoutSemanticsIsAdded(t *testing.T) {
 	assert.Equal(t, true, selectedTables(f)["accounts/a1"])
 }
 
-func TestAutoParents_ToManyChildrenAreContext(t *testing.T) {
+func TestAutoParents_ToManyLinksNeverFollowed(t *testing.T) {
 	uc, f, declId := selSetup(t)
 	selDataModel(f)
 	f.Ingested.Put("accounts", "a1", map[string]any{"object_id": "a1"}, time.Now())
@@ -149,12 +145,10 @@ func TestAutoParents_ToManyChildrenAreContext(t *testing.T) {
 
 	_, err := uc.UpdateSelection(f.Ctx, declId, 1, []core.SelectionAdd{{Ref: selRef("accounts", "a1")}}, nil)
 	require.NoError(t, err)
-	assert.Equal(t, map[string]bool{"accounts/a1": false, "transactions/t2": true}, selectedTables(f),
-		"the children of a to-many link are context too")
-	require.NotNil(t, rowsByKey(f)["transactions/t2"].ReachedFrom)
+	assert.Equal(t, map[string]bool{"accounts/a1": false}, selectedTables(f))
 }
 
-func TestAutoParents_ContextBringsItsOwnNeighboursAndCyclesDieWithTheirSeed(t *testing.T) {
+func TestAutoParents_AutoAddedParentsDoNotBringTheirOwnParents(t *testing.T) {
 	uc, f, declId := selSetup(t)
 	parentsModel(f)
 	// companies point back to persons: persons <-> companies.
@@ -169,8 +163,8 @@ func TestAutoParents_ContextBringsItsOwnNeighboursAndCyclesDieWithTheirSeed(t *t
 
 	st, err := uc.UpdateSelection(f.Ctx, declId, 1, []core.SelectionAdd{{Ref: selRef("persons", "p1")}}, nil)
 	require.NoError(t, err)
-	assert.Equal(t, map[string]bool{"persons/p1": false, "companies/c1": true, "groups/g1": true}, selectedTables(f),
-		"the company's own parent (group) is context too; the cycle back to the person is not added twice")
+	assert.Equal(t, map[string]bool{"persons/p1": false, "companies/c1": true}, selectedTables(f),
+		"the company's own parents (group) are not followed")
 	_, err = uc.UpdateSelection(f.Ctx, declId, st.Declaration.Version, nil, []core.ObjectRef{selRef("persons", "p1")})
 	require.NoError(t, err)
 	assert.Empty(t, f.Selection.Rows, "a cycle never keeps itself alive")
@@ -216,25 +210,6 @@ func TestContext_TruncationIsReported(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, st.ContextTruncated, "60 accounts do not fit in 50")
 	assert.Equal(t, maxAutoAddedPerDeclaration, countAuto(f))
-}
-
-// A to-many link brings its first children only: a customer with thousands of
-// transactions does not fill the context on its own.
-func TestContext_ChildrenPerLinkAreBounded(t *testing.T) {
-	uc, f, declId := selSetup(t)
-	selDataModel(f)
-	now := time.Now()
-	f.Ingested.Put("accounts", "a1", map[string]any{"object_id": "a1"}, now)
-	for i := 0; i < maxChildrenPerLink+5; i++ {
-		id := fmt.Sprintf("t%02d", i)
-		f.Ingested.Put("transactions", id, map[string]any{"object_id": id, "account_id": "a1"}, now)
-	}
-	f.Decisions.Add(f.OrgId, "accounts", map[string]any{"object_id": "a1"}, now)
-
-	st, err := uc.UpdateSelection(f.Ctx, declId, 1, []core.SelectionAdd{{Ref: selRef("accounts", "a1")}}, nil)
-	require.NoError(t, err)
-	assert.Equal(t, maxChildrenPerLink, countAuto(f))
-	assert.False(t, st.ContextTruncated, "a bounded link is not the cap")
 }
 
 // At the cap, the slot freed by a removal goes to the parent of the analyst row
@@ -321,17 +296,17 @@ func TestAutoParents_ExplicitAdditionClearsMarkerAndExclusion(t *testing.T) {
 
 	st, err := uc.UpdateSelection(f.Ctx, declId, 1, []core.SelectionAdd{{Ref: selRef("transactions", "t1")}}, nil)
 	require.NoError(t, err)
-	// Adding the context-only account explicitly (moving it into the report): an
-	// analyst choice now, whose own neighbours are followed from it.
+	// Adding the auto-added account explicitly: an analyst choice now, whose
+	// own direct parent (the holder) joins.
 	st, err = uc.UpdateSelection(f.Ctx, declId, st.Declaration.Version, []core.SelectionAdd{{Ref: selRef("accounts", "a1")}}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, 3, st.Declaration.Version)
-	assert.Equal(t, map[string]bool{"transactions/t1": false, "accounts/a1": false, "persons/p1": true, "companies/c1": true, "groups/g1": true}, selectedTables(f))
+	assert.Equal(t, map[string]bool{"transactions/t1": false, "accounts/a1": false, "persons/p1": true}, selectedTables(f))
 
 	// It survives the removal of the transaction it was reached from.
 	st, err = uc.UpdateSelection(f.Ctx, declId, st.Declaration.Version, nil, []core.ObjectRef{selRef("transactions", "t1")})
 	require.NoError(t, err)
-	assert.Equal(t, map[string]bool{"accounts/a1": false, "persons/p1": true, "companies/c1": true, "groups/g1": true}, selectedTables(f))
+	assert.Equal(t, map[string]bool{"accounts/a1": false, "persons/p1": true}, selectedTables(f))
 
 	// The analyst removes the auto-added holder, then selects it again by
 	// navigating from the account: the exclusion is cleared.
@@ -342,7 +317,7 @@ func TestAutoParents_ExplicitAdditionClearsMarkerAndExclusion(t *testing.T) {
 		[]core.SelectionAdd{{Ref: selRef("persons", "p1"), ReachedFrom: &models.SarReachedFrom{TableName: "accounts", ObjectId: "a1", Link: "persons"}}}, nil)
 	require.NoError(t, err)
 	assert.NotContains(t, exclusionTables(f), "persons/p1")
-	assert.Equal(t, map[string]bool{"accounts/a1": false, "persons/p1": false, "companies/c1": true, "groups/g1": true}, selectedTables(f))
+	assert.Equal(t, map[string]bool{"accounts/a1": false, "persons/p1": false, "companies/c1": true}, selectedTables(f))
 }
 
 func TestAutoParents_ParentLeftWhileAnotherChildLeadsToIt(t *testing.T) {
@@ -431,14 +406,13 @@ func TestAutoParents_CandidateExposesMarkerAndPath(t *testing.T) {
 	require.NotNil(t, objs[0].ReachedFrom)
 	assert.Equal(t, "t1", objs[0].ReachedFrom.ObjectId)
 
-	// The holder is context too (two links away), and navigating from a
-	// context-only account is allowed.
+	// The analyst goes further from the auto-added account: navigating from it
+	// is allowed, it is selected.
 	objs, _, err = uc.Navigate(f.Ctx, declId, selRef("accounts", "a1"), "persons", nil, 10)
 	require.NoError(t, err)
 	require.Len(t, objs, 1)
 	assert.Equal(t, selRef("persons", "p1"), objs[0].Ref)
-	assert.True(t, objs[0].Selected)
-	assert.True(t, objs[0].AutoAdded)
+	assert.False(t, objs[0].Selected)
 
 	cands, err := uc.ListCandidates(f.Ctx, declId)
 	require.NoError(t, err)
@@ -641,82 +615,4 @@ func TestUpdateSelection_FrozenSelectionRefusesBeforeReadingTheAdditions(t *test
 	}}, nil)
 	require.ErrorIs(t, err, ErrSelectionFrozen)
 	assert.Equal(t, before, f.Ingested.Reads, "the explicit addition was not read")
-}
-
-// Existing to-many context children are matched from their frozen snapshots so
-// later ingestion reassignments cannot drop them on an unrelated selection edit.
-func TestAutoParents_SelectedToManyChildSurvivesLaterIngestion(t *testing.T) {
-	uc, f, declId := selSetup(t)
-	selDataModel(f)
-	now := time.Now()
-	f.Ingested.Put("accounts", "a1", map[string]any{"object_id": "a1"}, now)
-	f.Ingested.Put("accounts", "a2", map[string]any{"object_id": "a2"}, now)
-	f.Ingested.Put("transactions", "t1", map[string]any{"object_id": "t1", "account_id": "a1"}, now)
-	f.Decisions.Add(f.OrgId, "accounts", map[string]any{"object_id": "a1"}, now)
-	f.Decisions.Add(f.OrgId, "accounts", map[string]any{"object_id": "a2"}, now)
-
-	st, err := uc.UpdateSelection(f.Ctx, declId, 1, []core.SelectionAdd{{Ref: selRef("accounts", "a1")}}, nil)
-	require.NoError(t, err)
-	require.Equal(t, true, selectedTables(f)["transactions/t1"])
-
-	// Reassign t1 in live ingestion to a2; selecting a2 must not drop t1's frozen snapshot.
-	f.Ingested.Put("transactions", "t1", map[string]any{"object_id": "t1", "account_id": "a2"}, now)
-	_, err = uc.UpdateSelection(f.Ctx, declId, st.Declaration.Version, []core.SelectionAdd{{Ref: selRef("accounts", "a2")}}, nil)
-	require.NoError(t, err)
-	assert.Contains(t, selectedTables(f), "transactions/t1")
-	assert.Equal(t, "a1", rowsByKey(f)["transactions/t1"].Snapshot["account_id"], "frozen snapshot kept")
-}
-
-// A context object that is also a decision trigger expands its decision snapshot
-// (what will be stored), not the live ingested data.
-func TestAutoParents_TriggerContextExpandsDecisionSnapshot(t *testing.T) {
-	uc, f, declId := selSetup(t)
-	parentsModel(f)
-	now := time.Now()
-	f.Ingested.Put("persons", "p_old", map[string]any{"object_id": "p_old"}, now)
-	f.Ingested.Put("persons", "p_new", map[string]any{"object_id": "p_new"}, now)
-	f.Ingested.Put("accounts", "a1", map[string]any{"object_id": "a1", "person_id": "p_new"}, now)
-	f.Decisions.Add(f.OrgId, "accounts", map[string]any{"object_id": "a1", "person_id": "p_old"}, now)
-	addTrigger(f, "t1", "a1")
-
-	_, err := uc.UpdateSelection(f.Ctx, declId, 1, []core.SelectionAdd{{Ref: selRef("transactions", "t1")}}, nil)
-	require.NoError(t, err)
-	got := selectedTables(f)
-	assert.Contains(t, got, "persons/p_old", "expanded from decision snapshot")
-	assert.NotContains(t, got, "persons/p_new", "must not expand live data that differs from stored snapshot")
-}
-
-// Filling the 50-item cap with new analyst rows must not cut off traversal
-// before reaching an existing context object through an intermediate node.
-func TestAutoParents_CapCutoffDoesNotDropReachableExistingContext(t *testing.T) {
-	uc, f, declId := selSetup(t)
-	parentsModel(f)
-	now := time.Now()
-	// Analyst A (t_a -> a_a -> p_x) creates existing context p_x.
-	// Analyst S (t_s -> a_s) initially cannot reach a_s because a_s is not ingested yet.
-	f.Ingested.Put("persons", "p_x", map[string]any{"object_id": "p_x"}, now)
-	f.Ingested.Put("accounts", "a_a", map[string]any{"object_id": "a_a", "person_id": "p_x"}, now)
-	addTrigger(f, "t_a", "a_a")
-	addTrigger(f, "t_s", "a_s")
-
-	st, err := uc.UpdateSelection(f.Ctx, declId, 1, []core.SelectionAdd{
-		{Ref: selRef("transactions", "t_a")},
-		{Ref: selRef("transactions", "t_s")},
-	}, nil)
-	require.NoError(t, err)
-	require.Contains(t, selectedTables(f), "persons/p_x")
-
-	// Ingest a_s linking to p_x, remove t_a, and add 49 new analyst transactions
-	// whose new accounts fill the 50-item pending cap alongside a_s.
-	f.Ingested.Put("accounts", "a_s", map[string]any{"object_id": "a_s", "person_id": "p_x"}, now)
-	var adds []core.SelectionAdd
-	for i := 0; i < 49; i++ {
-		acc, id := fmt.Sprintf("a_new_%02d", i), fmt.Sprintf("t_new_%02d", i)
-		f.Ingested.Put("accounts", acc, map[string]any{"object_id": acc}, now)
-		addTrigger(f, id, acc)
-		adds = append(adds, core.SelectionAdd{Ref: selRef("transactions", id)})
-	}
-	_, err = uc.UpdateSelection(f.Ctx, declId, st.Declaration.Version, adds, []core.ObjectRef{selRef("transactions", "t_a")})
-	require.NoError(t, err)
-	assert.Contains(t, selectedTables(f), "persons/p_x", "existing context reachable via t_s -> a_s must survive")
 }

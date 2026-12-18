@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/checkmarble/marble-backend/models"
+	"github.com/checkmarble/marble-backend/usecases/sargen/core"
 	"github.com/checkmarble/marble-backend/utils"
 )
 
@@ -114,4 +115,37 @@ func TestConfidenceRatings_SendForReviewGateWhenEnabled(t *testing.T) {
 	sent, err := uc.Transition(f.Ctx, st.Declaration.Id, st.Declaration.Version, models.SarActionSendForReview, "ready")
 	require.NoError(t, err)
 	assert.Equal(t, models.SarStatusInReview, sent.Declaration.Status)
+}
+
+// Editing a rated section makes its rating outdated: it no longer counts until
+// the section is rated again. The other sections keep their rating.
+func TestConfidenceRatings_EditedSectionIsOutdated(t *testing.T) {
+	uc, f := newTestUsecase(t)
+	uc.requireConfidenceRatings = true
+	st := createFresh(t, uc, f)
+	for _, s := range st.RatingSections {
+		_, err := uc.PutConfidenceRating(f.Ctx, st.Declaration.Id, s.Key, models.SarConfidenceHigh, nil)
+		require.NoError(t, err)
+	}
+
+	st, err := uc.UpdateFields(f.Ctx, st.Declaration.Id, st.Declaration.Version,
+		[]core.Fill{{Path: "declarant.coordonnees.nom", Value: "Martin"}})
+	require.NoError(t, err)
+	var outdated []string
+	for _, r := range st.ConfidenceRatings {
+		if r.Outdated {
+			outdated = append(outdated, r.SectionKey)
+		}
+	}
+	require.Len(t, outdated, 1, "only the edited section")
+	_, err = uc.Transition(f.Ctx, st.Declaration.Id, st.Declaration.Version, models.SarActionSendForReview, "")
+	requireSarCode(t, err, models.SarCodeRatingsIncomplete)
+
+	st, err = uc.PutConfidenceRating(f.Ctx, st.Declaration.Id, outdated[0], models.SarConfidenceHigh, nil)
+	require.NoError(t, err)
+	for _, r := range st.ConfidenceRatings {
+		assert.False(t, r.Outdated, r.SectionKey)
+	}
+	_, err = uc.Transition(f.Ctx, st.Declaration.Id, st.Declaration.Version, models.SarActionSendForReview, "")
+	require.NoError(t, err)
 }

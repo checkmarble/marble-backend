@@ -240,7 +240,7 @@ func (uc *Usecase) checkRatingsFor(ctx context.Context, exec repositories.Execut
 	if err != nil {
 		return err
 	}
-	return uc.checkConfidenceRatingsComplete(ctx, exec, format, d.Id, role)
+	return uc.checkConfidenceRatingsComplete(ctx, exec, format, d, role)
 }
 
 // ListTransitions returns the state changes of a SAR, oldest first.

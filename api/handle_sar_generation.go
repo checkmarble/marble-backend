@@ -44,7 +44,20 @@ func sarUuidParam(c *gin.Context, name string) (uuid.UUID, bool) {
 
 // sarBindJSON binds the body; any failure is a 400.
 func sarBindJSON(c *gin.Context, into any) bool {
+	return sarBindResult(c, c.ShouldBindJSON(into))
+}
+
+// sarBindOptionalJSON is sarBindJSON for an optional body: an empty body,
+// whatever its framing (no Content-Length, chunked), leaves into as it is.
+func sarBindOptionalJSON(c *gin.Context, into any) bool {
 	err := c.ShouldBindJSON(into)
+	if errors.Is(err, io.EOF) {
+		return true
+	}
+	return sarBindResult(c, err)
+}
+
+func sarBindResult(c *gin.Context, err error) bool {
 	if err == nil {
 		return true
 	}
@@ -414,6 +427,22 @@ func handleGetSarSelection(uc usecases.Usecases) gin.HandlerFunc {
 	}
 }
 
+// handleGetSarSuggestions lists the values the data-model mappings read for
+// the fields of the declaration's items; the frontend offers them as answers.
+func handleGetSarSuggestions(uc usecases.Usecases) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, ok := sarUuidParam(c, "id")
+		if !ok {
+			return
+		}
+		out, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().GetSuggestions(c.Request.Context(), id)
+		if presentSarError(c, err) {
+			return
+		}
+		c.JSON(http.StatusOK, pure_utils.Map(out, dto.AdaptSarSuggestionDto))
+	}
+}
+
 func handleUpdateSarSelection(uc usecases.Usecases) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		id, ok := sarUuidParam(c, "id")
@@ -489,7 +518,7 @@ func handleGenerateSarAnalysis(uc usecases.Usecases) gin.HandlerFunc {
 			return
 		}
 		var in dto.SarGenerateAnalysisInput
-		if c.Request.ContentLength != 0 && !sarBindJSON(c, &in) {
+		if !sarBindOptionalJSON(c, &in) {
 			return
 		}
 		j, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().StartAnalysis(

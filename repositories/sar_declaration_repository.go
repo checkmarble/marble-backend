@@ -626,12 +626,13 @@ func (repo *MarbleDbRepository) UpsertSarConfidenceRating(
 	updatedAt := timeOrNow(r.UpdatedAt)
 	query := NewQueryBuilder().
 		Insert(dbmodels.TABLE_SAR_CONFIDENCE_RATINGS).
-		Columns("declaration_id", "section_key", "role", "user_id", "rating", "note", "updated_at").
-		Values(r.DeclarationId, r.SectionKey, string(r.Role), r.UserId, string(r.Rating), r.Note, updatedAt).
+		Columns("declaration_id", "section_key", "role", "user_id", "rating", "note", "updated_at", "content_hash").
+		Values(r.DeclarationId, r.SectionKey, string(r.Role), r.UserId, string(r.Rating), r.Note, updatedAt, r.ContentHash).
 		Suffix(`ON CONFLICT (declaration_id, section_key, role) DO UPDATE SET
 			user_id = EXCLUDED.user_id,
 			rating = EXCLUDED.rating,
 			note = EXCLUDED.note,
-			updated_at = EXCLUDED.updated_at`)
+			updated_at = EXCLUDED.updated_at,
+			content_hash = EXCLUDED.content_hash`)
 	return ExecBuilder(ctx, exec, query)
 }

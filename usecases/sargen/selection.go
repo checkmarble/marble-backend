@@ -45,8 +45,8 @@ func rowRef(o models.SarSelectedObject) core.ObjectRef {
 // already selected object is a no-op, except that adding an auto-added object
 // turns it into an analyst choice.
 //
-// The objects within three links of the analyst's objects, in both directions,
-// are added automatically as context-only objects, at most 50 per declaration
+// The direct parents of the analyst's objects (one to-single link away) are
+// added automatically as context-only objects, at most 50 per declaration
 // (see recomputeContext); DeclarationState.ContextTruncated tells when the cap
 // left some out. Removing a context-only object records an exclusion so that it
 // does not come back; adding it explicitly (moving it into the report) turns it

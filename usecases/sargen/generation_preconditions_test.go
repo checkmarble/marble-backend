@@ -58,7 +58,7 @@ func TestStartGeneration_PreconditionMessageHasNoTechnicalPath(t *testing.T) {
 
 	var ie *IssuesError
 	require.True(t, errors.As(err, &ie), "%v", err)
-	assert.Regexp(t, `^generation is impossible: the selection is empty; \d+ missing or invalid settings$`, ie.Error())
+	assert.Regexp(t, `^generation is impossible: the selection is empty; the analysis is empty; \d+ missing or invalid settings$`, ie.Error())
 	assert.NotContains(t, ie.Error(), "organisme")
 	assert.Contains(t, ie.SarIssues()[len(ie.SarIssues())-1].Path, "organisme")
 }
