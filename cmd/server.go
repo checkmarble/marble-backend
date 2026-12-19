@@ -31,6 +31,24 @@ func configuredAuthProviders() (auth.TokenProviders, error) {
 	return auth.ParseTokenProviders(utils.GetEnv("AUTH_PROVIDER", "firebase"))
 }
 
+// Deployments using instance-wide providers opt into tenant OIDC by setting the secrets key.
+func tenantOIDCRequested(providers auth.TokenProviders) bool {
+	return providers.TenantOnly() || utils.GetEnv(infra.OidcSecretsKeyEnv, "") != ""
+}
+
+// Without the SSO entitlement, OIDC is dropped when Firebase remains to log users in, and
+// refused otherwise.
+func enforceSsoEntitlement(providers auth.TokenProviders, tenantOIDCEnabled, ssoLicensed bool) (auth.TokenProviders, bool, error) {
+	if ssoLicensed || (!providers.Has(auth.TokenProviderOidc) && !tenantOIDCEnabled) {
+		return providers, tenantOIDCEnabled, nil
+	}
+	if !providers.Has(auth.TokenProviderFirebase) {
+		return nil, false, errors.New("cannot use OpenID Connect configuration without the appropriate license entitlement")
+	}
+
+	return providers.Without(auth.TokenProviderOidc), false, nil
+}
+
 func RunServer(config CompiledConfig, mode api.ServerMode) error {
 	appName := fmt.Sprintf("marble-backend %s", config.Version)
 	logger := utils.NewLogger(utils.GetEnv("LOGGING_FORMAT", "text"))
@@ -107,7 +125,7 @@ func RunServer(config CompiledConfig, mode api.ServerMode) error {
 		// Don't fail if the config is missing as some environment use the same URL
 		apiConfig.MarbleApiInternalUrl = apiConfig.MarbleApiUrl
 	}
-	tenantOIDCEnabled := utils.GetEnv(infra.OidcSecretsKeyEnv, "") != ""
+	tenantOIDCEnabled := tenantOIDCRequested(authProviders)
 	if tenantOIDCEnabled {
 		keeper, err := infra.InitializeOidcSecretsKeeper(ctx)
 		if err != nil {
@@ -340,15 +358,20 @@ func RunServer(config CompiledConfig, mode api.ServerMode) error {
 
 	LoadFeatureFlags(ctx, repositories)
 
-	if (apiConfig.TokenProviders.Has(auth.TokenProviderOidc) || tenantOIDCEnabled) && !license.Sso {
-		if !apiConfig.TokenProviders.Has(auth.TokenProviderFirebase) {
-			logger.Error("OpenID Connect provider cannot be started because the SSO license entitlement is missing")
-			return errors.New("cannot use OpenID Connect configuration without the appropriate license entitlement")
-		}
-
-		apiConfig.TokenProviders = apiConfig.TokenProviders.Without(auth.TokenProviderOidc)
-		tenantOIDCEnabled = false
+	entitledProviders, entitledTenantOIDC, err := enforceSsoEntitlement(apiConfig.TokenProviders, tenantOIDCEnabled, license.Sso)
+	if err != nil {
+		logger.Error("OpenID Connect provider cannot be started because the SSO license entitlement is missing")
+		return err
+	}
+	if len(entitledProviders) != len(apiConfig.TokenProviders) || entitledTenantOIDC != tenantOIDCEnabled {
 		logger.Warn("OpenID Connect provider disabled because the SSO license entitlement is missing")
+	}
+
+	apiConfig.TokenProviders = entitledProviders
+	tenantOIDCEnabled = entitledTenantOIDC
+
+	if apiConfig.TokenProviders.TenantOnly() && seedOrgConfig.CreateGlobalAdminEmail != "" {
+		logger.Warn("CREATE_GLOBAL_ADMIN_EMAIL is set, but Marble admins cannot log in when only tenant OIDC authentication is enabled")
 	}
 
 	if apiConfig.TokenProviders.Has(auth.TokenProviderOidc) {

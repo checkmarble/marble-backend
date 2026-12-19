@@ -33,11 +33,18 @@ func ParseTokenProvider(prv string) TokenProvider {
 	}
 }
 
+// TenantOIDCOnly is the AUTH_PROVIDER value disabling every instance-wide identity provider, so
+// users can only log in through the OIDC provider configured on their tenant.
+const TenantOIDCOnly = "tenant-oidc"
+
 type TokenProviders []TokenProvider
 
 func ParseTokenProviders(raw string) (TokenProviders, error) {
 	if raw == "" {
 		raw = TokenProviderFirebase.String()
+	}
+	if strings.TrimSpace(raw) == TenantOIDCOnly {
+		return TokenProviders{}, nil
 	}
 
 	providers := make(TokenProviders, 0, 2)
@@ -50,6 +57,8 @@ func ParseTokenProviders(raw string) (TokenProviders, error) {
 			provider = TokenProviderFirebase
 		case TokenProviderOidc.String():
 			provider = TokenProviderOidc
+		case TenantOIDCOnly:
+			return nil, errors.Newf("token provider %s cannot be combined with other providers", TenantOIDCOnly)
 		default:
 			return nil, errors.Newf("unsupported token provider: %s", value)
 		}
@@ -73,6 +82,10 @@ func (providers TokenProviders) Has(provider TokenProvider) bool {
 	}
 
 	return false
+}
+
+func (providers TokenProviders) TenantOnly() bool {
+	return len(providers) == 0
 }
 
 func (providers TokenProviders) Strings() []string {

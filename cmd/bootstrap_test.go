@@ -5,6 +5,8 @@ import (
 	"io"
 	"testing"
 
+	"github.com/checkmarble/marble-backend/models"
+	"github.com/checkmarble/marble-backend/usecases"
 	"github.com/stretchr/testify/require"
 )
 
@@ -102,4 +104,27 @@ func TestParseBootstrapFlags(t *testing.T) {
 			require.ErrorContains(t, err, tt.wantErr)
 		})
 	}
+}
+
+func TestValidateBootstrapOIDC(t *testing.T) {
+	unlicensed := usecases.SeedUseCase{}
+
+	t.Run("nothing to validate outside tenant-only mode", func(t *testing.T) {
+		require.NoError(t, validateBootstrapOIDC(unlicensed, bootstrapConfig{orgName: "Acme"}))
+	})
+
+	t.Run("tenant-only mode requires the SSO license", func(t *testing.T) {
+		err := validateBootstrapOIDC(unlicensed, bootstrapConfig{orgName: "Acme", tenantOnly: true})
+		require.ErrorIs(t, err, models.ForbiddenError)
+	})
+
+	t.Run("tenant-only mode rejects disabled SSO", func(t *testing.T) {
+		cfg := bootstrapConfig{
+			orgName:    "Acme",
+			tenantOnly: true,
+			oidc:       &bootstrapOIDCConfig{input: &usecases.TenantOIDCConfigurationInput{SsoEnabled: false}},
+		}
+
+		require.ErrorContains(t, validateBootstrapOIDC(unlicensed, cfg), "-oidc-sso-enabled cannot be false")
+	})
 }

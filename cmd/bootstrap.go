@@ -25,6 +25,7 @@ type bootstrapConfig struct {
 	orgName       string
 	orgAdminEmail string
 	oidc          *bootstrapOIDCConfig
+	tenantOnly    bool
 }
 
 type bootstrapOIDCConfig struct {
@@ -167,6 +168,8 @@ func RunBootstrap(config CompiledConfig, args []string) error {
 		return err
 	}
 
+	cfg.tenantOnly = authProviders.TenantOnly()
+
 	pgConfig, err := pgConfigFromEnv()
 	if err != nil {
 		return err
@@ -240,24 +243,61 @@ func RunBootstrap(config CompiledConfig, args []string) error {
 }
 
 func runBootstrap(ctx context.Context, seedUsecase usecases.SeedUseCase, cfg bootstrapConfig) error {
-	if cfg.oidc != nil {
-		if _, err := seedUsecase.ValidateTenantOIDC(cfg.oidc.input, cfg.oidc.domains); err != nil {
-			return errors.Wrap(err, "invalid organization OIDC configuration")
-		}
+	if err := validateBootstrapOIDC(seedUsecase, cfg); err != nil {
+		return errors.Wrap(err, "invalid organization OIDC configuration")
 	}
 
-	org, err := seedUsecase.CreateOrgAndUser(ctx, models.InitOrgInput{
-		OrgName:    cfg.orgName,
-		AdminEmail: cfg.orgAdminEmail,
-	})
+	org, err := seedUsecase.CreateOrgAndUser(ctx, models.InitOrgInput{OrgName: cfg.orgName})
 	if err != nil {
 		return errors.Wrap(err, "could not create organization")
 	}
 
-	if cfg.oidc != nil {
-		if err := seedUsecase.EnsureTenantOIDC(ctx, org.TenantId, cfg.oidc.input, cfg.oidc.domains); err != nil {
-			return errors.Wrap(err, "could not configure organization OIDC")
+	var requirements usecases.TenantOIDCRequirements
+
+	if cfg.tenantOnly {
+		requirements = usecases.TenantOIDCRequirements{Usable: true, AdminEmail: cfg.orgAdminEmail}
+	}
+
+	switch {
+	case cfg.oidc != nil:
+		err = seedUsecase.EnsureTenantOIDC(ctx, org.TenantId, cfg.oidc.input, cfg.oidc.domains, requirements)
+	case cfg.tenantOnly:
+		err = seedUsecase.CheckTenantOIDCRequirements(ctx, org.TenantId, requirements)
+	}
+
+	if err != nil {
+		if cfg.tenantOnly && errors.Is(err, models.BadParameterError) {
+			return errors.Wrapf(err, "users could not log in to the organization with AUTH_PROVIDER=%s, fix it with the -oidc-* flags", auth.TenantOIDCOnly)
 		}
+		return errors.Wrap(err, "could not configure organization OIDC")
+	}
+
+	if cfg.orgAdminEmail == "" {
+		return nil
+	}
+
+	if _, err := seedUsecase.CreateOrgAndUser(ctx, models.InitOrgInput{OrgName: cfg.orgName, AdminEmail: cfg.orgAdminEmail}); err != nil {
+		return errors.Wrap(err, "could not create organization admin")
+	}
+
+	return nil
+}
+
+func validateBootstrapOIDC(seedUsecase usecases.SeedUseCase, cfg bootstrapConfig) error {
+	switch {
+	case cfg.oidc != nil:
+		if cfg.tenantOnly && cfg.oidc.input != nil && !cfg.oidc.input.SsoEnabled {
+			return errors.Newf("-oidc-sso-enabled cannot be false when AUTH_PROVIDER is %s, nobody could log in", auth.TenantOIDCOnly)
+		}
+
+		_, err := seedUsecase.ValidateTenantOIDC(cfg.oidc.input, cfg.oidc.domains)
+
+		return err
+
+	case cfg.tenantOnly:
+		_, err := seedUsecase.ValidateTenantOIDC(nil, nil)
+
+		return err
 	}
 
 	return nil

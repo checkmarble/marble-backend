@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/mail"
+	"strings"
 	"time"
 
 	"github.com/checkmarble/marble-backend/models"
@@ -226,8 +227,11 @@ func (usecase *SeedUseCase) ValidateTenantOIDC(input *TenantOIDCConfigurationInp
 // EnsureTenantOIDC declaratively applies an OIDC configuration and its domains to a tenant. Like
 // the other seeding methods, it is meant to run outside of the API and does not check credentials.
 // A non-nil input replaces the whole configuration, while a nil input keeps the stored one. Domains
-// already attached to the tenant are kept, so running it again is a no-op.
-func (usecase *SeedUseCase) EnsureTenantOIDC(ctx context.Context, tenantId uuid.UUID, input *TenantOIDCConfigurationInput, domains []string) error {
+// already attached to the tenant are kept, so running it again is a no-op. Nothing is written if
+// the result does not meet the requirements.
+func (usecase *SeedUseCase) EnsureTenantOIDC(ctx context.Context, tenantId uuid.UUID, input *TenantOIDCConfigurationInput,
+	domains []string, requirements TenantOIDCRequirements,
+) error {
 	normalizedDomains, err := usecase.ValidateTenantOIDC(input, domains)
 	if err != nil {
 		return err
@@ -287,6 +291,71 @@ func (usecase *SeedUseCase) EnsureTenantOIDC(ctx context.Context, tenantId uuid.
 			logger.InfoContext(ctx, fmt.Sprintf("Attached domain %s to tenant %s", domain, tenantId))
 		}
 
-		return nil
+		return usecase.checkTenantOIDCRequirements(ctx, tx, tenantId, requirements)
 	})
+}
+
+// TenantOIDCRequirements describes what a tenant OIDC setup must allow once the bootstrap is done,
+// so the seeding fails instead of leaving a tenant nobody can log in to.
+type TenantOIDCRequirements struct {
+	Usable     bool
+	AdminEmail string
+}
+
+func (usecase *SeedUseCase) CheckTenantOIDCRequirements(ctx context.Context, tenantId uuid.UUID, requirements TenantOIDCRequirements) error {
+	return usecase.checkTenantOIDCRequirements(ctx, usecase.executorFactory.NewExecutor(), tenantId, requirements)
+}
+
+func (usecase *SeedUseCase) checkTenantOIDCRequirements(ctx context.Context, exec repositories.Executor, tenantId uuid.UUID, requirements TenantOIDCRequirements) error {
+	if !requirements.Usable && requirements.AdminEmail == "" {
+		return nil
+	}
+
+	domains, err := usecase.tenantOIDCRepository.ListTenantDomains(ctx, exec, tenantId)
+	if err != nil {
+		return errors.Wrap(err, "could not list tenant domains")
+	}
+
+	if requirements.Usable {
+		config, err := usecase.tenantOIDCRepository.GetTenantOIDCConfiguration(ctx, exec, tenantId)
+
+		switch {
+		case errors.Is(err, models.NotFoundError):
+			return errors.Wrap(models.BadParameterError, "the tenant has no OIDC configuration")
+		case err != nil:
+			return errors.Wrap(err, "could not read tenant OIDC configuration")
+		case !config.SsoEnabled:
+			return errors.Wrap(models.BadParameterError, "SSO is disabled in the tenant OIDC configuration")
+		case len(domains) == 0:
+			return errors.Wrap(models.BadParameterError, "the tenant has no domain attached")
+		}
+	}
+
+	if requirements.AdminEmail != "" {
+		return emailDomainAttached(requirements.AdminEmail, domains)
+	}
+
+	return nil
+}
+
+func emailDomainAttached(email string, domains []models.TenantDomain) error {
+	address, err := mail.ParseAddress(email)
+	if err != nil {
+		return errors.Wrapf(models.BadParameterError, "invalid email address %s", email)
+	}
+
+	_, emailDomain, _ := strings.Cut(address.Address, "@")
+
+	normalized, err := normalizeTenantDomain(emailDomain)
+	if err != nil {
+		return errors.Wrapf(err, "invalid domain in email address %s", email)
+	}
+
+	for _, domain := range domains {
+		if domain.Domain == normalized {
+			return nil
+		}
+	}
+
+	return errors.Wrapf(models.BadParameterError, "domain %s of %s is not attached to the tenant", normalized, email)
 }

@@ -7,6 +7,7 @@ import (
 	"github.com/checkmarble/marble-backend/mocks"
 	"github.com/checkmarble/marble-backend/models"
 	"github.com/checkmarble/marble-backend/repositories"
+	"github.com/cockroachdb/errors"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -15,10 +16,25 @@ import (
 type seedTenantOIDCRepository struct {
 	repositories.TenantOIDCRepository
 
+	stored    *models.TenantOIDCConfiguration
 	saved     *models.TenantOIDCConfiguration
 	existing  []models.TenantDomain
 	created   []models.TenantDomain
 	createErr error
+	getErr    error
+}
+
+func (r *seedTenantOIDCRepository) GetTenantOIDCConfiguration(context.Context, repositories.Executor, uuid.UUID) (models.TenantOIDCConfiguration, error) {
+	switch {
+	case r.getErr != nil:
+		return models.TenantOIDCConfiguration{}, r.getErr
+	case r.saved != nil:
+		return *r.saved, nil
+	case r.stored != nil:
+		return *r.stored, nil
+	}
+
+	return models.TenantOIDCConfiguration{}, models.NotFoundError
 }
 
 func (r *seedTenantOIDCRepository) UpsertTenantOIDCConfiguration(_ context.Context, _ repositories.Executor, config models.TenantOIDCConfiguration) error {
@@ -27,7 +43,7 @@ func (r *seedTenantOIDCRepository) UpsertTenantOIDCConfiguration(_ context.Conte
 }
 
 func (r *seedTenantOIDCRepository) ListTenantDomains(context.Context, repositories.Executor, uuid.UUID) ([]models.TenantDomain, error) {
-	return r.existing, nil
+	return append(append([]models.TenantDomain{}, r.existing...), r.created...), nil
 }
 
 func (r *seedTenantOIDCRepository) CreateTenantDomain(_ context.Context, _ repositories.Executor, domain models.TenantDomain) error {
@@ -47,8 +63,12 @@ func newSeedOIDCUsecase(tenantId uuid.UUID, repo *seedTenantOIDCRepository, ssoE
 	tenants := &mocks.TenantRepository{}
 	tenants.On("LockAndValidateUpdate", mock.Anything, mock.Anything, tenantId).Return(nil)
 
+	executors := &mocks.ExecutorFactory{}
+	executors.On("NewExecutor").Return(&mocks.Executor{})
+
 	return SeedUseCase{
 		transactionFactory:   tx,
+		executorFactory:      executors,
 		tenantRepository:     tenants,
 		tenantOIDCRepository: repo,
 		ssoEnabled:           ssoEnabled,
@@ -70,7 +90,7 @@ func TestSeedEnsureTenantOIDC(t *testing.T) {
 		repo := &seedTenantOIDCRepository{existing: []models.TenantDomain{{TenantId: tenantId, Domain: "example.com"}}}
 		uc := newSeedOIDCUsecase(tenantId, repo, true)
 
-		err := uc.EnsureTenantOIDC(t.Context(), tenantId, &input, []string{"Example.COM", "other.example", "other.example"})
+		err := uc.EnsureTenantOIDC(t.Context(), tenantId, &input, []string{"Example.COM", "other.example", "other.example"}, TenantOIDCRequirements{})
 		require.NoError(t, err)
 
 		require.NotNil(t, repo.saved)
@@ -90,7 +110,7 @@ func TestSeedEnsureTenantOIDC(t *testing.T) {
 		repo := &seedTenantOIDCRepository{}
 		uc := newSeedOIDCUsecase(tenantId, repo, true)
 
-		err := uc.EnsureTenantOIDC(t.Context(), tenantId, nil, []string{"example.com"})
+		err := uc.EnsureTenantOIDC(t.Context(), tenantId, nil, []string{"example.com"}, TenantOIDCRequirements{})
 		require.NoError(t, err)
 
 		require.Nil(t, repo.saved)
@@ -102,7 +122,7 @@ func TestSeedEnsureTenantOIDC(t *testing.T) {
 		repo := &seedTenantOIDCRepository{}
 		uc := newSeedOIDCUsecase(tenantId, repo, false)
 
-		err := uc.EnsureTenantOIDC(t.Context(), tenantId, &input, nil)
+		err := uc.EnsureTenantOIDC(t.Context(), tenantId, &input, nil, TenantOIDCRequirements{})
 		require.ErrorIs(t, err, models.ForbiddenError)
 		require.Nil(t, repo.saved)
 	})
@@ -114,7 +134,7 @@ func TestSeedEnsureTenantOIDC(t *testing.T) {
 		noSecret := input
 		noSecret.ClientSecret = nil
 
-		err := uc.EnsureTenantOIDC(t.Context(), tenantId, &noSecret, nil)
+		err := uc.EnsureTenantOIDC(t.Context(), tenantId, &noSecret, nil, TenantOIDCRequirements{})
 		require.ErrorIs(t, err, models.BadParameterError)
 		require.Nil(t, repo.saved)
 	})
@@ -123,7 +143,7 @@ func TestSeedEnsureTenantOIDC(t *testing.T) {
 		repo := &seedTenantOIDCRepository{}
 		uc := newSeedOIDCUsecase(tenantId, repo, true)
 
-		err := uc.EnsureTenantOIDC(t.Context(), tenantId, &input, []string{"admin@example.com"})
+		err := uc.EnsureTenantOIDC(t.Context(), tenantId, &input, []string{"admin@example.com"}, TenantOIDCRequirements{})
 		require.ErrorIs(t, err, models.BadParameterError)
 		require.Nil(t, repo.saved)
 	})
@@ -132,8 +152,97 @@ func TestSeedEnsureTenantOIDC(t *testing.T) {
 		repo := &seedTenantOIDCRepository{createErr: models.ConflictError}
 		uc := newSeedOIDCUsecase(tenantId, repo, true)
 
-		err := uc.EnsureTenantOIDC(t.Context(), tenantId, &input, []string{"example.com"})
+		err := uc.EnsureTenantOIDC(t.Context(), tenantId, &input, []string{"example.com"}, TenantOIDCRequirements{})
 		require.ErrorIs(t, err, models.ConflictError)
 		require.ErrorContains(t, err, "already attached to another tenant")
+	})
+
+	t.Run("fails when the result is not usable", func(t *testing.T) {
+		repo := &seedTenantOIDCRepository{}
+		uc := newSeedOIDCUsecase(tenantId, repo, true)
+
+		err := uc.EnsureTenantOIDC(t.Context(), tenantId, &input, nil, TenantOIDCRequirements{Usable: true})
+		require.ErrorIs(t, err, models.BadParameterError)
+		require.ErrorContains(t, err, "no domain attached")
+	})
+
+	t.Run("fails when the admin domain is not attached", func(t *testing.T) {
+		repo := &seedTenantOIDCRepository{}
+		uc := newSeedOIDCUsecase(tenantId, repo, true)
+
+		err := uc.EnsureTenantOIDC(t.Context(), tenantId, &input, []string{"example.com"},
+			TenantOIDCRequirements{Usable: true, AdminEmail: "admin@other.example"})
+		require.ErrorIs(t, err, models.BadParameterError)
+		require.ErrorContains(t, err, "is not attached to the tenant")
+	})
+
+	t.Run("meets requirements", func(t *testing.T) {
+		repo := &seedTenantOIDCRepository{}
+		uc := newSeedOIDCUsecase(tenantId, repo, true)
+
+		err := uc.EnsureTenantOIDC(t.Context(), tenantId, &input, []string{"example.com"},
+			TenantOIDCRequirements{Usable: true, AdminEmail: "admin@example.com"})
+		require.NoError(t, err)
+	})
+}
+
+func TestSeedCheckTenantOIDCRequirements(t *testing.T) {
+	tenantId := uuid.New()
+	enabled := &models.TenantOIDCConfiguration{TenantId: tenantId, SsoEnabled: true}
+	disabled := &models.TenantOIDCConfiguration{TenantId: tenantId}
+	domains := []models.TenantDomain{{TenantId: tenantId, Domain: "example.com"}}
+	usable := TenantOIDCRequirements{Usable: true}
+
+	tests := []struct {
+		name         string
+		repo         *seedTenantOIDCRepository
+		requirements TenantOIDCRequirements
+		wantErr      string
+	}{
+		{name: "no requirements", repo: &seedTenantOIDCRepository{}},
+		{name: "usable", repo: &seedTenantOIDCRepository{stored: enabled, existing: domains}, requirements: usable},
+		{name: "no configuration", repo: &seedTenantOIDCRepository{existing: domains}, requirements: usable, wantErr: "no OIDC configuration"},
+		{name: "SSO disabled", repo: &seedTenantOIDCRepository{stored: disabled, existing: domains}, requirements: usable, wantErr: "SSO is disabled"},
+		{name: "no domain", repo: &seedTenantOIDCRepository{stored: enabled}, requirements: usable, wantErr: "no domain attached"},
+		{
+			name:         "admin domain is normalized",
+			repo:         &seedTenantOIDCRepository{stored: enabled, existing: domains},
+			requirements: TenantOIDCRequirements{Usable: true, AdminEmail: "Admin@EXAMPLE.com"},
+		},
+		{
+			name:         "admin subdomain is not attached",
+			repo:         &seedTenantOIDCRepository{stored: enabled, existing: domains},
+			requirements: TenantOIDCRequirements{Usable: true, AdminEmail: "admin@sub.example.com"},
+			wantErr:      "is not attached to the tenant",
+		},
+		{
+			name:         "invalid admin email",
+			repo:         &seedTenantOIDCRepository{stored: enabled, existing: domains},
+			requirements: TenantOIDCRequirements{AdminEmail: "admin"},
+			wantErr:      "invalid email address",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			uc := newSeedOIDCUsecase(tenantId, tt.repo, true)
+
+			err := uc.CheckTenantOIDCRequirements(t.Context(), tenantId, tt.requirements)
+			if tt.wantErr != "" {
+				require.ErrorIs(t, err, models.BadParameterError)
+				require.ErrorContains(t, err, tt.wantErr)
+				return
+			}
+
+			require.NoError(t, err)
+		})
+	}
+
+	t.Run("read failure is not a bad parameter", func(t *testing.T) {
+		uc := newSeedOIDCUsecase(tenantId, &seedTenantOIDCRepository{getErr: errors.New("boom")}, true)
+
+		err := uc.CheckTenantOIDCRequirements(t.Context(), tenantId, usable)
+		require.Error(t, err)
+		require.NotErrorIs(t, err, models.BadParameterError)
 	})
 }
