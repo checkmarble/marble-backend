@@ -105,6 +105,9 @@ func TestParseTokenProviders(t *testing.T) {
 		{name: "OIDC only", value: "oidc", want: auth.TokenProviders{auth.TokenProviderOidc}},
 		{name: "supports multiple providers", value: "firebase,oidc", want: auth.TokenProviders{auth.TokenProviderFirebase, auth.TokenProviderOidc}},
 		{name: "trims whitespace", value: " firebase, oidc ", want: auth.TokenProviders{auth.TokenProviderFirebase, auth.TokenProviderOidc}},
+		{name: "tenant OIDC only", value: " tenant-oidc ", want: auth.TokenProviders{}},
+		{name: "rejects tenant OIDC combined with Firebase", value: "firebase,tenant-oidc", wantErr: true},
+		{name: "rejects tenant OIDC combined with legacy OIDC", value: "tenant-oidc,oidc", wantErr: true},
 		{name: "rejects unknown provider", value: "firebase,unknown", wantErr: true},
 		{name: "rejects duplicate provider", value: "firebase,firebase", wantErr: true},
 	}

@@ -31,6 +31,24 @@ func configuredAuthProviders() (auth.TokenProviders, error) {
 	return auth.ParseTokenProviders(utils.GetEnv("AUTH_PROVIDER", "firebase"))
 }
 
+// Deployments using instance-wide providers opt into tenant OIDC by setting the secrets key.
+func tenantOIDCRequested(providers auth.TokenProviders) bool {
+	return providers.TenantOnly() || utils.GetEnv(infra.OidcSecretsKeyEnv, "") != ""
+}
+
+// Without the SSO entitlement, OIDC is dropped when Firebase remains to log users in, and
+// refused otherwise.
+func enforceSsoEntitlement(providers auth.TokenProviders, tenantOIDCEnabled, ssoLicensed bool) (auth.TokenProviders, bool, error) {
+	if ssoLicensed || (!providers.Has(auth.TokenProviderOidc) && !tenantOIDCEnabled) {
+		return providers, tenantOIDCEnabled, nil
+	}
+	if !providers.Has(auth.TokenProviderFirebase) {
+		return nil, false, errors.New("cannot use OpenID Connect configuration without the appropriate license entitlement")
+	}
+
+	return providers.Without(auth.TokenProviderOidc), false, nil
+}
+
 func RunServer(config CompiledConfig, mode api.ServerMode) error {
 	appName := fmt.Sprintf("marble-backend %s", config.Version)
 	logger := utils.NewLogger(utils.GetEnv("LOGGING_FORMAT", "text"))
@@ -56,29 +74,7 @@ func RunServer(config CompiledConfig, mode api.ServerMode) error {
 	gcpProjectId = gcpConfig.ProjectId
 
 	if authProviders.Has(auth.TokenProviderFirebase) {
-		firebaseConfig = api.FirebaseConfig{
-			ProjectId:    utils.GetEnv("FIREBASE_PROJECT_ID", ""),
-			EmulatorHost: utils.GetEnv("FIREBASE_AUTH_EMULATOR_HOST", ""),
-			ApiKey:       utils.GetRequiredEnv[string]("FIREBASE_API_KEY"),
-			AuthDomain:   utils.GetEnv("FIREBASE_AUTH_DOMAIN", ""),
-		}
-		if firebaseConfig.ProjectId == "" {
-			logger.Info("FIREBASE_PROJECT_ID was not provided, falling back to Google Cloud project", "project", gcpProjectId)
-
-			firebaseConfig.ProjectId = gcpProjectId
-		}
-
-		if !firebaseConfig.IsEmulator() {
-			if firebaseConfig.AuthDomain == "" {
-				firebaseConfig.AuthDomain = fmt.Sprintf("%s.firebaseapp.com", firebaseConfig.ProjectId)
-				logger.Warn(fmt.Sprintf("no FIREBASE_AUTH_DOMAIN specified, defaulting to %s", firebaseConfig.AuthDomain))
-			}
-		} else {
-			// The auth domain, when using the emulator, is always the emulator host itself
-			firebaseConfig.AuthDomain = firebaseConfig.EmulatorHost
-		}
-
-		logger.Info("firebase project configured", "project", firebaseConfig.ProjectId)
+		firebaseConfig = firebaseConfigFromEnv(logger, gcpProjectId)
 	}
 
 	// This is where we read the environment variables and set up the configuration for the application.
@@ -129,7 +125,7 @@ func RunServer(config CompiledConfig, mode api.ServerMode) error {
 		// Don't fail if the config is missing as some environment use the same URL
 		apiConfig.MarbleApiInternalUrl = apiConfig.MarbleApiUrl
 	}
-	tenantOIDCEnabled := utils.GetEnv(infra.OidcSecretsKeyEnv, "") != ""
+	tenantOIDCEnabled := tenantOIDCRequested(authProviders)
 	if tenantOIDCEnabled {
 		keeper, err := infra.InitializeOidcSecretsKeeper(ctx)
 		if err != nil {
@@ -139,28 +135,9 @@ func RunServer(config CompiledConfig, mode api.ServerMode) error {
 		oidcSecretsKeeper = keeper
 	}
 
-	pgConfig := infra.PgConfig{
-		CloudSqlConnectionName: utils.GetEnv("CLOUDSQL_CONNECTION_NAME", ""),
-		ConnectionString:       utils.GetEnv("PG_CONNECTION_STRING", ""),
-		Database:               utils.GetEnv("PG_DATABASE", "marble"),
-		Hostname:               utils.GetEnv("PG_HOSTNAME", ""),
-		Password:               utils.GetEnv("PG_PASSWORD", ""),
-		Port:                   utils.GetEnv("PG_PORT", "5432"),
-		User:                   utils.GetEnv("PG_USER", ""),
-		MaxPoolConnections:     utils.GetEnv("PG_MAX_POOL_SIZE", infra.DEFAULT_MAX_CONNECTIONS),
-		ClientDbConfigFile:     utils.GetEnv("CLIENT_DB_CONFIG_FILE", ""),
-		SslMode:                utils.GetEnv("PG_SSL_MODE", "prefer"),
-		ImpersonateRole:        utils.GetEnv("PG_IMPERSONATE_ROLE", ""),
-	}
-	if pgConfig.ConnectionString != "" {
-		if u, err := url.Parse(pgConfig.ConnectionString); err != nil || !u.IsAbs() {
-			switch err {
-			case nil:
-				return errors.New("invalid database connection string")
-			default:
-				return errors.Wrap(err, "invalid database connection string")
-			}
-		}
+	pgConfig, err := pgConfigFromEnv()
+	if err != nil {
+		return err
 	}
 
 	openSanctionsConfig := infra.InitializeScreening(
@@ -194,10 +171,7 @@ func RunServer(config CompiledConfig, mode api.ServerMode) error {
 		CreateOrgName:          utils.GetEnv("CREATE_ORG_NAME", ""),
 		CreateOrgAdminEmail:    utils.GetEnv("CREATE_ORG_ADMIN_EMAIL", ""),
 	}
-	licenseConfig := models.LicenseConfiguration{
-		LicenseKey:             utils.GetEnv("LICENSE_KEY", ""),
-		KillIfReadLicenseError: utils.GetEnv("KILL_IF_READ_LICENSE_ERROR", false),
-	}
+	licenseConfig := licenseConfigFromEnv()
 	aiPromptsServingDir := utils.GetEnv("AI_PROMPTS_SERVING_DIR", "")
 	bigQueryConfig := infra.BigQueryConfig{
 		ProjectID:      utils.GetEnv("BIGQUERY_PROJECT_ID", gcpConfig.ProjectId),
@@ -384,15 +358,20 @@ func RunServer(config CompiledConfig, mode api.ServerMode) error {
 
 	LoadFeatureFlags(ctx, repositories)
 
-	if (apiConfig.TokenProviders.Has(auth.TokenProviderOidc) || tenantOIDCEnabled) && !license.Sso {
-		if !apiConfig.TokenProviders.Has(auth.TokenProviderFirebase) {
-			logger.Error("OpenID Connect provider cannot be started because the SSO license entitlement is missing")
-			return errors.New("cannot use OpenID Connect configuration without the appropriate license entitlement")
-		}
-
-		apiConfig.TokenProviders = apiConfig.TokenProviders.Without(auth.TokenProviderOidc)
-		tenantOIDCEnabled = false
+	entitledProviders, entitledTenantOIDC, err := enforceSsoEntitlement(apiConfig.TokenProviders, tenantOIDCEnabled, license.Sso)
+	if err != nil {
+		logger.Error("OpenID Connect provider cannot be started because the SSO license entitlement is missing")
+		return err
+	}
+	if len(entitledProviders) != len(apiConfig.TokenProviders) || entitledTenantOIDC != tenantOIDCEnabled {
 		logger.Warn("OpenID Connect provider disabled because the SSO license entitlement is missing")
+	}
+
+	apiConfig.TokenProviders = entitledProviders
+	tenantOIDCEnabled = entitledTenantOIDC
+
+	if apiConfig.TokenProviders.TenantOnly() && seedOrgConfig.CreateGlobalAdminEmail != "" {
+		logger.Warn("CREATE_GLOBAL_ADMIN_EMAIL is set, but Marble admins cannot log in when only tenant OIDC authentication is enabled")
 	}
 
 	if apiConfig.TokenProviders.Has(auth.TokenProviderOidc) {
@@ -471,7 +450,7 @@ func RunServer(config CompiledConfig, mode api.ServerMode) error {
 		}
 	}
 	if seedOrgConfig.CreateOrgName != "" {
-		if err := seedUsecase.CreateOrgAndUser(seedCtx, models.InitOrgInput{
+		if _, err := seedUsecase.CreateOrgAndUser(seedCtx, models.InitOrgInput{
 			OrgName:    seedOrgConfig.CreateOrgName,
 			AdminEmail: seedOrgConfig.CreateOrgAdminEmail,
 		}); err != nil {

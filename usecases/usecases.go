@@ -427,14 +427,18 @@ func (usecases *Usecases) NewHealthUsecase() HealthUsecase {
 
 func (usecases *Usecases) NewSeedUseCase() SeedUseCase {
 	return SeedUseCase{
-		transactionFactory:     usecases.NewTransactionFactory(),
-		executorFactory:        usecases.NewExecutorFactory(),
-		userRepository:         usecases.Repositories.MarbleDbRepository,
-		grantRepository:        usecases.Repositories.MarbleDbRepository,
-		organizationCreator:    usecases.NewOrganizationCreator(),
-		organizationRepository: usecases.Repositories.MarbleDbRepository,
-		customListRepository:   usecases.Repositories.CustomListRepository,
-		firebaseAdmin:          usecases.firebaseAdmin,
+		transactionFactory:      usecases.NewTransactionFactory(),
+		executorFactory:         usecases.NewExecutorFactory(),
+		userRepository:          usecases.Repositories.MarbleDbRepository,
+		grantRepository:         usecases.Repositories.MarbleDbRepository,
+		organizationCreator:     usecases.NewOrganizationCreator(),
+		organizationRepository:  usecases.Repositories.MarbleDbRepository,
+		customListRepository:    usecases.Repositories.CustomListRepository,
+		tenantRepository:        usecases.Repositories.MarbleDbRepository,
+		tenantOIDCRepository:    usecases.Repositories.MarbleDbRepository,
+		firebaseAdmin:           usecases.firebaseAdmin,
+		ssoEnabled:              usecases.license.Sso,
+		allowInsecureTenantOIDC: usecases.allowInsecureTenantOIDC,
 	}
 }
 

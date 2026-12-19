@@ -8,7 +8,6 @@ import (
 	"maps"
 	"math"
 	"net/http"
-	"net/url"
 	"os"
 	"os/signal"
 	"reflect"
@@ -55,34 +54,12 @@ func RunTaskQueue(apiVersion string, only, onlyArgs string) error {
 	if err != nil {
 		return err
 	}
-	pgConfig := infra.PgConfig{
-		CloudSqlConnectionName: utils.GetEnv("CLOUDSQL_CONNECTION_NAME", ""),
-		ConnectionString:       utils.GetEnv("PG_CONNECTION_STRING", ""),
-		Database:               utils.GetEnv("PG_DATABASE", "marble"),
-		Hostname:               utils.GetEnv("PG_HOSTNAME", ""),
-		Password:               utils.GetEnv("PG_PASSWORD", ""),
-		Port:                   utils.GetEnv("PG_PORT", "5432"),
-		User:                   utils.GetEnv("PG_USER", ""),
-		MaxPoolConnections:     utils.GetEnv("PG_MAX_POOL_SIZE", infra.DEFAULT_MAX_CONNECTIONS),
-		ClientDbConfigFile:     utils.GetEnv("CLIENT_DB_CONFIG_FILE", ""),
-		SslMode:                utils.GetEnv("PG_SSL_MODE", "prefer"),
-		ImpersonateRole:        utils.GetEnv("PG_IMPERSONATE_ROLE", ""),
-	}
-	if pgConfig.ConnectionString != "" {
-		if u, err := url.Parse(pgConfig.ConnectionString); err != nil || !u.IsAbs() {
-			switch err {
-			case nil:
-				return errors.New("invalid database connection string")
-			default:
-				return errors.Wrap(err, "invalid database connection string")
-			}
-		}
+	pgConfig, err := pgConfigFromEnv()
+	if err != nil {
+		return err
 	}
 
-	licenseConfig := models.LicenseConfiguration{
-		LicenseKey:             utils.GetEnv("LICENSE_KEY", ""),
-		KillIfReadLicenseError: utils.GetEnv("KILL_IF_READ_LICENSE_ERROR", false),
-	}
+	licenseConfig := licenseConfigFromEnv()
 
 	workerConfig := WorkerConfig{
 		deltaSearchRates:             deltaSearchRates,

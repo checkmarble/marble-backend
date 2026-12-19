@@ -25,6 +25,13 @@ var compiledConfig = cmd.CompiledConfig{
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "bootstrap" {
+		if err := cmd.RunBootstrap(compiledConfig, os.Args[2:]); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+
 	shouldRunMigrations := flag.Bool("migrations", false, "Run migrations")
 	migrateDownTo := flag.Int64("down-to", -1, "Migrate down to a specific version (expects an integer version number)")
 	shouldRunServer := flag.Bool("server", false, "Run server")
