@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/mail"
+	"time"
 
 	"github.com/checkmarble/marble-backend/models"
 	"github.com/checkmarble/marble-backend/pure_utils"
@@ -19,14 +20,18 @@ import (
 )
 
 type SeedUseCase struct {
-	transactionFactory     executor_factory.TransactionFactory
-	executorFactory        executor_factory.ExecutorFactory
-	userRepository         repositories.UserRepository
-	grantRepository        repositories.GrantRepository
-	organizationCreator    organization.OrganizationCreator
-	organizationRepository repositories.OrganizationRepository
-	customListRepository   repositories.CustomListRepository
-	firebaseAdmin          idp.Adminer
+	transactionFactory      executor_factory.TransactionFactory
+	executorFactory         executor_factory.ExecutorFactory
+	userRepository          repositories.UserRepository
+	grantRepository         repositories.GrantRepository
+	organizationCreator     organization.OrganizationCreator
+	organizationRepository  repositories.OrganizationRepository
+	customListRepository    repositories.CustomListRepository
+	tenantRepository        repositories.TenantRepository
+	tenantOIDCRepository    repositories.TenantOIDCRepository
+	firebaseAdmin           idp.Adminer
+	ssoEnabled              bool
+	allowInsecureTenantOIDC bool
 }
 
 func (usecase *SeedUseCase) SeedMarbleAdmins(ctx context.Context, firstMarbleAdminEmail string) error {
@@ -88,14 +93,14 @@ func (usecase *SeedUseCase) createFirebaseUser(ctx context.Context, email string
 
 // This method is supposed to be used as a script when starting the server, not from the API
 // Hence it does not enforce any authorization, since there is also no user credentials context
-func (usecase *SeedUseCase) CreateOrgAndUser(ctx context.Context, input models.InitOrgInput) error {
+func (usecase *SeedUseCase) CreateOrgAndUser(ctx context.Context, input models.InitOrgInput) (models.Organization, error) {
 	if input.OrgName == "" {
-		return errors.New("Cannot create organization or org admin with empty name in CreateOrgAndUser")
+		return models.Organization{}, errors.New("Cannot create organization or org admin with empty name in CreateOrgAndUser")
 	}
 	if input.AdminEmail != "" {
 		_, err := mail.ParseAddress(input.AdminEmail)
 		if err != nil {
-			return errors.New(fmt.Sprintf("Invalid email address %s in CreateOrgAndUser", input.AdminEmail))
+			return models.Organization{}, errors.New(fmt.Sprintf("Invalid email address %s in CreateOrgAndUser", input.AdminEmail))
 		}
 	}
 	logger := utils.LoggerFromContext(ctx)
@@ -104,7 +109,7 @@ func (usecase *SeedUseCase) CreateOrgAndUser(ctx context.Context, input models.I
 	var targetOrg models.Organization
 	allOrgs, err := usecase.organizationRepository.AllOrganizations(ctx, exec)
 	if err != nil {
-		return err
+		return models.Organization{}, err
 	}
 	for _, org := range allOrgs {
 		if org.Name == input.OrgName {
@@ -122,7 +127,7 @@ func (usecase *SeedUseCase) CreateOrgAndUser(ctx context.Context, input models.I
 			Name: input.OrgName,
 		})
 		if err != nil && !repositories.IsUniqueViolationError(err) {
-			return err
+			return models.Organization{}, err
 		}
 		logger.InfoContext(
 			ctx,
@@ -144,21 +149,21 @@ func (usecase *SeedUseCase) CreateOrgAndUser(ctx context.Context, input models.I
 		})
 		userAlreadyExists := repositories.IsUniqueViolationError(err)
 		if err != nil && !userAlreadyExists {
-			return err
+			return models.Organization{}, err
 		}
 		if userAlreadyExists {
 			user, findErr := usecase.userRepository.UserByEmail(ctx, exec, input.AdminEmail)
 			if findErr != nil {
-				return findErr
+				return models.Organization{}, findErr
 			}
 			if user.OrganizationId != targetOrg.Id {
-				return errors.Wrap(models.ConflictError,
+				return models.Organization{}, errors.Wrap(models.ConflictError,
 					"admin user already belongs to another organization")
 			}
 			userID = string(user.UserId)
 		}
 		if err := usecase.grantRepository.EnsureTenantAdminForOrganization(ctx, exec, userID, targetOrg.Id); err != nil {
-			return errors.Wrap(err, "could not create tenant admin grant")
+			return models.Organization{}, errors.Wrap(err, "could not create tenant admin grant")
 		}
 
 		if userAlreadyExists {
@@ -181,9 +186,107 @@ func (usecase *SeedUseCase) CreateOrgAndUser(ctx context.Context, input models.I
 		}
 
 		if err := usecase.createFirebaseUser(ctx, input.AdminEmail); err != nil {
-			return err
+			return models.Organization{}, err
 		}
 	}
 
-	return nil
+	return targetOrg, nil
+}
+
+// ValidateTenantOIDC checks everything EnsureTenantOIDC can check without the database, so callers
+// can reject bad input before creating anything. A nil input only validates the domains.
+func (usecase *SeedUseCase) ValidateTenantOIDC(input *TenantOIDCConfigurationInput, domains []string) ([]string, error) {
+	if !usecase.ssoEnabled {
+		return nil, errors.Wrap(models.ForbiddenError, "SSO is not enabled by the deployment license")
+	}
+
+	if input != nil {
+		if input.ClientSecret == nil {
+			return nil, errors.Wrap(models.BadParameterError, "OIDC client secret is required")
+		}
+		if err := validateTenantOIDCConfiguration(*input, usecase.allowInsecureTenantOIDC); err != nil {
+			return nil, err
+		}
+	}
+
+	normalizedDomains := make([]string, 0, len(domains))
+
+	for _, domain := range domains {
+		normalized, err := normalizeTenantDomain(domain)
+		if err != nil {
+			return nil, errors.Wrapf(err, "invalid domain %s", domain)
+		}
+
+		normalizedDomains = append(normalizedDomains, normalized)
+	}
+
+	return normalizedDomains, nil
+}
+
+// EnsureTenantOIDC declaratively applies an OIDC configuration and its domains to a tenant. Like
+// the other seeding methods, it is meant to run outside of the API and does not check credentials.
+// A non-nil input replaces the whole configuration, while a nil input keeps the stored one. Domains
+// already attached to the tenant are kept, so running it again is a no-op.
+func (usecase *SeedUseCase) EnsureTenantOIDC(ctx context.Context, tenantId uuid.UUID, input *TenantOIDCConfigurationInput, domains []string) error {
+	normalizedDomains, err := usecase.ValidateTenantOIDC(input, domains)
+	if err != nil {
+		return err
+	}
+
+	logger := utils.LoggerFromContext(ctx)
+
+	return usecase.transactionFactory.Transaction(ctx, func(tx repositories.Transaction) error {
+		if err := usecase.tenantRepository.LockAndValidateUpdate(ctx, tx, tenantId); err != nil {
+			return err
+		}
+
+		if input != nil {
+			config := buildTenantOIDCConfiguration(tenantId, *input, *input.ClientSecret)
+
+			if err := usecase.tenantOIDCRepository.UpsertTenantOIDCConfiguration(ctx, tx, config); err != nil {
+				return errors.Wrap(err, "could not save tenant OIDC configuration")
+			}
+
+			logger.InfoContext(ctx, fmt.Sprintf("Saved OIDC configuration for tenant %s with issuer %s", tenantId, config.Issuer))
+		}
+
+		existingDomains, err := usecase.tenantOIDCRepository.ListTenantDomains(ctx, tx, tenantId)
+		if err != nil {
+			return err
+		}
+
+		knownDomains := make(map[string]struct{}, len(existingDomains))
+
+		for _, domain := range existingDomains {
+			knownDomains[domain.Domain] = struct{}{}
+		}
+
+		now := time.Now()
+
+		for _, domain := range normalizedDomains {
+			if _, ok := knownDomains[domain]; ok {
+				continue
+			}
+
+			err := usecase.tenantOIDCRepository.CreateTenantDomain(ctx, tx, models.TenantDomain{
+				Id:         pure_utils.NewId(),
+				TenantId:   tenantId,
+				Domain:     domain,
+				VerifiedAt: now,
+				CreatedAt:  now,
+			})
+			if err != nil {
+				if errors.Is(err, models.ConflictError) {
+					return errors.Wrapf(err, "domain %s is already attached to another tenant", domain)
+				}
+				return err
+			}
+
+			knownDomains[domain] = struct{}{}
+
+			logger.InfoContext(ctx, fmt.Sprintf("Attached domain %s to tenant %s", domain, tenantId))
+		}
+
+		return nil
+	})
 }
