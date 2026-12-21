@@ -37,24 +37,7 @@ func (repo *MarbleDbRepository) ListOrganizationCases(
 		orderCondition = fmt.Sprintf("c.%[1]s %[2]s, c.id %[2]s", pagination.Sorting, pagination.Order)
 	}
 
-	query := NewQueryBuilder().
-		Select(columnsNames("c", dbmodels.SelectCaseColumn)...).
-		Column(
-			fmt.Sprintf(
-				"(SELECT array_agg(row(%s) ORDER BY cc.created_at) AS contributors FROM %s AS cc WHERE cc.case_id=c.id)",
-				strings.Join(columnsNames("cc", dbmodels.SelectCaseContributorColumn), ","),
-				dbmodels.TABLE_CASE_CONTRIBUTORS,
-			),
-		).
-		Column(
-			fmt.Sprintf(
-				"(SELECT array_agg(row(%s) ORDER BY ct.created_at) AS tags FROM %s AS ct WHERE ct.case_id=c.id AND ct.deleted_at IS NULL)",
-				strings.Join(columnsNames("ct", dbmodels.SelectCaseTagColumn), ","),
-				dbmodels.TABLE_CASE_TAGS,
-			),
-		).
-		Column(fmt.Sprintf("(SELECT count(distinct d.id) FROM %s AS d WHERE d.case_id = c.id AND d.org_id=c.org_id) AS decisions_count", dbmodels.TABLE_DECISIONS)).
-		From(dbmodels.TABLE_CASES + " AS c").
+	query := selectCasesWithJoinedFields().
 		OrderBy(orderCondition).
 		Limit(uint64(pagination.Limit))
 
@@ -214,12 +197,10 @@ func buildQualificationFilter(qualification []models.CaseQualification) squirrel
 	return conditions
 }
 
-func (repo *MarbleDbRepository) GetCaseById(ctx context.Context, exec Executor, caseId string) (models.Case, error) {
-	if err := validateMarbleDbExecutor(exec); err != nil {
-		return models.Case{}, err
-	}
-
-	query := NewQueryBuilder().
+// selectCasesWithJoinedFields selects the cases as "c", with the columns that
+// dbmodels.DBCaseWithContributorsAndTags reads, in its order.
+func selectCasesWithJoinedFields() squirrel.SelectBuilder {
+	return NewQueryBuilder().
 		Select(columnsNames("c", dbmodels.SelectCaseColumn)...).
 		Column(
 			fmt.Sprintf(
@@ -236,7 +217,24 @@ func (repo *MarbleDbRepository) GetCaseById(ctx context.Context, exec Executor, 
 			),
 		).
 		Column(fmt.Sprintf("(SELECT count(distinct d.id) FROM %s AS d WHERE d.case_id = c.id AND d.org_id=c.org_id) AS decisions_count", dbmodels.TABLE_DECISIONS)).
-		From(dbmodels.TABLE_CASES + " AS c").
+		Column(fmt.Sprintf(
+			`(SELECT CASE
+				WHEN bool_or(sd.status IN ('%[2]s', '%[3]s')) THEN '%[5]s'
+				WHEN bool_or(sd.status = '%[4]s') THEN '%[6]s'
+			END FROM %[1]s AS sd WHERE sd.case_id = c.id) AS sar_status`,
+			dbmodels.TABLE_SAR_DECLARATIONS,
+			models.SarStatusPending, models.SarStatusInReview, models.SarStatusFiled,
+			models.CaseSarStatusPending, models.CaseSarStatusFiled,
+		)).
+		From(dbmodels.TABLE_CASES + " AS c")
+}
+
+func (repo *MarbleDbRepository) GetCaseById(ctx context.Context, exec Executor, caseId string) (models.Case, error) {
+	if err := validateMarbleDbExecutor(exec); err != nil {
+		return models.Case{}, err
+	}
+
+	query := selectCasesWithJoinedFields().
 		Where(squirrel.Eq{"c.id": caseId})
 
 	return SqlToModel(

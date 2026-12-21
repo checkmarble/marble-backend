@@ -60,7 +60,18 @@ type Case struct {
 	Type                 CaseType
 	ReviewLevel          *string
 	DueAt                *time.Time
+	// SarStatus is set only by the queries that list or get cases.
+	SarStatus *CaseSarStatus
 }
+
+// CaseSarStatus sums up the SARs of a case: pending while one is current
+// (pending or in review), else filed once one was filed.
+type CaseSarStatus string
+
+const (
+	CaseSarStatusPending CaseSarStatus = "pending"
+	CaseSarStatusFiled   CaseSarStatus = "filed"
+)
 
 type CaseReferents struct {
 	Id       string
