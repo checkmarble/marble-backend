@@ -7,7 +7,6 @@ CREATE TABLE sar_declarations (
     document jsonb NOT NULL,
     version integer NOT NULL DEFAULT 1,
     analysis text NOT NULL DEFAULT '',
-    extra_info text NOT NULL DEFAULT '',
     created_by uuid REFERENCES users(id) ON DELETE SET NULL,
     created_at timestamp with time zone NOT NULL DEFAULT now(),
     updated_at timestamp with time zone NOT NULL DEFAULT now()

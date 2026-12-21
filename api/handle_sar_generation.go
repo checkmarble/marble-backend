@@ -330,21 +330,6 @@ func handleDownloadSarExport(uc usecases.Usecases) gin.HandlerFunc {
 	}
 }
 
-func handleUpdateSarAnalysis(uc usecases.Usecases) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		id, ok := sarUuidParam(c, "id")
-		if !ok {
-			return
-		}
-		var in dto.SarUpdateAnalysisInput
-		if !sarBindJSON(c, &in) {
-			return
-		}
-		st, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().UpdateAnalysis(c.Request.Context(), id, in.Version, in.Analysis, in.ExtraInfo)
-		sarState(c, http.StatusOK, st, err)
-	}
-}
-
 func handleListSarCandidates(uc usecases.Usecases) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		id, ok := sarUuidParam(c, "id")

@@ -28,7 +28,7 @@ type SarDeclarationRepository interface {
 	ListSarDeclarationsByCase(ctx context.Context, exec repositories.Executor, caseId uuid.UUID) ([]models.SarDeclaration, error)
 	// UpdateSarDeclarationDocument returns the new version, or models.ErrSarVersionConflict.
 	UpdateSarDeclarationDocument(ctx context.Context, exec repositories.Executor, id uuid.UUID,
-		expectedVersion int, document []byte, analysis, extraInfo string) (int, error)
+		expectedVersion int, document []byte, analysis string) (int, error)
 	GetSarOrgFormatSettings(ctx context.Context, exec repositories.Executor, orgId uuid.UUID,
 		family string) (*models.SarOrgFormatSettings, error)
 	UpsertSarOrgFormatSettings(ctx context.Context, exec repositories.Executor, s models.SarOrgFormatSettings) error
@@ -379,10 +379,9 @@ func (uc *Usecase) ListDeclarations(ctx context.Context, caseId uuid.UUID) ([]mo
 // document (its values) and the analysis and extra info columns. Format is
 // read only.
 type declarationEdit struct {
-	Format    core.Format
-	Doc       *core.Document
-	Analysis  string
-	ExtraInfo string
+	Format   core.Format
+	Doc      *core.Document
+	Analysis string
 }
 
 // editDeclaration loads the declaration, checks access, locks the row and
@@ -422,7 +421,7 @@ func (uc *Usecase) editDeclaration(ctx context.Context, id uuid.UUID, version in
 		if err != nil {
 			return errors.Wrap(err, "cannot encode declaration document")
 		}
-		e := declarationEdit{Format: format, Doc: doc, Analysis: d.Analysis, ExtraInfo: d.ExtraInfo}
+		e := declarationEdit{Format: format, Doc: doc, Analysis: d.Analysis}
 		if err := fn(&e); err != nil {
 			return err
 		}
@@ -430,14 +429,14 @@ func (uc *Usecase) editDeclaration(ctx context.Context, id uuid.UUID, version in
 		if err != nil {
 			return errors.Wrap(err, "cannot encode declaration document")
 		}
-		if !bytes.Equal(raw, before) || e.Analysis != d.Analysis || e.ExtraInfo != d.ExtraInfo {
+		if !bytes.Equal(raw, before) || e.Analysis != d.Analysis {
 			// Something changed (otherwise no write and no version bump: a bump
 			// would make a colleague's next write fail with a version conflict).
-			newVersion, err := uc.repository.UpdateSarDeclarationDocument(ctx, tx, id, version, raw, e.Analysis, e.ExtraInfo)
+			newVersion, err := uc.repository.UpdateSarDeclarationDocument(ctx, tx, id, version, raw, e.Analysis)
 			if err != nil {
 				return err
 			}
-			d.Document, d.Analysis, d.ExtraInfo, d.Version = raw, e.Analysis, e.ExtraInfo, newVersion
+			d.Document, d.Analysis, d.Version = raw, e.Analysis, newVersion
 		}
 		// Read back in the transaction: once committed, the call succeeds.
 		state, err = uc.buildState(ctx, tx, d)
@@ -609,35 +608,6 @@ func (uc *Usecase) RemoveItem(ctx context.Context, id uuid.UUID, version int, it
 func (uc *Usecase) MarkReviewed(ctx context.Context, id uuid.UUID, version int, paths []core.Path) (core.DeclarationState, error) {
 	return uc.editDeclaration(ctx, id, version, func(e *declarationEdit) error {
 		if issues := core.MarkReviewed(e.Format.Spec(), e.Doc, paths); len(issues) > 0 {
-			return issuesToError(issues)
-		}
-		return nil
-	})
-}
-
-// UpdateAnalysis stores the analyst's analysis and extra info and writes the
-// `analyse` field (OriginManual, OverwriteAll).
-func (uc *Usecase) UpdateAnalysis(ctx context.Context, id uuid.UUID, version int,
-	analysis, extraInfo string,
-) (core.DeclarationState, error) {
-	return uc.editDeclaration(ctx, id, version, func(e *declarationEdit) error {
-		e.Analysis, e.ExtraInfo = analysis, extraInfo
-		path, err := analystLeaf(e.Format.Spec())
-		if err != nil {
-			return err
-		}
-		if path == "" {
-			return nil // the format has no analyst field: texts only
-		}
-		// An empty analysis clears the field (overwrite with an empty value).
-		res := core.ApplyFills(e.Format.Spec(), e.Doc, []core.Fill{{
-			Path: path, Value: analysis, Origin: core.OriginManual,
-		}}, core.ApplyOptions{Overwrite: core.OverwriteAll})
-		var issues []core.Issue
-		for _, r := range res.Rejected {
-			issues = append(issues, r.Issue)
-		}
-		if len(issues) > 0 {
 			return issuesToError(issues)
 		}
 		return nil

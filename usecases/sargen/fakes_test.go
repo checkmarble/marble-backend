@@ -15,8 +15,33 @@ import (
 	"github.com/checkmarble/marble-backend/mocks"
 	"github.com/checkmarble/marble-backend/models"
 	"github.com/checkmarble/marble-backend/repositories"
+	"github.com/checkmarble/marble-backend/usecases/sargen/core"
 	"github.com/checkmarble/marble-backend/utils"
 )
+
+// writeAnalysis stands in for the analyst writing the analysis, which has no
+// route of its own here: it stores the text and writes it in the format's
+// analyst field as a manual value, under the same version check as any edit.
+func writeAnalysis(ctx context.Context, uc *Usecase, id uuid.UUID, version int, analysis string) (core.DeclarationState, error) {
+	return uc.editDeclaration(ctx, id, version, func(e *declarationEdit) error {
+		e.Analysis = analysis
+		path, err := analystLeaf(e.Format.Spec())
+		if err != nil || path == "" {
+			return err
+		}
+		res := core.ApplyFills(e.Format.Spec(), e.Doc, []core.Fill{{
+			Path: path, Value: analysis, Origin: core.OriginManual,
+		}}, core.ApplyOptions{Overwrite: core.OverwriteAll})
+		issues := make([]core.Issue, 0, len(res.Rejected))
+		for _, r := range res.Rejected {
+			issues = append(issues, r.Issue)
+		}
+		if len(issues) > 0 {
+			return issuesToError(issues)
+		}
+		return nil
+	})
+}
 
 // fakes groups the in-memory collaborators of a test usecase.
 type fakes struct {
@@ -250,7 +275,7 @@ func (r *fakeRepo) ListSarDeclarationsByCase(_ context.Context, _ repositories.E
 }
 
 func (r *fakeRepo) UpdateSarDeclarationDocument(_ context.Context, _ repositories.Executor, id uuid.UUID,
-	expectedVersion int, document []byte, analysis, extraInfo string,
+	expectedVersion int, document []byte, analysis string,
 ) (int, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -258,7 +283,7 @@ func (r *fakeRepo) UpdateSarDeclarationDocument(_ context.Context, _ repositorie
 	if !ok || d.Version != expectedVersion {
 		return 0, models.ErrSarVersionConflict
 	}
-	d.Document, d.Analysis, d.ExtraInfo = document, analysis, extraInfo
+	d.Document, d.Analysis = document, analysis
 	d.Version++
 	d.UpdatedAt = time.Now()
 	r.Declarations[id] = d

@@ -654,25 +654,6 @@ func TestMarkReviewed_NoChangeKeepsVersion(t *testing.T) {
 	require.Equal(t, v+1, got.Declaration.Version, "a value already reviewed changes nothing")
 }
 
-func TestUpdateAnalysis_SameTextsKeepVersion(t *testing.T) {
-	uc, f := newTestUsecase(t)
-	st := createFresh(t, uc, f)
-	id, v := st.Declaration.Id, st.Declaration.Version
-
-	got, err := uc.UpdateAnalysis(f.Ctx, id, v, "Analyse du dossier.", "Infos.")
-	require.NoError(t, err)
-	require.Equal(t, v+1, got.Declaration.Version)
-
-	got, err = uc.UpdateAnalysis(f.Ctx, id, v+1, "Analyse du dossier.", "Infos.")
-	require.NoError(t, err)
-	require.Equal(t, v+1, got.Declaration.Version, "the same texts change nothing")
-
-	got, err = uc.UpdateAnalysis(f.Ctx, id, v+1, "Analyse du dossier.", "Autres infos.")
-	require.NoError(t, err)
-	require.Equal(t, v+2, got.Declaration.Version, "a change of the extra info alone is saved")
-	require.Equal(t, "Autres infos.", f.Repo.Declarations[id].ExtraInfo)
-}
-
 func TestExport_BlobDeletedEvenWhenTheRequestIsCancelled(t *testing.T) {
 	uc, f := newTestUsecase(t)
 	d := seedValidDeclaration(t, uc, f)

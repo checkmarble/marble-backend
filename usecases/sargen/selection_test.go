@@ -244,30 +244,6 @@ func TestUpdateSelection_RemoveObject(t *testing.T) {
 	assert.Equal(t, 3, st.Declaration.Version)
 }
 
-// ---- UpdateAnalysis ----
-
-func TestUpdateAnalysis_WritesAnalyseField(t *testing.T) {
-	uc, f, declId := selSetup(t)
-
-	st, err := uc.UpdateAnalysis(f.Ctx, declId, 1, "Analyse du soupçon.", "Informations complémentaires.")
-	require.NoError(t, err)
-
-	assert.Equal(t, 2, st.Declaration.Version)
-	assert.Equal(t, "Analyse du soupçon.", st.Declaration.Analysis)
-	assert.Equal(t, "Informations complémentaires.", st.Declaration.ExtraInfo)
-
-	stored := f.Repo.Declarations[declId]
-	assert.Equal(t, "Analyse du soupçon.", stored.Analysis)
-	assert.Equal(t, "Informations complémentaires.", stored.ExtraInfo)
-	assert.Equal(t, 2, stored.Version)
-
-	require.NotNil(t, st.Doc)
-	v, ok := st.Doc.Values[core.Path("analyse")]
-	require.True(t, ok, "the analyse field must be written in the document")
-	assert.Equal(t, "Analyse du soupçon.", v.Value)
-	assert.Equal(t, core.OriginManual, v.Origin)
-}
-
 // ---- security (negative) ----
 
 func TestUpdateSelection_NegativeLinkCases(t *testing.T) {
@@ -358,18 +334,6 @@ func TestUpdateSelection_DedupesAddAndRejectsAddRemoveOfSameRef(t *testing.T) {
 	require.Error(t, err)
 	assert.ErrorIs(t, err, models.BadParameterError)
 	assert.Equal(t, 2, f.Repo.Declarations[declId].Version)
-}
-
-func TestUpdateAnalysis_EmptyClearsField(t *testing.T) {
-	uc, f, declId := selSetup(t)
-	_, err := uc.UpdateAnalysis(f.Ctx, declId, 1, "Texte", "")
-	require.NoError(t, err)
-
-	st, err := uc.UpdateAnalysis(f.Ctx, declId, 2, "", "")
-	require.NoError(t, err)
-	v := st.Doc.Values[core.Path("analyse")]
-	assert.Equal(t, "", v.Value)
-	assert.Equal(t, "", st.Declaration.Analysis)
 }
 
 func TestAnalystLeaf(t *testing.T) {

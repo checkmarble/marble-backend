@@ -39,23 +39,6 @@ func TestUpdateFields_RefusalExposesStructuredIssues(t *testing.T) {
 	assert.NotEmpty(t, issues[0].Message)
 }
 
-// The analysis write is refused the same way (max_length of the analysis).
-func TestUpdateAnalysis_RefusalExposesStructuredIssues(t *testing.T) {
-	uc, f := newTestUsecase(t)
-	st := createFresh(t, uc, f)
-
-	_, err := uc.UpdateAnalysis(f.Ctx, st.Declaration.Id, st.Declaration.Version,
-		strings.Repeat("a", 23001), "")
-	require.ErrorIs(t, err, models.BadParameterError)
-	assertCleanRefusal(t, err)
-
-	var carrier issuesCarrier
-	require.True(t, errors.As(err, &carrier), "the refusal must expose its issues, got %v", err)
-	issues := carrier.SarIssues()
-	require.NotEmpty(t, issues)
-	assert.Equal(t, core.Path("analyse"), issues[0].Path)
-}
-
 // assertCleanRefusal: the message of the refusal (what presentSarError writes,
 // whatever the transaction wrapped around it) has no transaction wrapper and no
 // sentinel suffix, it is what the analyst reads.

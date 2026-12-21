@@ -142,7 +142,6 @@ type SarDeclarationDto struct {
 	FormatStatus string         `json:"format_status"`
 	Version      int            `json:"version"`
 	Analysis     string         `json:"analysis"`
-	ExtraInfo    string         `json:"extra_info"`
 	ExportsCount int            `json:"exports_count"`
 	LastExportAt *time.Time     `json:"last_export_at"`
 	Document     SarDocumentDto `json:"document"`
@@ -269,13 +268,6 @@ type SarVersionInput struct {
 	Version int `json:"version" binding:"required,min=1"`
 }
 
-type SarUpdateAnalysisInput struct {
-	Version  int    `json:"version" binding:"required,min=1"`
-	Analysis string `json:"analysis"`
-	// ExtraInfo is limited to 10000 characters.
-	ExtraInfo string `json:"extra_info" binding:"max=10000"`
-}
-
 // ---- exports ----
 
 type SarExportDto struct {
@@ -400,7 +392,7 @@ func AdaptSarDeclarationDto(st core.DeclarationState) SarDeclarationDto {
 	d := st.Declaration
 	out := SarDeclarationDto{
 		Id: d.Id, CaseId: d.CaseId, FormatKey: d.FormatKey,
-		Version: d.Version, Analysis: d.Analysis, ExtraInfo: d.ExtraInfo,
+		Version: d.Version, Analysis: d.Analysis,
 		ExportsCount: st.ExportsCount, LastExportAt: st.LastExportAt,
 		Document: AdaptSarDocumentDto(st.Doc),
 		Issues:   pure_utils.Map(st.Issues, AdaptSarIssueDto),

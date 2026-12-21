@@ -21,11 +21,11 @@ func (repo *MarbleDbRepository) CreateSarDeclaration(ctx context.Context, exec E
 		Insert(dbmodels.TABLE_SAR_DECLARATIONS).
 		Columns(
 			"id", "organization_id", "case_id", "format_key",
-			"document", "analysis", "extra_info", "created_by",
+			"document", "analysis", "created_by",
 		).
 		Values(
 			d.Id, d.OrganizationId, d.CaseId, d.FormatKey,
-			json.RawMessage(d.Document), d.Analysis, d.ExtraInfo, d.CreatedBy,
+			json.RawMessage(d.Document), d.Analysis, d.CreatedBy,
 		)
 	return ExecBuilder(ctx, exec, query)
 }
@@ -63,13 +63,12 @@ func (repo *MarbleDbRepository) ListSarDeclarationsByCase(ctx context.Context, e
 }
 
 func updateSarDeclarationDocumentQuery(
-	id uuid.UUID, expectedVersion int, document []byte, analysis, extraInfo string,
+	id uuid.UUID, expectedVersion int, document []byte, analysis string,
 ) squirrel.UpdateBuilder {
 	return NewQueryBuilder().
 		Update(dbmodels.TABLE_SAR_DECLARATIONS).
 		Set("document", json.RawMessage(document)).
 		Set("analysis", analysis).
-		Set("extra_info", extraInfo).
 		Set("version", squirrel.Expr("version + 1")).
 		Set("updated_at", squirrel.Expr("now()")).
 		Where("id = ?", id).
@@ -82,12 +81,12 @@ func updateSarDeclarationDocumentQuery(
 // models.ErrSarVersionConflict is returned and nothing is written.
 func (repo *MarbleDbRepository) UpdateSarDeclarationDocument(
 	ctx context.Context, exec Executor, id uuid.UUID, expectedVersion int,
-	document []byte, analysis, extraInfo string,
+	document []byte, analysis string,
 ) (int, error) {
 	if err := validateMarbleDbExecutor(exec); err != nil {
 		return 0, err
 	}
-	query := updateSarDeclarationDocumentQuery(id, expectedVersion, document, analysis, extraInfo)
+	query := updateSarDeclarationDocumentQuery(id, expectedVersion, document, analysis)
 	newVersion, err := SqlToOptionalRow(ctx, exec, query, pgx.RowTo[int])
 	if err != nil {
 		return 0, err

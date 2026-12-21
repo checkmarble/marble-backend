@@ -24,7 +24,6 @@ type DBSarDeclaration struct {
 	Document       json.RawMessage `db:"document"`
 	Version        int             `db:"version"`
 	Analysis       string          `db:"analysis"`
-	ExtraInfo      string          `db:"extra_info"`
 	CreatedBy      *uuid.UUID      `db:"created_by"`
 	CreatedAt      time.Time       `db:"created_at"`
 	UpdatedAt      time.Time       `db:"updated_at"`
@@ -41,7 +40,6 @@ func AdaptSarDeclaration(db DBSarDeclaration) (models.SarDeclaration, error) {
 		Document:       db.Document,
 		Version:        db.Version,
 		Analysis:       db.Analysis,
-		ExtraInfo:      db.ExtraInfo,
 		CreatedBy:      db.CreatedBy,
 		CreatedAt:      db.CreatedAt,
 		UpdatedAt:      db.UpdatedAt,

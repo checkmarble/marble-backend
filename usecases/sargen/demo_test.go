@@ -14,7 +14,7 @@ import (
 
 // TestDemo_BuildAndExportThroughUsecase builds the minimal valid TRACFIN
 // document only through the usecase API (org settings at creation, UpdateFields
-// with provisional keys, UpdateAnalysis) and exports it. The document has no
+// with provisional keys, the analysis) and exports it. The document has no
 // operation line (a DS without operations is XSD-valid), so nothing is seeded
 // behind the usecase's back. The reference values are those of
 // formats/tracfin/testdata/minimal.json.
@@ -61,8 +61,8 @@ func TestDemo_BuildAndExportThroughUsecase(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	st, err = uc.UpdateAnalysis(f.Ctx, id, st.Declaration.Version,
-		"Le client a recu plusieurs virements de provenance inconnue, rapidement retires en especes, sans rapport avec son activite declaree.", "")
+	st, err = writeAnalysis(f.Ctx, uc, id, st.Declaration.Version,
+		"Le client a recu plusieurs virements de provenance inconnue, rapidement retires en especes, sans rapport avec son activite declaree.")
 	require.NoError(t, err)
 	for _, i := range st.Issues {
 		require.False(t, i.Blocks(), "blocking issue: %s %s (%s)", i.Path, i.Code, i.Message)

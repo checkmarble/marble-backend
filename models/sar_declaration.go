@@ -63,7 +63,6 @@ type SarDeclaration struct {
 	Document       []byte
 	Version        int
 	Analysis       string
-	ExtraInfo      string
 	CreatedBy      *uuid.UUID
 	CreatedAt      time.Time
 	UpdatedAt      time.Time

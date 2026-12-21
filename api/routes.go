@@ -527,7 +527,6 @@ func addRoutes(r *gin.Engine, conf Configuration, uc usecases.Usecases, auth uti
 	router.POST("/sar-declarations/:id/exports", tom, handleExportSarDeclaration(uc))
 	router.GET("/sar-declarations/:id/exports", tom, handleListSarExports(uc))
 	router.GET("/sar-declarations/:id/exports/:export_id/download", tom, handleDownloadSarExport(uc))
-	router.PUT("/sar-declarations/:id/analysis", tom, handleUpdateSarAnalysis(uc))
 	router.GET("/sar-declarations/:id/candidates", tom, handleListSarCandidates(uc))
 	router.GET("/sar-declarations/:id/navigate", tom, handleNavigateSar(uc))
 	router.GET("/sar-declarations/:id/selection", tom, handleGetSarSelection(uc))
