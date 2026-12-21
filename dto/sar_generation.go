@@ -12,7 +12,7 @@ import (
 	"github.com/checkmarble/marble-backend/utils"
 )
 
-// ---- formats and spec ----
+// ---- formats ----
 
 type SarFormatDto struct {
 	FormatKey string `json:"format_key"`
@@ -27,37 +27,6 @@ func AdaptSarFormatDto(f core.Format) SarFormatDto {
 	return SarFormatDto{
 		FormatKey: k.String(), Family: k.Family, Country: k.Country, Version: k.Version,
 		Status: string(f.Status()),
-	}
-}
-
-// SarRuleDto describes a rule without its internals (when/then/among).
-type SarRuleDto struct {
-	Id          string `json:"id"`
-	Kind        string `json:"kind"`
-	Scope       string `json:"scope,omitempty"`
-	Description string `json:"description"`
-	Severity    string `json:"severity"`
-}
-
-type SarSpecDto struct {
-	FormatKey string                   `json:"format_key"`
-	Root      *core.Node               `json:"root"`
-	CodeLists map[string]core.CodeList `json:"code_lists"`
-	Rules     []SarRuleDto             `json:"rules"`
-}
-
-func AdaptSarSpecDto(f core.Format) SarSpecDto {
-	spec := f.Spec()
-	return SarSpecDto{
-		FormatKey: f.Key().String(), Root: spec.Root,
-		CodeLists: spec.CodeLists,
-		Rules: pure_utils.Map(spec.Rules, func(r core.Rule) SarRuleDto {
-			sev := string(r.Severity)
-			if sev == "" {
-				sev = string(core.SeverityBlocking)
-			}
-			return SarRuleDto{Id: r.ID, Kind: r.Kind, Scope: r.Scope, Description: r.Description, Severity: sev}
-		}),
 	}
 }
 

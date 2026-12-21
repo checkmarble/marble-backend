@@ -514,7 +514,6 @@ func addRoutes(r *gin.Engine, conf Configuration, uc usecases.Usecases, auth uti
 	router.GET("/scoring/distribution/:entityType", tom, handleScoringGetDistribution(uc))
 
 	router.GET("/sar-formats", tom, handleListSarFormats(uc))
-	router.GET("/sar-formats/:format_key/spec", tom, handleGetSarFormatSpec(uc))
 	router.GET("/sar-formats/:format_key/schema", tom, handleGetSarFormatSchema(uc))
 	router.GET("/sar-format-settings/:family", tom, handleGetSarOrgSettings(uc))
 	router.PUT("/sar-format-settings/:family", tom, handlePutSarOrgSettings(uc))

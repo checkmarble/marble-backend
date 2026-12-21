@@ -155,14 +155,6 @@ func sarFormatParam(c *gin.Context) (core.Format, bool) {
 	return nil, false
 }
 
-func handleGetSarFormatSpec(_ usecases.Usecases) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		if f, ok := sarFormatParam(c); ok {
-			c.JSON(http.StatusOK, dto.AdaptSarSpecDto(f))
-		}
-	}
-}
-
 func handleGetSarFormatSchema(_ usecases.Usecases) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if f, ok := sarFormatParam(c); ok {
