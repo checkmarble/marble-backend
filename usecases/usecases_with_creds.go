@@ -1110,6 +1110,17 @@ func (usecases *UsecasesWithCreds) NewContinuousScreeningScanDatasetUpdatesWorke
 	)
 }
 
+func (usecases *UsecasesWithCreds) NewContinuousScreeningIndexingMonitorWorker(
+	alertThreshold time.Duration,
+) *continuous_screening.IndexingMonitorWorker {
+	return continuous_screening.NewIndexingMonitorWorker(
+		usecases.NewExecutorFactory(),
+		usecases.Repositories.MarbleDbRepository,
+		usecases.Repositories.OpenSanctionsRepository,
+		alertThreshold,
+	)
+}
+
 func (usecases *UsecasesWithCreds) NewContinuousScreeningMatchEnrichmentWorker() *continuous_screening.ContinuousScreeningMatchEnrichmentWorker {
 	return continuous_screening.NewContinuousScreeningMatchEnrichmentWorker(
 		usecases.NewExecutorFactory(),

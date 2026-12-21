@@ -299,6 +299,14 @@ func QueueContinuousScreeningDatasetUpdate() map[string]river.QueueConfig {
 	return queues
 }
 
+func QueueContinuousScreeningIndexingMonitor() map[string]river.QueueConfig {
+	queues := make(map[string]river.QueueConfig, 1)
+	queues[models.CONTINUOUS_SCREENING_INDEXING_MONITOR_QUEUE_NAME] = river.QueueConfig{
+		MaxWorkers: 1,
+	}
+	return queues
+}
+
 func QueueWebhookCleanup() map[string]river.QueueConfig {
 	queues := make(map[string]river.QueueConfig, 1)
 	queues[worker_jobs.WEBHOOK_CLEANUP_QUEUE] = river.QueueConfig{

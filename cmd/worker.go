@@ -105,6 +105,10 @@ func RunTaskQueue(apiVersion string, only, onlyArgs string) error {
 		CreateFullDatasetInterval:    utils.GetEnvDuration("CREATE_FULL_DATASET_INTERVAL", 8*time.Hour),
 		GraphBuildInterval:           utils.GetEnvDuration("GRAPH_BUILD_INTERVAL", 24*time.Hour),
 		continuousScreeningBucketUrl: utils.GetEnv("CONTINUOUS_SCREENING_BUCKET_URL", ""),
+		// How often the indexing monitor checks the screening provider catalog, and how long a full dataset
+		// file can stay not indexed before it raises an alert.
+		csIndexingMonitorInterval: utils.GetEnvDuration("CONTINUOUS_SCREENING_INDEXING_MONITOR_INTERVAL", 15*time.Minute),
+		csIndexingAlertThreshold:  utils.GetEnvDuration("CONTINUOUS_SCREENING_INDEXING_ALERT_THRESHOLD", 3*time.Hour),
 	}
 
 	logger := utils.NewLogger(workerConfig.loggingFormat)
@@ -297,6 +301,13 @@ func RunTaskQueue(apiVersion string, only, onlyArgs string) error {
 			workerConfig.ScanDatasetUpdatesInterval,
 		),
 	)
+	maps.Copy(nonOrgQueues, usecases.QueueContinuousScreeningIndexingMonitor())
+	globalPeriodics = append(
+		globalPeriodics,
+		continuous_screening.NewContinuousScreeningIndexingMonitorJob(
+			workerConfig.csIndexingMonitorInterval,
+		),
+	)
 	// Webhook cleanup (30 day retention)
 	maps.Copy(nonOrgQueues, usecases.QueueWebhookCleanup())
 	globalPeriodics = append(globalPeriodics, worker_jobs.NewWebhookCleanupPeriodicJob())
@@ -441,6 +452,8 @@ func RunTaskQueue(apiVersion string, only, onlyArgs string) error {
 	river.AddWorker(workers, adminUc.NewContinuousScreeningEnsureDeltaTrackWorker())
 	river.AddWorker(workers, adminUc.NewContinuousScreeningApplyDeltaFileWorker(workerConfig.deltaSearchRates))
 	river.AddWorker(workers, adminUc.NewContinuousScreeningScanDatasetUpdatesWorker())
+	river.AddWorker(workers, adminUc.NewContinuousScreeningIndexingMonitorWorker(
+		workerConfig.csIndexingAlertThreshold))
 	river.AddWorker(workers, adminUc.NewCsvIngestionWorker())
 	river.AddWorker(workers, adminUc.NewAsyncUploadWorker())
 	river.AddWorker(workers, adminUc.NewScheduledExecutionWorker())
@@ -774,6 +787,9 @@ func singleJobRun(ctx context.Context, uc usecases.UsecasesWithCreds, apiVersion
 	case "continuous_screening_scan_dataset_updates":
 		return uc.NewContinuousScreeningScanDatasetUpdatesWorker().Work(ctx,
 			singleJobCreate[models.ContinuousScreeningScanDatasetUpdatesArgs](ctx, jobArgs))
+	case "continuous_screening_indexing_monitor":
+		return uc.NewContinuousScreeningIndexingMonitorWorker(workerConfig.csIndexingAlertThreshold).Work(ctx,
+			singleJobCreate[models.ContinuousScreeningIndexingMonitorArgs](ctx, jobArgs))
 	case "continuous_screening_apply_delta_file":
 		return uc.NewContinuousScreeningApplyDeltaFileWorker(workerConfig.deltaSearchRates).Work(ctx,
 			singleJobCreate[models.ContinuousScreeningApplyDeltaFileArgs](ctx, jobArgs))
