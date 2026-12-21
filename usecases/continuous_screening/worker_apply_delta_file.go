@@ -403,8 +403,7 @@ func (w *ApplyDeltaFileWorker) Work(ctx context.Context, job *river.Job[models.C
 			retry.Delay(100*time.Millisecond),
 			retry.DelayType(retry.BackOffDelay),
 			retry.Context(iterCtx),
-			// A missing index will not appear within the retry window.
-			retry.RetryIf(func(err error) bool { return !isMissingScopeError(err) }),
+			noRetryOnMissingScope,
 		)
 		if err != nil {
 			switch {
@@ -689,6 +688,10 @@ func isTransientScreeningError(err error) bool {
 	}
 	return false
 }
+
+// noRetryOnMissingScope stops retrying a search whose index does not exist: it will not appear within the
+// retry window, so retrying only sends more requests bound to fail.
+var noRetryOnMissingScope = retry.RetryIf(func(err error) bool { return !isMissingScopeError(err) })
 
 // isMissingScopeError returns true when motiva returns a specific error on an request targetting
 // an unknown scope. This can happen for continuous screening when the current organization has

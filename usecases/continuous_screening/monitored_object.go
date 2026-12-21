@@ -453,6 +453,7 @@ func (uc *ContinuousScreeningUsecase) executeScreeningWithRetry(
 		retry.Delay(100*time.Millisecond),
 		retry.DelayType(retry.BackOffDelay),
 		retry.Context(ctx),
+		noRetryOnMissingScope,
 	)
 	if err != nil {
 		return models.ScreeningWithMatches{}, err
