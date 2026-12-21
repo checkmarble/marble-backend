@@ -246,3 +246,37 @@ func TestSeedCheckTenantOIDCRequirements(t *testing.T) {
 		require.NotErrorIs(t, err, models.BadParameterError)
 	})
 }
+
+func TestSeedCreateOrgAndUserStoresNormalizedEmail(t *testing.T) {
+	org := models.Organization{Id: uuid.New(), Name: "Acme"}
+
+	tx := &mocks.TransactionFactory{TxMock: &mocks.Transaction{}}
+	tx.On("Transaction", mock.Anything, mock.Anything).Return(nil)
+
+	executors := &mocks.ExecutorFactory{}
+	executors.On("NewExecutor").Return(&mocks.Executor{})
+
+	orgs := &mocks.OrganizationRepository{}
+	orgs.On("AllOrganizations", mock.Anything, mock.Anything).Return([]models.Organization{org}, nil)
+
+	users := &mocks.UserRepository{}
+	users.On("CreateUser", mock.Anything, mock.Anything, mock.MatchedBy(func(u models.CreateUser) bool {
+		return u.Email == "admin@example.com"
+	})).Return("user-id", nil)
+
+	grants := &mocks.GrantRepository{}
+	grants.On("EnsureTenantAdminForOrganization", mock.Anything, mock.Anything, "user-id", org.Id).Return(nil)
+
+	uc := SeedUseCase{
+		transactionFactory:     tx,
+		executorFactory:        executors,
+		organizationRepository: orgs,
+		userRepository:         users,
+		grantRepository:        grants,
+	}
+
+	_, err := uc.CreateOrgAndUser(t.Context(), models.InitOrgInput{OrgName: "Acme", AdminEmail: "Admin <Admin@Example.com>"})
+
+	require.NoError(t, err)
+	users.AssertExpectations(t)
+}

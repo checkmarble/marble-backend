@@ -99,10 +99,12 @@ func (usecase *SeedUseCase) CreateOrgAndUser(ctx context.Context, input models.I
 		return models.Organization{}, errors.New("Cannot create organization or org admin with empty name in CreateOrgAndUser")
 	}
 	if input.AdminEmail != "" {
-		_, err := mail.ParseAddress(input.AdminEmail)
+		address, err := mail.ParseAddress(input.AdminEmail)
 		if err != nil {
 			return models.Organization{}, errors.New(fmt.Sprintf("Invalid email address %s in CreateOrgAndUser", input.AdminEmail))
 		}
+
+		input.AdminEmail = strings.ToLower(address.Address)
 	}
 	logger := utils.LoggerFromContext(ctx)
 	exec := usecase.executorFactory.NewExecutor()
