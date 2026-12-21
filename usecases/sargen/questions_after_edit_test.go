@@ -1,6 +1,7 @@
 package sargen
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/google/uuid"
@@ -195,4 +196,70 @@ func TestEdit_ReplacesAnOptionThatNoLongerMatches(t *testing.T) {
 	doc := decodeDoc(t, f.Repo.Declarations[d.Id].Document)
 	assert.Equal(t, string(persons[1]), doc.Values[issuer].Value)
 	assert.Equal(t, iban, doc.Values[core.Path(doc.Values[txs[0].Child("refEmission")].Value).Child("iban")].Value)
+}
+
+// The review replaced the question about the issuers with a finding (case D of
+// the demo). What the analyst does with the finding does not settle the names
+// the finding left aside: the question about them is asked again, and its
+// answer opens the export.
+func TestReviewFinding_DoesNotStandForTheFieldsItLeftEmpty(t *testing.T) {
+	noIssuer := map[string]string{"montant": "100", "sens": "credit", "emetteurLibre": "", "refEmission": "", "paysOrigine": ""}
+	// replacedByFinding asks about the issuers, then puts in its place a finding
+	// of the review on the same fields, with these options.
+	replacedByFinding := func(t *testing.T, opts func(txs []core.Path) []core.QuestionOption) (*Usecase, *fakes, models.SarDeclaration, []core.Path, models.SarQuestion) {
+		t.Helper()
+		uc, f, d, txs := generatedWith(t, noIssuer, noIssuer)
+		editFields(t, uc, f, d, map[core.Path]string{"context.general.serviceEmetteur": "x"})
+		qs := openOn(f, txs[0].Child("emetteurLibre"))
+		require.Len(t, qs, 1)
+		backend := qs[0]
+		backend.Status = models.SarQuestionStatusReplaced
+		f.Gen.Questions[backend.Id] = backend
+		finding := f.SeedReviewFinding(t, d.Id, pathsOf(backend), models.SarQuestionSeverityMajor, "The data give the reference.")
+		task := uuid.New()
+		finding.TaskId = &task
+		if o := opts(txs); len(o) > 0 {
+			raw, err := json.Marshal(o)
+			require.NoError(t, err)
+			finding.Options = raw
+		}
+		f.Gen.Questions[finding.Id] = finding
+		return uc, f, d, txs, finding
+	}
+	answerUnknown := func(t *testing.T, uc *Usecase, f *fakes, d models.SarDeclaration, txs []core.Path) {
+		t.Helper()
+		qs := openOn(f, txs[0].Child("emetteurLibre"))
+		require.Len(t, qs, 1, "the names are asked again")
+		require.Equal(t, models.SarQuestionKindQuestion, qs[0].Kind)
+		chooseFirst(t, uc, f, d, qs[0])
+		_, err := uc.Export(f.Ctx, d.Id, f.Repo.Declarations[d.Id].Version)
+		require.NoError(t, err)
+	}
+
+	t.Run("its option fills the reference, not the name", func(t *testing.T) {
+		uc, f, d, txs, finding := replacedByFinding(t, func(txs []core.Path) []core.QuestionOption {
+			var fills []core.Fill
+			for _, tx := range txs {
+				fills = append(fills, core.Fill{Path: tx.Child("refEmission"), Value: "FR4730999100850004281736215"},
+					core.Fill{Path: tx.Child("paysOrigine"), Value: "FR"})
+			}
+			return []core.QuestionOption{{Label: "Fill in the IBAN", Fills: fills}}
+		})
+		chooseFirst(t, uc, f, d, finding)
+		answerUnknown(t, uc, f, d, txs)
+	})
+	t.Run("it offers nothing and is dismissed", func(t *testing.T) {
+		uc, f, d, txs, finding := replacedByFinding(t, func([]core.Path) []core.QuestionOption { return nil })
+		require.NoError(t, uc.DismissQuestion(f.Ctx, finding.Id))
+		editFields(t, uc, f, d, map[core.Path]string{"context.general.serviceEmetteur": "y"})
+		answerUnknown(t, uc, f, d, txs)
+	})
+}
+
+func pathsOf(q models.SarQuestion) []core.Path {
+	out := make([]core.Path, len(q.Paths))
+	for i, p := range q.Paths {
+		out[i] = core.Path(p)
+	}
+	return out
 }

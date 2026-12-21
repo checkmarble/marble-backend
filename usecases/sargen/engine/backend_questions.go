@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 
 	"github.com/cockroachdb/errors"
@@ -65,11 +66,18 @@ func FormatQuestions(format core.Format, doc *core.Document, declarationId uuid.
 }
 
 // alreadyAsked reports whether a question or finding that covers the paths of a
-// draft makes it useless. An open one does. So does one the analyst
-// dismissed or settled (leave as it is): it is not asked again, even when fewer fields
-// are left. Exceptions:
-//   - a question of the model without any option does not stand for a draft that
-//     has some: the analyst who does not know has nothing to choose there;
+// draft makes it useless. An open one does. So does one the analyst dismissed,
+// or settled by leaving the fields as they are: it is not asked again, even when
+// fewer fields are left. Exceptions:
+//   - a question or finding of the model without any option does not stand for a
+//     draft that has some: the analyst who does not know has nothing to choose
+//     there (open, only a question: a finding without option is what the review
+//     put in the place of the question it contests);
+//   - a settled one stands only when it offered to leave the fields as they are
+//     (an option that writes nothing): one settled by a value (an option, a free
+//     answer) says nothing about the fields that are empty now, which the chosen
+//     option did not write or which were cleared since. The option chosen is not
+//     stored: one that offered both is taken as left as it is;
 //   - a blocking draft is raised only while the document cannot be exported
 //     without an answer: only an open question on the same paths, or an open
 //     blocking item, stands for it;
@@ -82,7 +90,8 @@ func alreadyAsked(d core.QuestionDraft, paths []string, existing []models.SarQue
 		if slices.ContainsFunc(paths, func(p string) bool { return !slices.Contains(q.Paths, p) }) {
 			return false
 		}
-		if q.Kind == models.SarQuestionKindQuestion && q.TaskId != nil && len(q.Options) == 0 && len(d.Options) > 0 {
+		if q.TaskId != nil && len(q.Options) == 0 && len(d.Options) > 0 &&
+			(q.Kind == models.SarQuestionKindQuestion || q.Status != models.SarQuestionStatusOpen) {
 			return false
 		}
 		switch q.Status {
@@ -92,10 +101,22 @@ func alreadyAsked(d core.QuestionDraft, paths []string, existing []models.SarQue
 		case models.SarQuestionStatusDismissed:
 			return !d.Blocking
 		case models.SarQuestionStatusResolved:
-			return !d.Blocking && !adds
+			return !d.Blocking && !adds && offersToLeave(q)
 		default:
 			return false
 		}
+	})
+}
+
+// offersToLeave reports whether q has an option that writes nothing (leave as it
+// is, keep, do not add).
+func offersToLeave(q models.SarQuestion) bool {
+	var opts []core.QuestionOption
+	if len(q.Options) == 0 || json.Unmarshal(q.Options, &opts) != nil {
+		return false
+	}
+	return slices.ContainsFunc(opts, func(o core.QuestionOption) bool {
+		return len(o.Fills) == 0 && len(o.Clear) == 0 && o.RemoveItem == ""
 	})
 }
 
