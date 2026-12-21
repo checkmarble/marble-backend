@@ -845,11 +845,12 @@ type SarStructuredContextSectionDto struct {
 }
 
 type SarStructuredContextDto struct {
-	Analysis          SarStructuredContextSectionDto `json:"analysis"`
-	Actions           SarStructuredContextSectionDto `json:"actions"`
-	ComposedMaxLength *int                           `json:"composed_max_length"`
-	ComposedLength    *int                           `json:"composed_length"`
-	RewriteSupported  bool                           `json:"rewrite_supported"`
+	Analysis SarStructuredContextSectionDto `json:"analysis"`
+	// Actions is null when the format has no Actions section.
+	Actions           *SarStructuredContextSectionDto `json:"actions"`
+	ComposedMaxLength *int                            `json:"composed_max_length"`
+	ComposedLength    *int                            `json:"composed_length"`
+	RewriteSupported  bool                            `json:"rewrite_supported"`
 }
 
 func AdaptSarStructuredContextDto(sc *core.StructuredContextView) *SarStructuredContextDto {
@@ -863,9 +864,14 @@ func AdaptSarStructuredContextDto(sc *core.StructuredContextView) *SarStructured
 			MaxLength: s.MaxLength, UpdatedAt: s.UpdatedAt,
 		}
 	}
+	var actions *SarStructuredContextSectionDto
+	if sc.Actions != nil {
+		a := adapt(*sc.Actions)
+		actions = &a
+	}
 	return &SarStructuredContextDto{
 		Analysis:          adapt(sc.Analysis),
-		Actions:           adapt(sc.Actions),
+		Actions:           actions,
 		ComposedMaxLength: sc.ComposedMaxLength,
 		ComposedLength:    sc.ComposedLength,
 		RewriteSupported:  sc.RewriteSupported,

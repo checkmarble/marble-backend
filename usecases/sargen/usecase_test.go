@@ -38,6 +38,19 @@ type testFormat struct {
 	core.Format
 	status core.VersionStatus
 	extra  []core.Issue
+	// sections replaces the spec's Structured context sections, e.g. to give
+	// TRACFIN the Actions section it does not have.
+	sections []models.SarStructuredContextSectionKey
+}
+
+func (f testFormat) Spec() *core.Spec {
+	spec := f.Format.Spec()
+	if f.sections == nil {
+		return spec
+	}
+	withSections := *spec
+	withSections.StructuredContextSections = f.sections
+	return &withSections
 }
 
 func (f testFormat) Status() core.VersionStatus {

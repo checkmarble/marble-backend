@@ -2,6 +2,12 @@
  "report_types": [
   "DS_INITIALE"
  ],
+ "structured_context_sections": {
+  "source": "Product decision: a TRACFIN declaration has no Actions section; /ds/analyse holds the Analysis only",
+  "sections": [
+   "analysis"
+  ]
+ },
  "builtin_types": {
   "source": "financier-v1.4.0.xsd: the xs:* types used by the schema",
   "types": {

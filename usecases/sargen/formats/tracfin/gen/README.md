@@ -76,6 +76,7 @@ Every node of `root` in `spec.gen.json` (Go: `Node` in `usecases/sargen/core/spe
 | `schema_code_lists.<fact>` | Choices shown for a fact that uses a broader format list | constraints.json `schema_code_lists` selects codes from the published list in its original order |
 | `key` | Format key `family`, `country`, `version` | `format` of `manifest.json` (`tracfin:FR:<version>`) |
 | `report_types` | Report types handled | constraints.json `report_types` |
+| `structured_context_sections` | Structured context sections composed into the analyst field (`analysis`, `actions`); Analysis only when absent | constraints.json `structured_context_sections` (`sections`) |
 | `rules` | Expanded form rules | constraints.json `rules` (`for_each_scope` expanded by the generator); `hand_rules` are not in the spec |
 | `defaults` | Raw value set at creation, by template | constraints.json `defaults` |
 | `inputs` | Pinned input files (`path`, `sha256`) | `manifest.json` (`inputs`) |

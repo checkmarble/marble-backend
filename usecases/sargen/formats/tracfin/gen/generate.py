@@ -1271,6 +1271,7 @@ def generate(version):
     spec = {
         "key": {"family": key[0], "country": key[1], "version": key[2]},
         "report_types": gen.constraints["report_types"],
+        "structured_context_sections": gen.constraints["structured_context_sections"]["sections"],
         "root": root,
         "code_lists": gen.code_lists,
         "rules": rules,

@@ -1,9 +1,12 @@
 package core
 
 import (
-	"github.com/cockroachdb/errors"
 	"slices"
 	"strings"
+
+	"github.com/cockroachdb/errors"
+
+	"github.com/checkmarble/marble-backend/models"
 )
 
 type NodeKind string
@@ -174,6 +177,19 @@ type Spec struct {
 	SchemaCodeLists map[string]CodeList `json:"schema_code_lists,omitempty"`
 	// Defaults maps a template to the raw value set when a declaration is created.
 	Defaults map[string]string `json:"defaults,omitempty"`
+	// StructuredContextSections lists the Structured context sections the
+	// format composes into its analyst field. Analysis is always there; a format
+	// that leaves the list empty has Analysis only.
+	StructuredContextSections []models.SarStructuredContextSectionKey `json:"structured_context_sections,omitempty"`
+}
+
+// HasContextSection reports whether the format has the given Structured
+// context section. Analysis is always there.
+func (s *Spec) HasContextSection(section models.SarStructuredContextSectionKey) bool {
+	if section == models.SarContextSectionAnalysis {
+		return true
+	}
+	return s != nil && slices.Contains(s.StructuredContextSections, section)
 }
 
 // NodeAt returns the node with the given template (e.g. `personnes.pp[]`), or nil.

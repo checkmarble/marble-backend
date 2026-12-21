@@ -40,6 +40,7 @@ func markDeclarationFiled(t *testing.T, f *fakes, id uuid.UUID, receiptRef strin
 
 func TestComplement_AllowedActionAndPreFilledCreation(t *testing.T) {
 	uc, f := newTestUsecase(t)
+	useActionsSection(t, uc)
 	src := seedValidDeclaration(t, uc, f)
 	fileId := seedCaseFile(t, f, f.CaseId, "evidence.pdf", "application/pdf", []byte("pdf"))
 

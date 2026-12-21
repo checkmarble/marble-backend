@@ -38,6 +38,10 @@ func (uc *Usecase) UpdateStructuredContext(
 
 	return uc.editDeclaration(ctx, id, version, func(e *declarationEdit) error {
 		spec := e.Format.Spec()
+		if !spec.HasContextSection(section) {
+			return models.NewSarErrorf(models.BadParameterError, models.SarCodeInvalidRequest,
+				"the format %s has no %s section", e.Format.Key(), section)
+		}
 		sc := e.effectiveContext()
 		maxLen := core.StructuredContextLimits(spec)
 		now := uc.now().UTC().Truncate(time.Microsecond)

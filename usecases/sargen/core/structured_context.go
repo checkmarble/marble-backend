@@ -22,10 +22,11 @@ type StructuredContextSectionView struct {
 	UpdatedAt  *time.Time
 }
 
-// StructuredContextView is the API view of the two-section Structured context.
+// StructuredContextView is the API view of the Structured context. Actions is
+// nil when the format has no Actions section.
 type StructuredContextView struct {
 	Analysis          StructuredContextSectionView
-	Actions           StructuredContextSectionView
+	Actions           *StructuredContextSectionView
 	ComposedMaxLength *int
 	ComposedLength    *int
 	RewriteSupported  bool
@@ -138,7 +139,12 @@ func StructuredContextLimits(spec *Spec) *int {
 func BuildStructuredContextView(d models.SarDeclaration, doc *Document, spec *Spec) *StructuredContextView {
 	sc := EffectiveStructuredContext(d, doc, spec)
 	maxLen := StructuredContextLimits(spec)
-	composed := ComposeStructuredContext(sc.Analysis.Text, sc.Actions.Text)
+	hasActions := spec.HasContextSection(models.SarContextSectionActions)
+	actionsText := ""
+	if hasActions {
+		actionsText = sc.Actions.Text
+	}
+	composed := ComposeStructuredContext(sc.Analysis.Text, actionsText)
 	composedLen := utf8.RuneCountInString(composed)
 
 	toView := func(s models.SarStructuredContextSection) StructuredContextSectionView {
@@ -154,9 +160,14 @@ func BuildStructuredContextView(d models.SarDeclaration, doc *Document, spec *Sp
 		}
 	}
 
+	var actions *StructuredContextSectionView
+	if hasActions {
+		view := toView(sc.Actions)
+		actions = &view
+	}
 	return &StructuredContextView{
 		Analysis:          toView(sc.Analysis),
-		Actions:           toView(sc.Actions),
+		Actions:           actions,
 		ComposedMaxLength: maxLen,
 		ComposedLength:    &composedLen,
 		RewriteSupported:  false,

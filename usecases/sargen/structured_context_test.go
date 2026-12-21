@@ -16,6 +16,14 @@ import (
 
 // storeAgentAnalysis stores an analysis drafted by the Case Agent the way the
 // orchestrator does at the end of a narrative task.
+// useActionsSection gives the TRACFIN format the Actions section it does not have.
+func useActionsSection(t *testing.T, uc *Usecase) {
+	t.Helper()
+	useFormat(t, uc, testFormat{sections: []models.SarStructuredContextSectionKey{
+		models.SarContextSectionAnalysis, models.SarContextSectionActions,
+	}})
+}
+
 func storeAgentAnalysis(t *testing.T, uc *Usecase, f *fakes, id uuid.UUID, text string) {
 	t.Helper()
 	d := f.Repo.Declarations[id]
@@ -31,6 +39,7 @@ func storeAgentAnalysis(t *testing.T, uc *Usecase, f *fakes, id uuid.UUID, text 
 
 func TestStructuredContext_FallbackAndComposition(t *testing.T) {
 	uc, f := newTestUsecase(t)
+	useActionsSection(t, uc)
 	st := createFresh(t, uc, f)
 
 	// Fresh SAR exposes structured_context with TRACFIN 23,000 limit and rewrite_supported=false.
@@ -100,6 +109,7 @@ func TestStructuredContext_FallbackAndComposition(t *testing.T) {
 
 func TestStructuredContext_MixedProvenanceAndMarkReviewedSync(t *testing.T) {
 	uc, f := newTestUsecase(t)
+	useActionsSection(t, uc)
 	st := createFresh(t, uc, f)
 
 	// Unreviewed LLM draft + manual Actions must keep LLM provenance (not human-confirmed yet).
@@ -128,8 +138,21 @@ func TestStructuredContext_MixedProvenanceAndMarkReviewedSync(t *testing.T) {
 	assert.True(t, st.StructuredContext.Analysis.Reviewed)
 }
 
+func TestStructuredContext_FormatWithoutActions(t *testing.T) {
+	uc, f := newTestUsecase(t)
+	st := createFresh(t, uc, f)
+
+	require.NotNil(t, st.StructuredContext)
+	assert.Nil(t, st.StructuredContext.Actions, "TRACFIN has no Actions section")
+
+	_, err := uc.UpdateStructuredContext(f.Ctx, st.Declaration.Id, st.Declaration.Version,
+		models.SarContextSectionActions, utils.Ptr("Account frozen."), nil)
+	requireSarCode(t, err, models.SarCodeInvalidRequest)
+}
+
 func TestStructuredContext_ValidationAndGuards(t *testing.T) {
 	uc, f := newTestUsecase(t)
+	useActionsSection(t, uc)
 	st := createFresh(t, uc, f)
 
 	t.Run("rejects unknown section", func(t *testing.T) {
