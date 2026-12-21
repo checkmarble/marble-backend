@@ -64,8 +64,9 @@ type Case struct {
 	SarStatus *CaseSarStatus
 }
 
-// CaseSarStatus sums up the SARs of a case: pending while one is current
-// (pending or in review), else filed once one was filed, else cancelled when
+// CaseSarStatus sums up the SARs of a case, SAR declarations and suspicious
+// activity reports alike: pending while one is current (pending or in
+// review), else filed once one was filed (or completed), else cancelled when
 // all were cancelled.
 type CaseSarStatus string
 

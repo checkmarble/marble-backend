@@ -217,18 +217,40 @@ func selectCasesWithJoinedFields() squirrel.SelectBuilder {
 			),
 		).
 		Column(fmt.Sprintf("(SELECT count(distinct d.id) FROM %s AS d WHERE d.case_id = c.id AND d.org_id=c.org_id) AS decisions_count", dbmodels.TABLE_DECISIONS)).
-		Column(fmt.Sprintf(
-			`(SELECT CASE
-				WHEN bool_or(sd.status IN ('%[2]s', '%[3]s')) THEN '%[5]s'
-				WHEN bool_or(sd.status = '%[4]s') THEN '%[6]s'
-				WHEN bool_or(sd.status = '%[7]s') THEN '%[8]s'
-			END FROM %[1]s AS sd WHERE sd.case_id = c.id) AS sar_status`,
-			dbmodels.TABLE_SAR_DECLARATIONS,
-			models.SarStatusPending, models.SarStatusInReview, models.SarStatusFiled,
-			models.CaseSarStatusPending, models.CaseSarStatusFiled,
-			models.SarStatusCancelled, models.CaseSarStatusCancelled,
-		)).
+		Column(caseSarStatusColumn()).
 		From(dbmodels.TABLE_CASES + " AS c")
+}
+
+// caseSarStatusColumn sums up the SARs of case "c" as a models.CaseSarStatus,
+// from the SAR declarations and from the suspicious activity reports that
+// organizations without SAR generation use: a live report is pending or, once
+// completed, filed.
+func caseSarStatusColumn() string {
+	return fmt.Sprintf(
+		`(SELECT CASE
+			WHEN bool_or(s.status = '%[1]s') THEN '%[1]s'
+			WHEN bool_or(s.status = '%[2]s') THEN '%[2]s'
+			WHEN bool_or(s.status = '%[3]s') THEN '%[3]s'
+		END FROM (
+			SELECT CASE
+				WHEN sd.status IN ('%[5]s', '%[6]s') THEN '%[1]s'
+				WHEN sd.status = '%[7]s' THEN '%[2]s'
+				WHEN sd.status = '%[8]s' THEN '%[3]s'
+			END AS status
+			FROM %[4]s AS sd WHERE sd.case_id = c.id
+			UNION ALL
+			SELECT CASE
+				WHEN sar.status = '%[10]s' THEN '%[1]s'
+				WHEN sar.status = '%[11]s' THEN '%[2]s'
+			END AS status
+			FROM %[9]s AS sar WHERE sar.case_id = c.id AND sar.deleted_at IS NULL
+		) AS s) AS sar_status`,
+		models.CaseSarStatusPending, models.CaseSarStatusFiled, models.CaseSarStatusCancelled,
+		dbmodels.TABLE_SAR_DECLARATIONS,
+		models.SarStatusPending, models.SarStatusInReview, models.SarStatusFiled, models.SarStatusCancelled,
+		dbmodels.TABLE_SUSPICIOUS_ACTIVITY_REPORTS,
+		models.SarPending.String(), models.SarCompleted.String(),
+	)
 }
 
 func (repo *MarbleDbRepository) GetCaseById(ctx context.Context, exec Executor, caseId string) (models.Case, error) {
