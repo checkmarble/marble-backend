@@ -65,12 +65,14 @@ type Case struct {
 }
 
 // CaseSarStatus sums up the SARs of a case: pending while one is current
-// (pending or in review), else filed once one was filed.
+// (pending or in review), else filed once one was filed, else cancelled when
+// all were cancelled.
 type CaseSarStatus string
 
 const (
-	CaseSarStatusPending CaseSarStatus = "pending"
-	CaseSarStatusFiled   CaseSarStatus = "filed"
+	CaseSarStatusPending   CaseSarStatus = "pending"
+	CaseSarStatusFiled     CaseSarStatus = "filed"
+	CaseSarStatusCancelled CaseSarStatus = "cancelled"
 )
 
 type CaseReferents struct {

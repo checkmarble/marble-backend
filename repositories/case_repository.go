@@ -221,10 +221,12 @@ func selectCasesWithJoinedFields() squirrel.SelectBuilder {
 			`(SELECT CASE
 				WHEN bool_or(sd.status IN ('%[2]s', '%[3]s')) THEN '%[5]s'
 				WHEN bool_or(sd.status = '%[4]s') THEN '%[6]s'
+				WHEN bool_or(sd.status = '%[7]s') THEN '%[8]s'
 			END FROM %[1]s AS sd WHERE sd.case_id = c.id) AS sar_status`,
 			dbmodels.TABLE_SAR_DECLARATIONS,
 			models.SarStatusPending, models.SarStatusInReview, models.SarStatusFiled,
 			models.CaseSarStatusPending, models.CaseSarStatusFiled,
+			models.SarStatusCancelled, models.CaseSarStatusCancelled,
 		)).
 		From(dbmodels.TABLE_CASES + " AS c")
 }
