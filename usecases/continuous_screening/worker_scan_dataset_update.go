@@ -150,11 +150,18 @@ func (w *ScanDatasetUpdatesWorker) Work(
 		return nil
 	}
 
+	// Organization indexes always live in the OpenSanctions (Motiva) provider: the delta jobs search them with
+	// ScreeningProviderOpenSanctions whatever the config's provider. Keep its catalog to reuse it below.
+	var orgIndexCatalog *models.OpenSanctionsRawCatalog
+
 	for _, provider := range models.ValidScreeningProviders {
 		// Get datasets from screening provider and get only outdated datasets
 		catalogs, err := w.screeningProvider.GetRawCatalog(ctx, provider)
 		if err != nil {
 			return err
+		}
+		if provider == models.ScreeningProviderOpenSanctions {
+			orgIndexCatalog = &catalogs
 		}
 		loadedDatasets := getLoadedDataset(ctx, catalogs, provider)
 		logger.DebugContext(ctx, "loaded dataset result", "provider", provider, "datasets", loadedDatasets)
@@ -183,6 +190,15 @@ func (w *ScanDatasetUpdatesWorker) Work(
 			blobInfos = append(blobInfos, resultBlobInfos...)
 		}
 
+		if orgIndexCatalog == nil {
+			c, err := w.screeningProvider.GetRawCatalog(ctx, models.ScreeningProviderOpenSanctions)
+			if err != nil {
+				return errors.Wrap(err, "failed to get the catalog holding organization indexes")
+			}
+			orgIndexCatalog = &c
+		}
+		orgsWithoutIndex := orgsWithoutScreeningIndex(ctx, *orgIndexCatalog, activeConfigs, provider)
+
 		// Since the datasets are processed, we can update the last processed version in DB and enqueue task for each org
 		err = w.transactionFactory.Transaction(ctx, func(tx repositories.Transaction) error {
 			for _, blobInfo := range blobInfos {
@@ -197,6 +213,9 @@ func (w *ScanDatasetUpdatesWorker) Work(
 				}
 				for _, config := range activeConfigs {
 					if config.Provider != provider {
+						continue
+					}
+					if orgsWithoutIndex[config.OrgId] {
 						continue
 					}
 					ctx := utils.WithOrganizationInContext(ctx, config.OrgId)
@@ -309,6 +328,43 @@ func (w *ScanDatasetUpdatesWorker) getOutdatedDatasets(
 	}
 
 	return datasetsWithVersionRange, nil
+}
+
+// orgsWithoutScreeningIndex returns the organizations, among the configs of the given provider, whose
+// index is not loaded in the screening provider yet: their dataset is missing from the catalog or has
+// no index version. This is expected for an organization with nothing to index yet, so it is only logged.
+// Searching such an index would fail with a 404 for every record of the delta file.
+func orgsWithoutScreeningIndex(
+	ctx context.Context,
+	catalog models.OpenSanctionsRawCatalog,
+	configs []models.ContinuousScreeningConfig,
+	provider models.ScreeningProvider,
+) map[uuid.UUID]bool {
+	logger := utils.LoggerFromContext(ctx)
+	orgsWithoutIndex := make(map[uuid.UUID]bool)
+
+	for _, config := range configs {
+		if config.Provider != provider {
+			continue
+		}
+		if _, seen := orgsWithoutIndex[config.OrgId]; seen {
+			continue
+		}
+
+		datasetName := orgCustomDatasetName(config.OrgId)
+		dataset, found := catalog.Datasets[datasetName]
+		hasIndex := found && dataset.IndexVersion != nil
+		orgsWithoutIndex[config.OrgId] = !hasIndex
+
+		if !hasIndex {
+			logger.InfoContext(ctx, "Organization has no index in the screening provider yet, skipping its dataset update jobs",
+				"org_id", config.OrgId,
+				"dataset", datasetName,
+				"in_catalog", found)
+		}
+	}
+
+	return orgsWithoutIndex
 }
 
 // Helper to get detailed datasets info from catalog

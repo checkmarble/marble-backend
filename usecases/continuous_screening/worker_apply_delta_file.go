@@ -406,13 +406,14 @@ func (w *ApplyDeltaFileWorker) Work(ctx context.Context, job *river.Job[models.C
 		)
 		if err != nil {
 			switch {
-			// Handle missing scope error.
+			// Handle missing scope error (404 on the organization's /match/{scope} call).
 			// This can happen when the organization's index does not exist, either because its first indexing did not
-			// happen yet, or there are no entities to index.
+			// happen yet, or there are no entities to index. The scan job already skips organizations without an index
+			// in the Motiva catalog, so this is a fallback for an index that disappeared in between.
 			// We immediately mark the job as skipped and kill it, to prevent hundreds of requests to be sent that have
-			// no chance if succeeding.
+			// no chance of succeeding. The error carries Motiva's own reason.
 			case isMissingScopeError(err):
-				iterLogger.WarnContext(iterCtx, "organization index did not exist, motiva returned a missing scope error, skipping",
+				iterLogger.WarnContext(iterCtx, "organization index not found in screening provider, skipping update job",
 					"error", err.Error())
 
 				err = w.repository.UpdateContinuousScreeningUpdateJob(

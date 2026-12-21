@@ -653,3 +653,80 @@ func TestSearch_RequireAllExcludedEntityIds(t *testing.T) {
 		})
 	}
 }
+
+func TestOpenSanctionsSearchErrorKeepsMotivaReason(t *testing.T) {
+	tcs := []struct {
+		name               string
+		status             int
+		body               string
+		expectMissingScope bool
+		expectInMessage    []string
+	}{
+		{
+			name:               "404 with a Motiva JSON error is a missing scope and keeps its reason",
+			status:             http.StatusNotFound,
+			body:               `{"message":"scope not found","details":["marble_org_abc"]}`,
+			expectMissingScope: true,
+			expectInMessage:    []string{"status 404", "scope marble_org_abc", "scope not found", "marble_org_abc"},
+		},
+		{
+			name:               "404 with a non-JSON body is a missing scope and keeps the raw body",
+			status:             http.StatusNotFound,
+			body:               "index not found\n",
+			expectMissingScope: true,
+			expectInMessage:    []string{"status 404", "index not found"},
+		},
+		{
+			name:               "500 is not a missing scope but keeps Motiva's reason",
+			status:             http.StatusInternalServerError,
+			body:               `{"message":"internal failure"}`,
+			expectMissingScope: false,
+			expectInMessage:    []string{"status 500", "internal failure"},
+		},
+	}
+
+	for _, tc := range tcs {
+		t.Run(tc.name, func(t *testing.T) {
+			defer gock.Off()
+
+			repo := getMockedOpenSanctionsRepository("https://yente.local", "", "")
+			query := models.OpenSanctionsQuery{
+				Queries: []models.OpenSanctionsCheckQuery{
+					{Type: "Thing", Filters: models.OpenSanctionsFilter{"name": []string{"bob"}}},
+				},
+				Scope: "marble_org_abc",
+			}
+
+			gock.New("https://yente.local").
+				Post("/match/marble_org_abc").
+				Reply(tc.status).
+				BodyString(tc.body)
+
+			_, err := repo.Search(context.TODO(), models.ScreeningProviderOpenSanctions, query)
+			require.Error(t, err)
+			assert.False(t, gock.HasUnmatchedRequest())
+
+			var httpErr *HTTPError
+			require.True(t, errors.As(err, &httpErr))
+			assert.Equal(t, tc.status, httpErr.StatusCode)
+			assert.Equal(t, tc.expectMissingScope, httpErr.IsMissingScope())
+			for _, part := range tc.expectInMessage {
+				assert.Contains(t, err.Error(), part)
+			}
+		})
+	}
+}
+
+func TestHTTPErrorIsMissingScopeRequiresScopedCall(t *testing.T) {
+	// A 404 reported for a subquery (no scoped endpoint) must not be taken for a missing scope.
+	err := &HTTPError{StatusCode: http.StatusNotFound, Message: "subquery q1 failed"}
+	assert.False(t, err.IsMissingScope())
+	assert.Equal(t, "screening API returned status 404: subquery q1 failed", err.Error())
+}
+
+func TestMatchScopeFromPath(t *testing.T) {
+	assert.Equal(t, "marble_org_abc", matchScopeFromPath("/match/marble_org_abc"))
+	assert.Equal(t, "default", matchScopeFromPath("/yente/match/default"))
+	assert.Equal(t, "", matchScopeFromPath("/entities/abc"))
+	assert.Equal(t, "", matchScopeFromPath("/match/"))
+}

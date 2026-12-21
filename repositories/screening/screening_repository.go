@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -42,7 +43,14 @@ type HTTPError struct {
 	StatusCode  int
 	Message     string
 	MotivaError MotivaError
+	// RawBody holds the response body when it is not a Motiva JSON error, so the reason is never lost.
+	RawBody string
+	// Scope is set when the failing call targeted a scoped /match/{scope} endpoint.
+	Scope string
 }
+
+// maxErrorBodySize caps how much of an error response body is read and kept.
+const maxErrorBodySize = 4096
 
 type ScreeningProvider interface {
 	BuildQueryString(ctx context.Context, cfg *models.ScreeningConfig, query *models.OpenSanctionsQuery) url.Values
@@ -51,7 +59,23 @@ type ScreeningProvider interface {
 }
 
 func (e *HTTPError) Error() string {
-	return fmt.Sprintf("screening API returned status %d: %s", e.StatusCode, e.Message)
+	msg := fmt.Sprintf("screening API returned status %d: %s", e.StatusCode, e.Message)
+
+	if e.Scope != "" {
+		msg = fmt.Sprintf("%s (scope %s)", msg, e.Scope)
+	}
+
+	switch {
+	case e.MotivaError.Message != "":
+		msg = fmt.Sprintf("%s: %s", msg, e.MotivaError.Message)
+		if len(e.MotivaError.Details) > 0 {
+			msg = fmt.Sprintf("%s (%s)", msg, strings.Join(e.MotivaError.Details, "; "))
+		}
+	case e.RawBody != "":
+		msg = fmt.Sprintf("%s: %s", msg, e.RawBody)
+	}
+
+	return msg
 }
 
 // IsTransient returns true if this is a transient error that should trigger a retry
@@ -63,9 +87,44 @@ func (e *HTTPError) IsTransient() bool {
 		e.StatusCode == http.StatusGatewayTimeout // 504
 }
 
-// IsTransient returns true if this is a transient error that should trigger a retry
+// IsMissingScope returns true when a scoped /match/{scope} call returned 404, which Motiva does
+// when the index for that scope does not exist (e.g. an organization with no indexed entities yet).
+// The decision does not rely on the error message, which Motiva does not guarantee.
 func (e *HTTPError) IsMissingScope() bool {
-	return e.StatusCode == http.StatusNotFound && e.MotivaError.Message == "missing scope" // 404
+	return e.StatusCode == http.StatusNotFound && e.Scope != ""
+}
+
+// newHTTPErrorFromResponse builds an HTTPError from a non-OK screening API response, keeping
+// Motiva's error message when the body is a Motiva JSON error, and the raw body otherwise.
+func newHTTPErrorFromResponse(resp *http.Response, scope string) *HTTPError {
+	httpErr := &HTTPError{
+		StatusCode: resp.StatusCode,
+		Message:    "screening API error",
+		Scope:      scope,
+	}
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxErrorBodySize))
+	if err != nil || len(body) == 0 {
+		return httpErr
+	}
+
+	var motivaErr MotivaError
+	if err := json.Unmarshal(body, &motivaErr); err == nil && motivaErr.Message != "" {
+		httpErr.MotivaError = motivaErr
+		return httpErr
+	}
+
+	httpErr.RawBody = strings.TrimSpace(string(body))
+	return httpErr
+}
+
+// matchScopeFromPath returns the scope of a /match/{scope} request path, or "" for any other path.
+func matchScopeFromPath(path string) string {
+	_, scope, found := strings.Cut(path, "/match/")
+	if !found || scope == "" || strings.Contains(scope, "/") {
+		return ""
+	}
+	return scope
 }
 
 type OpenSanctionsRepository struct {
@@ -379,15 +438,8 @@ func (repo OpenSanctionsRepository) Search(ctx context.Context, providerName mod
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		var motivaErr MotivaError
-
-		_ = json.NewDecoder(resp.Body).Decode(&motivaErr)
-
-		return models.ScreeningRawSearchResponseWithMatches{}, &HTTPError{
-			StatusCode:  resp.StatusCode,
-			Message:     "screening API error",
-			MotivaError: motivaErr,
-		}
+		return models.ScreeningRawSearchResponseWithMatches{},
+			newHTTPErrorFromResponse(resp, matchScopeFromPath(req.URL.Path))
 	}
 
 	var matches httpmodels.HTTPOpenSanctionsResult
