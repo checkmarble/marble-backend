@@ -41,7 +41,7 @@ require (
 	github.com/go-testfixtures/testfixtures/v3 v3.19.0
 	github.com/go-viper/mapstructure/v2 v2.5.0
 	github.com/golang-jwt/jwt/v4 v4.5.2
-	github.com/golang-jwt/jwt/v5 v5.3.1
+	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/gomarkdown/markdown v0.0.0-20261203081815-b8227486e727
 	github.com/google/jsonschema-go v0.4.3
 	github.com/google/uuid v1.6.0
