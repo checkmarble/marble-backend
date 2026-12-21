@@ -151,17 +151,21 @@ func (w *ScanDatasetUpdatesWorker) Work(
 	}
 
 	// Organization indexes always live in the OpenSanctions (Motiva) provider: the delta jobs search them with
-	// ScreeningProviderOpenSanctions whatever the config's provider. Keep its catalog to reuse it below.
-	var orgIndexCatalog *models.OpenSanctionsRawCatalog
+	// ScreeningProviderOpenSanctions whatever the config's provider.
+	openSanctionsCatalog, err := w.screeningProvider.GetRawCatalog(ctx, models.ScreeningProviderOpenSanctions)
+	if err != nil {
+		return err
+	}
+	orgsWithoutIndex := orgsWithoutScreeningIndex(ctx, openSanctionsCatalog, activeConfigs)
 
 	for _, provider := range models.ValidScreeningProviders {
 		// Get datasets from screening provider and get only outdated datasets
-		catalogs, err := w.screeningProvider.GetRawCatalog(ctx, provider)
-		if err != nil {
-			return err
-		}
-		if provider == models.ScreeningProviderOpenSanctions {
-			orgIndexCatalog = &catalogs
+		catalogs := openSanctionsCatalog
+		if provider != models.ScreeningProviderOpenSanctions {
+			catalogs, err = w.screeningProvider.GetRawCatalog(ctx, provider)
+			if err != nil {
+				return err
+			}
 		}
 		loadedDatasets := getLoadedDataset(ctx, catalogs, provider)
 		logger.DebugContext(ctx, "loaded dataset result", "provider", provider, "datasets", loadedDatasets)
@@ -190,15 +194,6 @@ func (w *ScanDatasetUpdatesWorker) Work(
 			blobInfos = append(blobInfos, resultBlobInfos...)
 		}
 
-		if orgIndexCatalog == nil {
-			c, err := w.screeningProvider.GetRawCatalog(ctx, models.ScreeningProviderOpenSanctions)
-			if err != nil {
-				return errors.Wrap(err, "failed to get the catalog holding organization indexes")
-			}
-			orgIndexCatalog = &c
-		}
-		orgsWithoutIndex := orgsWithoutScreeningIndex(ctx, *orgIndexCatalog, activeConfigs, provider)
-
 		// Since the datasets are processed, we can update the last processed version in DB and enqueue task for each org
 		err = w.transactionFactory.Transaction(ctx, func(tx repositories.Transaction) error {
 			for _, blobInfo := range blobInfos {
@@ -215,7 +210,7 @@ func (w *ScanDatasetUpdatesWorker) Work(
 					if config.Provider != provider {
 						continue
 					}
-					if orgsWithoutIndex[config.OrgId] {
+					if _, noIndex := orgsWithoutIndex[config.OrgId]; noIndex {
 						continue
 					}
 					ctx := utils.WithOrganizationInContext(ctx, config.OrgId)
@@ -330,38 +325,29 @@ func (w *ScanDatasetUpdatesWorker) getOutdatedDatasets(
 	return datasetsWithVersionRange, nil
 }
 
-// orgsWithoutScreeningIndex returns the organizations, among the configs of the given provider, whose
-// index is not loaded in the screening provider yet: their dataset is missing from the catalog or has
-// no index version. This is expected for an organization with nothing to index yet, so it is only logged.
-// Searching such an index would fail with a 404 for every record of the delta file.
+// orgsWithoutScreeningIndex returns the organizations of the configs whose index is not loaded in the
+// screening provider yet: their dataset is missing from the catalog or has no index version. Searching
+// such an index would fail with a 404 for every record of a delta file. This is expected for an
+// organization with nothing to index yet, so it is only logged.
 func orgsWithoutScreeningIndex(
 	ctx context.Context,
 	catalog models.OpenSanctionsRawCatalog,
 	configs []models.ContinuousScreeningConfig,
-	provider models.ScreeningProvider,
-) map[uuid.UUID]bool {
+) map[uuid.UUID]struct{} {
 	logger := utils.LoggerFromContext(ctx)
-	orgsWithoutIndex := make(map[uuid.UUID]bool)
+	orgsWithoutIndex := make(map[uuid.UUID]struct{})
 
 	for _, config := range configs {
-		if config.Provider != provider {
+		datasetName := orgCustomDatasetName(config.OrgId)
+		if dataset, found := catalog.Datasets[datasetName]; found && dataset.IndexVersion != nil {
 			continue
 		}
 		if _, seen := orgsWithoutIndex[config.OrgId]; seen {
 			continue
 		}
-
-		datasetName := orgCustomDatasetName(config.OrgId)
-		dataset, found := catalog.Datasets[datasetName]
-		hasIndex := found && dataset.IndexVersion != nil
-		orgsWithoutIndex[config.OrgId] = !hasIndex
-
-		if !hasIndex {
-			logger.InfoContext(ctx, "Organization has no index in the screening provider yet, skipping its dataset update jobs",
-				"org_id", config.OrgId,
-				"dataset", datasetName,
-				"in_catalog", found)
-		}
+		orgsWithoutIndex[config.OrgId] = struct{}{}
+		logger.DebugContext(ctx, "Organization has no index in the screening provider yet, skipping its dataset update jobs",
+			"org_id", config.OrgId, "dataset", datasetName)
 	}
 
 	return orgsWithoutIndex

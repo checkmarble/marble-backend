@@ -403,6 +403,8 @@ func (w *ApplyDeltaFileWorker) Work(ctx context.Context, job *river.Job[models.C
 			retry.Delay(100*time.Millisecond),
 			retry.DelayType(retry.BackOffDelay),
 			retry.Context(iterCtx),
+			// A missing index will not appear within the retry window.
+			retry.RetryIf(func(err error) bool { return !isMissingScopeError(err) }),
 		)
 		if err != nil {
 			switch {

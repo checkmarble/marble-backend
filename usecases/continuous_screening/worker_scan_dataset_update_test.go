@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/h2non/gock"
 	"github.com/riverqueue/river"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/suite"
 )
@@ -665,6 +666,8 @@ func (suite *ScanDatasetUpdatesWorkerTestSuite) TestWork_OrgMissingFeature_Skips
 	configs := []models.ContinuousScreeningConfig{
 		{Id: config1Id, OrgId: org1Id, Enabled: true, Provider: models.ScreeningProviderOpenSanctions},
 		{Id: config2Id, OrgId: org2Id, Enabled: true, Provider: models.ScreeningProviderOpenSanctions},
+		// This org has no index: it is skipped before any feature check, so no mock is set for it.
+		{Id: pure_utils.NewId(), OrgId: pure_utils.NewId(), Enabled: true, Provider: models.ScreeningProviderOpenSanctions},
 	}
 	catalog = withOrgIndexes(catalog, org1Id, org2Id)
 
@@ -794,106 +797,28 @@ func withOrgIndexes(catalog models.OpenSanctionsRawCatalog, orgIds ...uuid.UUID)
 	return catalog
 }
 
-func (suite *ScanDatasetUpdatesWorkerTestSuite) TestWork_OrgWithoutScreeningIndex_SkipsEnqueueing() {
-	// Only an organization whose index is loaded in Motiva gets update jobs: an organization absent from
-	// the catalog, or present without index version, would only get 404s from the screening provider.
-	datasetName := "test-dataset"
-	oldVersion := "2024-01-01"
-	newVersion := "2024-01-02"
-	deltaUrl := "https://example.com/delta"
-
-	indexedConfigId := pure_utils.NewId()
+func TestOrgsWithoutScreeningIndex(t *testing.T) {
 	indexedOrgId := pure_utils.NewId()
 	absentOrgId := pure_utils.NewId()
 	notIndexedOrgId := pure_utils.NewId()
-	configs := []models.ContinuousScreeningConfig{
-		{Id: indexedConfigId, OrgId: indexedOrgId, Enabled: true, Provider: models.ScreeningProviderOpenSanctions},
-		{Id: pure_utils.NewId(), OrgId: absentOrgId, Enabled: true, Provider: models.ScreeningProviderOpenSanctions},
-		{Id: pure_utils.NewId(), OrgId: notIndexedOrgId, Enabled: true, Provider: models.ScreeningProviderOpenSanctions},
-	}
 
 	catalog := withOrgIndexes(models.OpenSanctionsRawCatalog{
-		Current:  []string{datasetName},
-		Outdated: []string{},
 		Datasets: map[string]models.OpenSanctionsRawDataset{
-			datasetName: {
-				Name:     datasetName,
-				Version:  newVersion,
-				DeltaUrl: &deltaUrl,
-			},
 			// Listed in the catalog but not indexed yet.
-			orgCustomDatasetName(notIndexedOrgId): {
-				Name:    orgCustomDatasetName(notIndexedOrgId),
-				Version: "20260101000000-001",
-				Tags:    []string{MarbleContinuousScreeningTag},
-			},
+			orgCustomDatasetName(notIndexedOrgId): {Name: orgCustomDatasetName(notIndexedOrgId)},
 		},
 	}, indexedOrgId)
 
-	blobKey := fmt.Sprintf("%s/%s/%s.ndjson", ProviderUpdatesFolderName, datasetName, newVersion)
-	expectedDatasetUpdate := models.ContinuousScreeningDatasetUpdate{
-		Id:            pure_utils.NewId(),
-		DatasetName:   datasetName,
-		Version:       newVersion,
-		DeltaFilePath: blobKey,
-		TotalItems:    1,
-	}
-	expectedUpdateJob := models.ContinuousScreeningUpdateJob{
-		Id:              pure_utils.NewId(),
-		DatasetUpdateId: expectedDatasetUpdate.Id,
-		ConfigId:        indexedConfigId,
-		OrgId:           indexedOrgId,
+	configs := []models.ContinuousScreeningConfig{
+		{OrgId: indexedOrgId, Provider: models.ScreeningProviderOpenSanctions},
+		{OrgId: absentOrgId, Provider: models.ScreeningProviderOpenSanctions},
+		{OrgId: absentOrgId, Provider: models.ScreeningProviderLexisNexis},
+		{OrgId: notIndexedOrgId, Provider: models.ScreeningProviderLexisNexis},
 	}
 
-	job := &river.Job[models.ContinuousScreeningScanDatasetUpdatesArgs]{}
+	got := orgsWithoutScreeningIndex(context.Background(), catalog, configs)
 
-	suite.screeningProvider.On("GetRawCatalog", suite.ctx, models.ScreeningProviderOpenSanctions).Return(catalog, nil)
-	suite.screeningProvider.On("GetRawCatalog", suite.ctx, models.ScreeningProviderLexisNexis).Return(
-		models.OpenSanctionsRawCatalog{}, nil)
-	suite.repository.On("ListContinuousScreeningConfigs", mock.Anything, mock.Anything).Return(configs, nil)
-	suite.repository.On("GetLastProcessedVersion", suite.ctx, mock.Anything, datasetName).Return(
-		models.ContinuousScreeningDatasetUpdate{Version: oldVersion}, nil)
-
-	defer gock.Off()
-	gock.New("https://example.com").
-		Get("/delta").
-		Reply(200).
-		BodyString(`{"versions": {"2024-01-02": "https://example.com/delta/2024-01-02.ndjson"}}`)
-	gock.New("https://example.com").
-		Get("/delta/" + newVersion + ".ndjson").
-		Reply(200).
-		BodyString("line1\n")
-
-	suite.blobRepo.On("OpenStream", mock.Anything, "test-bucket", blobKey, blobKey).Return(&mockBlobWriter{}, nil)
-	suite.repository.On("CreateContinuousScreeningDatasetUpdate", mock.Anything, mock.Anything,
-		models.CreateContinuousScreeningDatasetUpdate{
-			DatasetName:   datasetName,
-			Version:       newVersion,
-			DeltaFilePath: blobKey,
-			TotalItems:    1,
-		}).Return(expectedDatasetUpdate, nil)
-
-	// Only the indexed organization is checked and receives a job; any call for the other
-	// organizations hits no expectation and fails the test.
-	suite.featureAccessReader.On("GetOrganizationFeatureAccess", mock.Anything, indexedOrgId, mock.Anything).Return(
-		models.OrganizationFeatureAccess{ContinuousScreening: models.Allowed}, nil)
-	suite.repository.On("CreateContinuousScreeningUpdateJob", mock.Anything, mock.Anything,
-		models.CreateContinuousScreeningUpdateJob{
-			Provider:        models.ScreeningProviderOpenSanctions,
-			DatasetUpdateId: expectedDatasetUpdate.Id,
-			ConfigId:        indexedConfigId,
-			OrgId:           indexedOrgId,
-		}).Return(expectedUpdateJob, nil)
-	suite.taskEnqueuer.On("EnqueueContinuousScreeningApplyDeltaFileTask",
-		mock.Anything, mock.Anything, indexedOrgId, expectedUpdateJob.Id).Return(nil)
-
-	worker := suite.makeWorker()
-	err := worker.Work(suite.ctx, job)
-
-	suite.NoError(err)
-	suite.AssertExpectations()
-	suite.repository.AssertNumberOfCalls(suite.T(), "CreateContinuousScreeningUpdateJob", 1)
-	suite.taskEnqueuer.AssertNumberOfCalls(suite.T(), "EnqueueContinuousScreeningApplyDeltaFileTask", 1)
+	assert.Equal(t, map[uuid.UUID]struct{}{absentOrgId: {}, notIndexedOrgId: {}}, got)
 }
 
 // mockBlobWriter implements io.WriteCloser for testing

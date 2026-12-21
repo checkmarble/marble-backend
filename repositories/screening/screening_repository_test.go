@@ -667,7 +667,7 @@ func TestOpenSanctionsSearchErrorKeepsMotivaReason(t *testing.T) {
 			status:             http.StatusNotFound,
 			body:               `{"message":"scope not found","details":["marble_org_abc"]}`,
 			expectMissingScope: true,
-			expectInMessage:    []string{"status 404", "scope marble_org_abc", "scope not found", "marble_org_abc"},
+			expectInMessage:    []string{"status 404", "scope marble_org_abc", "scope not found (marble_org_abc)"},
 		},
 		{
 			name:               "404 with a non-JSON body is a missing scope and keeps the raw body",
@@ -717,16 +717,9 @@ func TestOpenSanctionsSearchErrorKeepsMotivaReason(t *testing.T) {
 	}
 }
 
-func TestHTTPErrorIsMissingScopeRequiresScopedCall(t *testing.T) {
-	// A 404 reported for a subquery (no scoped endpoint) must not be taken for a missing scope.
+func TestHTTPErrorIsMissingScopeRequiresCallerScope(t *testing.T) {
+	// A 404 without a caller-chosen scope (subquery, default scope) must not be taken for a missing scope.
 	err := &HTTPError{StatusCode: http.StatusNotFound, Message: "subquery q1 failed"}
 	assert.False(t, err.IsMissingScope())
 	assert.Equal(t, "screening API returned status 404: subquery q1 failed", err.Error())
-}
-
-func TestMatchScopeFromPath(t *testing.T) {
-	assert.Equal(t, "marble_org_abc", matchScopeFromPath("/match/marble_org_abc"))
-	assert.Equal(t, "default", matchScopeFromPath("/yente/match/default"))
-	assert.Equal(t, "", matchScopeFromPath("/entities/abc"))
-	assert.Equal(t, "", matchScopeFromPath("/match/"))
 }

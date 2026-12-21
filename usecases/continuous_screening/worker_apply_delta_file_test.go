@@ -300,23 +300,11 @@ func TestBuildOpenSanctionQuery(t *testing.T) {
 	assert.JSONEq(t, string(originalPayload), string(entityPayload))
 }
 
-// A 404 on the organization's scoped search must be recognised as a missing scope whatever Motiva's
-// message, including once wrapped, while subquery 404s and transient errors must not be.
+// isMissingScopeError must see through wrapping, since the search error is wrapped before it reaches the switch.
 func TestIsMissingScopeError(t *testing.T) {
-	scoped404 := &screening.HTTPError{
-		StatusCode: http.StatusNotFound,
-		Message:    "screening API error",
-		Scope:      "marble_org_abc",
-		RawBody:    "anything Motiva returns",
-	}
-
-	assert.True(t, isMissingScopeError(scoped404))
+	scoped404 := &screening.HTTPError{StatusCode: http.StatusNotFound, Scope: "marble_org_abc"}
 	assert.True(t, isMissingScopeError(errors.Wrap(scoped404, "could not search")))
 
-	subquery404 := errors.Join(&screening.HTTPError{StatusCode: http.StatusNotFound, Message: "subquery q1 failed"})
-	assert.False(t, isMissingScopeError(subquery404))
-
 	scoped503 := &screening.HTTPError{StatusCode: http.StatusServiceUnavailable, Scope: "marble_org_abc"}
-	assert.False(t, isMissingScopeError(scoped503))
-	assert.True(t, isTransientScreeningError(scoped503))
+	assert.False(t, isMissingScopeError(errors.Wrap(scoped503, "could not search")))
 }
