@@ -148,8 +148,8 @@ func (uc *Usecase) ChooseQuestionOption(ctx context.Context, questionId uuid.UUI
 			// are restricted to the question's own paths, and the choice may
 			// replace a manual value (OverwriteAll). Settings, computed and
 			// analyst fields are never writable through an option (the
-			// analysis is written by UpdateAnalysis only, which keeps the
-			// declaration's analysis text and the field in step).
+			// analysis has its own write path, which keeps the declaration's
+			// analysis text and the field in step).
 			fills := make([]core.Fill, len(opt.Fills))
 			for i, f := range opt.Fills {
 				if node := spec.NodeAt(f.Path.Template()); node != nil {
