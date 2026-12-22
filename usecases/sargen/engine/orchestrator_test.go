@@ -937,10 +937,12 @@ func TestRunJob_NarrativeDraft(t *testing.T) {
 
 		require.NoError(t, o.RunJob(ctx, f.JobId))
 
-		assert.Equal(t, "Un récit.", f.Repo.decl.NarrativeDraft)
-		require.NotNil(t, f.Repo.decl.NarrativeDraftedAt)
+		sc := f.Repo.decl.StructuredContext
+		require.NotNil(t, sc)
+		assert.Equal(t, "Un récit.", sc.Analysis.Text)
+		assert.Equal(t, string(core.OriginLLM), sc.Analysis.Origin)
+		require.NotNil(t, sc.Analysis.UpdatedAt)
 		assert.Equal(t, "Un récit.", f.Repo.decl.AnalystText())
-		assert.Empty(t, f.Repo.decl.Analysis)
 	})
 	t.Run("refused narrative not stored", func(t *testing.T) {
 		o, f := newTestOrchestrator(t)
@@ -950,8 +952,7 @@ func TestRunJob_NarrativeDraft(t *testing.T) {
 
 		require.Error(t, o.RunJob(ctx, f.JobId))
 
-		assert.Empty(t, f.Repo.decl.NarrativeDraft)
-		assert.Nil(t, f.Repo.decl.NarrativeDraftedAt)
+		assert.Nil(t, f.Repo.decl.StructuredContext)
 	})
 	t.Run("preserves existing structured actions", func(t *testing.T) {
 		o, f := newTestOrchestrator(t)
@@ -973,7 +974,7 @@ func TestRunJob_NarrativeDraft(t *testing.T) {
 		v, ok := valueOf(t, f, "analyse")
 		require.True(t, ok)
 		assert.Equal(t, "Drafted analysis.\n\nAccount frozen.", v.Value)
-		assert.Equal(t, "Drafted analysis.", f.Repo.decl.NarrativeDraft)
+		assert.Equal(t, "Drafted analysis.", f.Repo.decl.StructuredContext.Analysis.Text)
 	})
 	t.Run("rejects narrative whose composition with actions exceeds format limit", func(t *testing.T) {
 		o, f := newTestOrchestrator(t)
@@ -986,7 +987,7 @@ func TestRunJob_NarrativeDraft(t *testing.T) {
 		f.Runner.On(core.TaskKindNarrative, "", Step{Out: core.TaskOutput{Structured: json.RawMessage(`{"narrative":"` + strings.Repeat("a", 19500) + `"}`)}})
 
 		require.Error(t, o.RunJob(ctx, f.JobId))
-		assert.Empty(t, f.Repo.decl.NarrativeDraft)
+		assert.Empty(t, f.Repo.decl.StructuredContext.Analysis.Text)
 	})
 	t.Run("fills analyst leaf after prior manual clear", func(t *testing.T) {
 		o, f := newTestOrchestrator(t)
@@ -999,7 +1000,8 @@ func TestRunJob_NarrativeDraft(t *testing.T) {
 		f.Runner.On(core.TaskKindNarrative, "", Step{Out: core.TaskOutput{Structured: json.RawMessage(`{"narrative":"Drafted after clear."}`)}})
 
 		require.NoError(t, o.RunJob(ctx, f.JobId))
-		assert.Equal(t, "Drafted after clear.", f.Repo.decl.NarrativeDraft)
+		require.NotNil(t, f.Repo.decl.StructuredContext)
+		assert.Equal(t, "Drafted after clear.", f.Repo.decl.StructuredContext.Analysis.Text)
 	})
 	t.Run("stored as the Analysis section, to review", func(t *testing.T) {
 		o, f := newTestOrchestrator(t)
@@ -1024,7 +1026,7 @@ func TestRunJob_NarrativeDraft(t *testing.T) {
 		assert.Equal(t, "New draft.", *sc.Analysis.DraftText)
 		assert.Equal(t, string(core.OriginLLM), sc.Analysis.Origin)
 		assert.False(t, sc.Analysis.Reviewed, "a drafted analysis is to review")
-		assert.Equal(t, f.Repo.decl.NarrativeDraftedAt, sc.Analysis.UpdatedAt)
+		assert.NotNil(t, sc.Analysis.UpdatedAt)
 		assert.Equal(t, "Account frozen.", sc.Actions.Text)
 		v, ok := valueOf(t, f, "analyse")
 		require.True(t, ok)
@@ -1042,7 +1044,6 @@ func TestRunJob_NarrativeDraft(t *testing.T) {
 
 		require.ErrorIs(t, o.RunJob(ctx, f.JobId), ErrAnalysisHumanWritten)
 		assert.Equal(t, "Analyst text", f.Repo.decl.StructuredContext.Analysis.Text)
-		assert.Empty(t, f.Repo.decl.NarrativeDraft)
 	})
 	t.Run("an analysis job asks no backend question", func(t *testing.T) {
 		o, f := newTestOrchestrator(t)
@@ -1058,20 +1059,5 @@ func TestRunJob_NarrativeDraft(t *testing.T) {
 		assert.Equal(t, models.SarJobStatusDone, f.Repo.jobs[f.JobId].Status)
 		assert.Empty(t, questionsOf(t, f, ""))
 		assert.Equal(t, "Un récit.", f.Repo.decl.StructuredContext.Analysis.Text)
-	})
-	t.Run("nonempty manual analysis rejects narrative without completing task", func(t *testing.T) {
-		o, f := newTestOrchestrator(t)
-		seedDocument(t, f, func(d *core.Document) {
-			d.Values[core.Path("analyse")] = core.Value{Value: "Analyst text", Origin: core.OriginManual}
-		})
-		f.Format.Waves = [][]core.TaskSpec{{Spec(core.TaskKindNarrative, "")}}
-		f.Format.StructuredFn = writeAnalyse
-		f.Runner.On(core.TaskKindNarrative, "", Step{Out: core.TaskOutput{Structured: json.RawMessage(`{"narrative":"Overwrite attempt."}`)}})
-
-		require.Error(t, o.RunJob(ctx, f.JobId))
-		assert.Empty(t, f.Repo.decl.NarrativeDraft)
-		for _, task := range f.Repo.tasks {
-			assert.NotEqual(t, models.SarJobStatusDone, task.Status)
-		}
 	})
 }

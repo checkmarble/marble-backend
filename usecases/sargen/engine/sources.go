@@ -166,11 +166,6 @@ func StructuredContextFor(selection []models.SarSelectedObject, dm models.DataMo
 	}
 }
 
-// analystText is what the analyst wrote: the analysis.
-func analystText(decl models.SarDeclaration) string {
-	return decl.AnalystText()
-}
-
 // sourcesOutsideSelection lists the ObjectRefs that a structured output added to
 // the item sources of the document (after versus before) and that are not in
 // the frozen selection.

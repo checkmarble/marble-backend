@@ -58,16 +58,19 @@ func TestSarDeclaration_NarrativeDraft(t *testing.T) {
 
 	before, err := repo.GetSarDeclaration(ctx, exec, declaration.Id)
 	require.NoError(t, err)
-	require.Empty(t, before.NarrativeDraft)
-	require.Nil(t, before.NarrativeDraftedAt)
+	require.Nil(t, before.StructuredContext)
 
-	require.NoError(t, repo.UpdateSarDeclarationNarrative(ctx, exec, declaration.Id, "Un récit.",
-		models.SarStructuredContext{}, time.Now()))
+	at := time.Now().UTC().Truncate(time.Microsecond)
+	narrative := "Un récit."
+	require.NoError(t, repo.UpdateSarDeclarationNarrative(ctx, exec, declaration.Id, models.SarStructuredContext{
+		Analysis: models.SarStructuredContextSection{Text: narrative, DraftText: &narrative, Origin: "llm", UpdatedAt: &at},
+	}))
 
 	after, err := repo.GetSarDeclaration(ctx, exec, declaration.Id)
 	require.NoError(t, err)
-	require.Equal(t, "Un récit.", after.NarrativeDraft)
-	require.NotNil(t, after.NarrativeDraftedAt)
+	require.NotNil(t, after.StructuredContext)
+	require.Equal(t, "Un récit.", after.StructuredContext.Analysis.Text)
+	require.Equal(t, "llm", after.StructuredContext.Analysis.Origin)
 	require.Equal(t, before.Version, after.Version, "the draft does not bump the version")
 }
 
@@ -170,7 +173,7 @@ func TestSarDeclaration_DocumentsStructuredContextRatingsAndComplement(t *testin
 		Analysis: models.SarStructuredContextSection{Text: "Suspicious activity", Origin: "manual", Reviewed: true, UpdatedAt: &now},
 		Actions:  models.SarStructuredContextSection{Text: "Account frozen", Origin: "manual", Reviewed: true, UpdatedAt: &now},
 	}
-	v2, err := repo.UpdateSarDeclarationStructuredContext(ctx, exec, decl.Id, 1, []byte(`{"values":{}}`), "Suspicious activity", sc)
+	v2, err := repo.UpdateSarDeclarationStructuredContext(ctx, exec, decl.Id, 1, []byte(`{"values":{}}`), sc)
 	require.NoError(t, err)
 	require.Equal(t, 2, v2)
 

@@ -23,16 +23,12 @@ const (
 )
 
 type DBSarDeclaration struct {
-	Id             uuid.UUID       `db:"id"`
-	OrganizationId uuid.UUID       `db:"organization_id"`
-	CaseId         uuid.UUID       `db:"case_id"`
-	FormatKey      string          `db:"format_key"`
-	Document       json.RawMessage `db:"document"`
-	Version        int             `db:"version"`
-	Analysis       string          `db:"analysis"`
-	NarrativeDraft string          `db:"narrative_draft"`
-	// NarrativeDraftedAt is null until the Case Agent drafted a narrative.
-	NarrativeDraftedAt           *time.Time      `db:"narrative_drafted_at"`
+	Id                           uuid.UUID       `db:"id"`
+	OrganizationId               uuid.UUID       `db:"organization_id"`
+	CaseId                       uuid.UUID       `db:"case_id"`
+	FormatKey                    string          `db:"format_key"`
+	Document                     json.RawMessage `db:"document"`
+	Version                      int             `db:"version"`
 	CreatedBy                    *uuid.UUID      `db:"created_by"`
 	CreatedAt                    time.Time       `db:"created_at"`
 	UpdatedAt                    time.Time       `db:"updated_at"`
@@ -91,9 +87,6 @@ func AdaptSarDeclaration(db DBSarDeclaration) (models.SarDeclaration, error) {
 		FormatKey:                    db.FormatKey,
 		Document:                     db.Document,
 		Version:                      db.Version,
-		Analysis:                     db.Analysis,
-		NarrativeDraft:               db.NarrativeDraft,
-		NarrativeDraftedAt:           db.NarrativeDraftedAt,
 		CreatedBy:                    db.CreatedBy,
 		CreatedAt:                    db.CreatedAt,
 		UpdatedAt:                    db.UpdatedAt,

@@ -122,20 +122,14 @@ type SarGenerationStateDto struct {
 }
 
 type SarDeclarationDto struct {
-	Id           uuid.UUID `json:"id"`
-	CaseId       uuid.UUID `json:"case_id"`
-	FormatKey    string    `json:"format_key"`
-	FormatStatus string    `json:"format_status"`
-	Version      int       `json:"version"`
-	Analysis     string    `json:"analysis"`
-	// NarrativeDraft is the last analysis the Case Agent drafted (analysis job,
-	// "" when none); NarrativeDraftedAt is null then. The current text is
-	// structured_context.analysis.
-	NarrativeDraft     string     `json:"narrative_draft"`
-	NarrativeDraftedAt *time.Time `json:"narrative_drafted_at"`
-	ExportsCount       int        `json:"exports_count"`
-	LastExportAt       *time.Time `json:"last_export_at"`
-	ActiveJobId        *uuid.UUID `json:"active_job_id"`
+	Id           uuid.UUID  `json:"id"`
+	CaseId       uuid.UUID  `json:"case_id"`
+	FormatKey    string     `json:"format_key"`
+	FormatStatus string     `json:"format_status"`
+	Version      int        `json:"version"`
+	ExportsCount int        `json:"exports_count"`
+	LastExportAt *time.Time `json:"last_export_at"`
+	ActiveJobId  *uuid.UUID `json:"active_job_id"`
 	// SelectionFrozen: the selection can never change again (a generation is
 	// done, or wrote to the document); a new declaration is needed. While
 	// active_job_id is set, the selection is only locked until the job ends.
@@ -661,8 +655,7 @@ func AdaptSarDeclarationDto(st core.DeclarationState) SarDeclarationDto {
 	d := st.Declaration
 	out := SarDeclarationDto{
 		Id: d.Id, CaseId: d.CaseId, FormatKey: d.FormatKey,
-		Version: d.Version, Analysis: d.Analysis,
-		NarrativeDraft: d.NarrativeDraft, NarrativeDraftedAt: d.NarrativeDraftedAt,
+		Version:          d.Version,
 		ContextTruncated: st.ContextTruncated,
 		ExportsCount:     st.ExportsCount, LastExportAt: st.LastExportAt, ActiveJobId: st.ActiveJobId,
 		SelectionFrozen: st.SelectionFrozen,

@@ -1,7 +1,6 @@
 package models
 
 import (
-	"cmp"
 	"fmt"
 	"strings"
 	"time"
@@ -87,14 +86,9 @@ type SarDeclaration struct {
 	FormatKey      string
 	Document       []byte
 	Version        int
-	Analysis       string
-	// NarrativeDraft is the last analysis the Case Agent drafted from the case
-	// (analysis job); NarrativeDraftedAt when it did.
-	NarrativeDraft     string
-	NarrativeDraftedAt *time.Time
-	CreatedBy          *uuid.UUID
-	CreatedAt          time.Time
-	UpdatedAt          time.Time
+	CreatedBy      *uuid.UUID
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
 
 	// Status is the life cycle state. SubmittedAt/By: the last send for review
 	// (kept after a recall or a send back). CancelledAt/By and CancelReason are
@@ -106,8 +100,10 @@ type SarDeclaration struct {
 	CancelledBy  *uuid.UUID
 	CancelReason *string
 
-	// StructuredContext holds the two-section Analysis and Actions narrative.
-	// Nil for legacy declarations until written through structured-context.
+	// StructuredContext holds the analysis: the Analysis section (written by
+	// the analyst or drafted by the Case Agent) and the Actions section of the
+	// formats that have one. It is the only place the analysis is stored. Nil
+	// until one of them is written.
 	StructuredContext *SarStructuredContext
 
 	// ComplementOf links a complement SAR to the source Filed SAR on the same
@@ -197,38 +193,22 @@ type SarDeclarationTransition struct {
 	CreatedAt     time.Time
 }
 
-// AnalystText is the text the generation reads as the analyst's analysis: what
-// the analyst wrote (including structured Actions when Analysis is present),
-// else the narrative the Case Agent drafted. An explicit manual clear of
-// structured Analysis prevents falling back to an older NarrativeDraft.
+// AnalystText is the text the generation reads as the analyst's analysis: the
+// Analysis section, followed by the Actions section when it has text.
 func (d SarDeclaration) AnalystText() string {
-	var analysis, actions string
-	var explicitlyCleared bool
-	if d.StructuredContext != nil {
-		analysis = strings.TrimSpace(d.StructuredContext.Analysis.Text)
-		actions = strings.TrimSpace(d.StructuredContext.Actions.Text)
-		if analysis == "" && d.StructuredContext.Analysis.Origin == "manual" && d.StructuredContext.Analysis.Reviewed {
-			// Only treat as explicitly cleared when no newer narrative draft
-			// was generated after the clear.
-			if d.NarrativeDraftedAt == nil ||
-				(d.StructuredContext.Analysis.UpdatedAt != nil && !d.NarrativeDraftedAt.After(*d.StructuredContext.Analysis.UpdatedAt)) {
-				explicitlyCleared = true
-			}
-		}
+	if d.StructuredContext == nil {
+		return ""
 	}
-	if !explicitlyCleared {
-		analysis = cmp.Or(analysis, strings.TrimSpace(d.Analysis), strings.TrimSpace(d.NarrativeDraft))
-	}
-	if analysis != "" {
-		if actions != "" {
-			return analysis + "\n\n" + actions
-		}
+	analysis := strings.TrimSpace(d.StructuredContext.Analysis.Text)
+	actions := strings.TrimSpace(d.StructuredContext.Actions.Text)
+	switch {
+	case analysis != "" && actions != "":
+		return analysis + "\n\n" + actions
+	case analysis != "":
 		return analysis
-	}
-	if explicitlyCleared {
+	default:
 		return actions
 	}
-	return ""
 }
 
 type SarOrgFormatSettings struct {

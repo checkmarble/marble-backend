@@ -90,14 +90,9 @@ func (uc *Usecase) UpdateStructuredContext(
 			return errors.Wrap(err, "cannot encode declaration document")
 		}
 
-		nextAnalysis := e.Analysis
-		if section == models.SarContextSectionAnalysis && text != nil {
-			nextAnalysis = sc.Analysis.Text
-		}
 		// The effective context is stored only along with a change: a no-op
-		// edit of a legacy declaration keeps it without a stored context.
-		if sectionChanged || nextAnalysis != e.Analysis || !bytes.Equal(afterDoc, beforeDoc) {
-			e.Analysis = nextAnalysis
+		// edit keeps the declaration without a stored context.
+		if sectionChanged || !bytes.Equal(afterDoc, beforeDoc) {
 			e.StructuredContext = &sc
 		}
 		return nil

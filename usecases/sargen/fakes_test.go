@@ -21,28 +21,10 @@ import (
 	"github.com/checkmarble/marble-backend/utils"
 )
 
-// writeAnalysis stands in for the analyst writing the analysis, which has no
-// route of its own here: it stores the text and writes it in the format's
-// analyst field as a manual value, under the same version check as any edit.
+// writeAnalysis writes the Analysis section as the analyst does
+// (UpdateStructuredContext).
 func writeAnalysis(ctx context.Context, uc *Usecase, id uuid.UUID, version int, analysis string) (core.DeclarationState, error) {
-	return uc.editDeclaration(ctx, id, version, func(e *declarationEdit) error {
-		e.Analysis = analysis
-		path, err := e.Format.Spec().AnalystLeaf()
-		if err != nil || path == "" {
-			return err
-		}
-		res := core.ApplyFills(e.Format.Spec(), e.Doc, []core.Fill{{
-			Path: path, Value: analysis, Origin: core.OriginManual,
-		}}, core.ApplyOptions{Overwrite: core.OverwriteAll})
-		issues := make([]core.Issue, 0, len(res.Rejected))
-		for _, r := range res.Rejected {
-			issues = append(issues, r.Issue)
-		}
-		if len(issues) > 0 {
-			return issuesToError(issues)
-		}
-		return nil
-	})
+	return uc.UpdateStructuredContext(ctx, id, version, models.SarContextSectionAnalysis, &analysis, nil)
 }
 
 // fakes groups the in-memory collaborators of a test usecase.
@@ -409,10 +391,10 @@ func (r *fakeRepo) ListSarDeclarationsByCase(_ context.Context, _ repositories.E
 }
 
 func (r *fakeRepo) UpdateSarDeclarationDocument(_ context.Context, _ repositories.Executor, id uuid.UUID,
-	expectedVersion int, document []byte, analysis string,
+	expectedVersion int, document []byte,
 ) (int, error) {
 	return r.updateVersioned(id, expectedVersion, func(d *models.SarDeclaration) {
-		d.Document, d.Analysis = document, analysis
+		d.Document = document
 	})
 }
 
@@ -433,10 +415,10 @@ func (r *fakeRepo) updateVersioned(id uuid.UUID, expectedVersion int, mutate fun
 }
 
 func (r *fakeRepo) UpdateSarDeclarationStructuredContext(_ context.Context, _ repositories.Executor, id uuid.UUID,
-	expectedVersion int, document []byte, analysis string, sc *models.SarStructuredContext,
+	expectedVersion int, document []byte, sc *models.SarStructuredContext,
 ) (int, error) {
 	return r.updateVersioned(id, expectedVersion, func(d *models.SarDeclaration) {
-		d.Document, d.Analysis, d.StructuredContext = document, analysis, sc
+		d.Document, d.StructuredContext = document, sc
 	})
 }
 
@@ -487,7 +469,7 @@ func (r *fakeRepo) DeleteSarDeclarationDocument(_ context.Context, _ repositorie
 }
 
 func (r *fakeRepo) UpdateSarDeclarationNarrative(_ context.Context, _ repositories.Executor, id uuid.UUID,
-	narrative string, sc models.SarStructuredContext, at time.Time,
+	sc models.SarStructuredContext,
 ) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -495,7 +477,7 @@ func (r *fakeRepo) UpdateSarDeclarationNarrative(_ context.Context, _ repositori
 	if !ok {
 		return models.NotFoundError
 	}
-	d.NarrativeDraft, d.NarrativeDraftedAt, d.StructuredContext = narrative, &at, &sc
+	d.StructuredContext = &sc
 	r.Declarations[id] = d
 	return nil
 }

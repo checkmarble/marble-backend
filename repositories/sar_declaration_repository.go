@@ -62,12 +62,12 @@ func (repo *MarbleDbRepository) CreateSarDeclaration(ctx context.Context, exec E
 		Insert(dbmodels.TABLE_SAR_DECLARATIONS).
 		Columns(
 			"id", "organization_id", "case_id", "format_key",
-			"document", "analysis", "created_by", "status",
+			"document", "created_by", "status",
 			"structured_context", "complement_of", "complement_of_receipt_reference",
 		).
 		Values(
 			d.Id, d.OrganizationId, d.CaseId, d.FormatKey,
-			json.RawMessage(d.Document), d.Analysis, d.CreatedBy, string(status),
+			json.RawMessage(d.Document), d.CreatedBy, string(status),
 			scVal, d.ComplementOf, d.ComplementOfReceiptReference,
 		)
 	err = ExecBuilder(ctx, exec, query)
@@ -134,12 +134,9 @@ func execVersionedSarUpdate(ctx context.Context, exec Executor, query squirrel.U
 	return *newVersion, nil
 }
 
-func updateSarDeclarationDocumentQuery(
-	id uuid.UUID, expectedVersion int, document []byte, analysis string,
-) squirrel.UpdateBuilder {
+func updateSarDeclarationDocumentQuery(id uuid.UUID, expectedVersion int, document []byte) squirrel.UpdateBuilder {
 	return versionedSarUpdateQuery(id, expectedVersion).
-		Set("document", json.RawMessage(document)).
-		Set("analysis", analysis)
+		Set("document", json.RawMessage(document))
 }
 
 // UpdateSarDeclarationDocument performs an optimistic-concurrency update: it
@@ -147,21 +144,20 @@ func updateSarDeclarationDocumentQuery(
 // models.ErrSarVersionConflict is returned and nothing is written.
 func (repo *MarbleDbRepository) UpdateSarDeclarationDocument(
 	ctx context.Context, exec Executor, id uuid.UUID, expectedVersion int,
-	document []byte, analysis string,
+	document []byte,
 ) (int, error) {
 	if err := validateMarbleDbExecutor(exec); err != nil {
 		return 0, err
 	}
-	query := updateSarDeclarationDocumentQuery(id, expectedVersion, document, analysis)
+	query := updateSarDeclarationDocumentQuery(id, expectedVersion, document)
 	return execVersionedSarUpdate(ctx, exec, query)
 }
 
-// UpdateSarDeclarationStructuredContext updates the declaration document,
-// analysis and structured_context atomically under an optimistic
-// version lock.
+// UpdateSarDeclarationStructuredContext updates the declaration document and
+// structured_context atomically under an optimistic version lock.
 func (repo *MarbleDbRepository) UpdateSarDeclarationStructuredContext(
 	ctx context.Context, exec Executor, id uuid.UUID, expectedVersion int,
-	document []byte, analysis string, sc *models.SarStructuredContext,
+	document []byte, sc *models.SarStructuredContext,
 ) (int, error) {
 	if err := validateMarbleDbExecutor(exec); err != nil {
 		return 0, err
@@ -170,7 +166,7 @@ func (repo *MarbleDbRepository) UpdateSarDeclarationStructuredContext(
 	if err != nil {
 		return 0, errors.Wrap(err, "cannot marshal sar structured_context")
 	}
-	query := updateSarDeclarationDocumentQuery(id, expectedVersion, document, analysis).
+	query := updateSarDeclarationDocumentQuery(id, expectedVersion, document).
 		Set("structured_context", scVal)
 	return execVersionedSarUpdate(ctx, exec, query)
 }
@@ -270,13 +266,11 @@ func (repo *MarbleDbRepository) ListSarDeclarationTransitions(
 		dbmodels.AdaptSarDeclarationTransition)
 }
 
-// UpdateSarDeclarationNarrative stores the narrative the Case Agent drafted at
-// the given time, with the structured context that holds it as its Analysis
-// section. It does not change the document version (the document write that
-// goes with it does).
+// UpdateSarDeclarationNarrative stores the structured context that holds the
+// narrative the Case Agent drafted as its Analysis section. It does not change
+// the document version (the document write that goes with it does).
 func (repo *MarbleDbRepository) UpdateSarDeclarationNarrative(
-	ctx context.Context, exec Executor, id uuid.UUID, narrative string,
-	sc models.SarStructuredContext, at time.Time,
+	ctx context.Context, exec Executor, id uuid.UUID, sc models.SarStructuredContext,
 ) error {
 	if err := validateMarbleDbExecutor(exec); err != nil {
 		return err
@@ -287,8 +281,6 @@ func (repo *MarbleDbRepository) UpdateSarDeclarationNarrative(
 	}
 	return ExecBuilder(ctx, exec, NewQueryBuilder().
 		Update(dbmodels.TABLE_SAR_DECLARATIONS).
-		Set("narrative_draft", narrative).
-		Set("narrative_drafted_at", at).
 		Set("structured_context", scVal).
 		Where("id = ?", id))
 }

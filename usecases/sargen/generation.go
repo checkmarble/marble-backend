@@ -210,8 +210,7 @@ func (uc *Usecase) StartGeneration(ctx context.Context, id uuid.UUID) (models.Sa
 			return errors.Wrap(err, "cannot encode declaration document")
 		}
 		if !bytes.Equal(before, after) {
-			if _, err := uc.repository.UpdateSarDeclarationDocument(ctx, tx, id, locked.Version, after,
-				locked.Analysis); err != nil {
+			if _, err := uc.repository.UpdateSarDeclarationDocument(ctx, tx, id, locked.Version, after); err != nil {
 				return err
 			}
 		}
@@ -559,8 +558,8 @@ func (uc *Usecase) resumeLocked(ctx context.Context, tx repositories.Transaction
 
 // StartAnalysis starts an `analysis` job: the Case Agent drafts the Analysis
 // section of the structured context from the case data alone (case context,
-// selected and context-only objects, extra information), and stores it, to
-// review, before the generation reads it.
+// selected and context-only objects), and stores it, to review, before the
+// generation reads it.
 //
 //   - same AI access check as StartGeneration;
 //   - the SAR must be Pending; 409 models.ErrSarJobAlreadyActive when a job is
@@ -648,11 +647,7 @@ func (uc *Usecase) checkAnalysisPreconditions(ctx context.Context, tx repositori
 	if err != nil {
 		return nil, err
 	}
-	doc, err := decodeDocument(locked.Document)
-	if err != nil {
-		return nil, err
-	}
-	sc := core.EffectiveStructuredContext(locked, doc, format.Spec())
+	sc := core.EffectiveStructuredContext(locked)
 	switch {
 	case core.AnalysisHumanWritten(sc):
 		return nil, ErrAnalysisHumanWritten

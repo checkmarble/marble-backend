@@ -52,6 +52,13 @@ func planDoc(persons, transactions int) *core.Document {
 }
 
 // planDone turns specs into done tasks, as the orchestrator stores them.
+// analysed is a declaration whose Analysis section holds text.
+func analysed(text string) models.SarDeclaration {
+	return models.SarDeclaration{StructuredContext: &models.SarStructuredContext{
+		Analysis: models.SarStructuredContextSection{Text: text, Origin: "manual"},
+	}}
+}
+
 func planDone(specs ...core.TaskSpec) []models.SarGenerationTask {
 	out := make([]models.SarGenerationTask, 0, len(specs))
 	for _, s := range specs {
@@ -211,14 +218,14 @@ func TestPlan_FirstStepIsPlacementAfterTheUnderstanding(t *testing.T) {
 	gen := models.SarJobKindGenerate
 
 	// The first wave is exactly the understanding.
-	analysed := models.SarDeclaration{Analysis: "Analyse du soupçon."}
-	specs := f.Plan(core.PlanState{JobKind: gen, Doc: core.NewDocument(), Declaration: analysed})
+	decl := analysed("Analyse du soupçon.")
+	specs := f.Plan(core.PlanState{JobKind: gen, Doc: core.NewDocument(), Declaration: decl})
 	require.Len(t, specs, 1)
 	assert.Equal(t, stepUnderstanding, specs[0].Kind)
 	assert.Equal(t, "sar_generation/tracfin/understanding.md", specs[0].PromptPath)
 
 	// Then the placement.
-	specs = f.Plan(core.PlanState{JobKind: gen, Doc: core.NewDocument(), Declaration: analysed, Done: planDone(specs[0])})
+	specs = f.Plan(core.PlanState{JobKind: gen, Doc: core.NewDocument(), Declaration: decl, Done: planDone(specs[0])})
 	require.Len(t, specs, 1)
 	assert.Equal(t, stepPlacement, specs[0].Kind)
 	assert.Equal(t, "sar_generation/tracfin/placement.md", specs[0].PromptPath)
@@ -249,7 +256,9 @@ func TestPlan_AnalysisJobOnlyDraftsTheNarrative(t *testing.T) {
 	assert.Equal(t, 20000, specs[0].Payload["max_length"])
 
 	// An existing analysis is redrafted (the usecase decides whether it may be).
-	drafted := models.SarDeclaration{NarrativeDraft: "Le client a effectué des virements atypiques."}
+	drafted := models.SarDeclaration{StructuredContext: &models.SarStructuredContext{
+		Analysis: models.SarStructuredContextSection{Text: "Le client a effectué des virements atypiques.", Origin: "llm"},
+	}}
 	specs = f.Plan(core.PlanState{JobKind: analysis, Doc: core.NewDocument(), Declaration: drafted})
 	require.Len(t, specs, 1)
 	assert.Equal(t, core.TaskKindNarrative, specs[0].Kind)
@@ -631,7 +640,7 @@ func TestPlan_IsDeterministic(t *testing.T) {
 
 // planUnderstandingDone is a done understanding task holding a note, as the
 // orchestrator stores it (the structured output in the task output).
-// payload is the analyst payload (the analysis) it was planned with.
+// payload is the analyst payload (analysis) it was planned with.
 func planUnderstandingDone(note string, payload map[string]any) []models.SarGenerationTask {
 	done := planDone(core.TaskSpec{Kind: stepUnderstanding, Payload: payload})
 	done[0].Output = []byte(`{"applied":[],"rejected":[],"conflicts":[],"questions":0,"findings":0,"structured":` + note + `}`)
@@ -642,12 +651,10 @@ func TestPlan_EveryStepReceivesTheNoteAndTheAnalysis(t *testing.T) {
 	f := planFormat(t)
 	const note = `{"summary":"the story","typology":"","entities":[]}`
 	st := core.PlanState{
-		JobKind: models.SarJobKindGenerate,
-		Declaration: models.SarDeclaration{
-			Analysis: "  Le client est président.  ",
-		},
-		Doc:  planDoc(1, 3),
-		Done: planUnderstandingDone(note, map[string]any{"analysis": "Le client est président."}),
+		JobKind:     models.SarJobKindGenerate,
+		Declaration: analysed("  Le client est président.  "),
+		Doc:         planDoc(1, 3),
+		Done:        planUnderstandingDone(note, map[string]any{"analysis": "Le client est président."}),
 	}
 	// A blocking form issue on a person plans a correction wave.
 	st.Issues = []core.Issue{{Path: "personnes.pp[pp-1].etatCivil.dateNaissance", Code: core.CodeBadDate, Severity: core.SeverityBlocking}}
@@ -705,7 +712,7 @@ func TestPlan_StepsWithoutNoteStillGetTheAnalysis(t *testing.T) {
 	f := planFormat(t)
 	st := core.PlanState{
 		JobKind:     models.SarJobKindGenerate,
-		Declaration: models.SarDeclaration{Analysis: "texte"},
+		Declaration: analysed("texte"),
 		Doc:         planDoc(1, 1),
 		Done:        planPlacementDone(), // an old job: placed without a note
 	}
@@ -724,7 +731,7 @@ func TestPlan_StepsWithoutNoteStillGetTheAnalysis(t *testing.T) {
 func TestPlan_ReviewJobStillOnlyPlansTheReviewWithoutNote(t *testing.T) {
 	f := planFormat(t)
 	specs := f.Plan(core.PlanState{
-		JobKind: models.SarJobKindReview, Declaration: models.SarDeclaration{Analysis: "texte"}, Doc: planDoc(1, 1),
+		JobKind: models.SarJobKindReview, Declaration: analysed("texte"), Doc: planDoc(1, 1),
 	})
 	require.Len(t, specs, 1)
 	assert.Equal(t, core.TaskKindReview, specs[0].Kind)
@@ -861,7 +868,7 @@ func TestPlan_UnderstandingIsMadeAgainForAnotherAnalysis(t *testing.T) {
 	f := planFormat(t)
 	st := core.PlanState{
 		JobKind:     models.SarJobKindGenerate,
-		Declaration: models.SarDeclaration{Analysis: "nouvelle analyse"},
+		Declaration: analysed("nouvelle analyse"),
 		Doc:         planDoc(1, 1),
 		Done: append(planUnderstandingDone(`{"summary":"old"}`, map[string]any{"analysis": "ancienne analyse"}),
 			planPlacementDone()...),

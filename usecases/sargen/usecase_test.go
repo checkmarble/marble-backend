@@ -562,7 +562,7 @@ func TestUpdateFields_AnalystPathRejected(t *testing.T) {
 
 	_, err := uc.UpdateFields(f.Ctx, d.Id, d.Version, []core.Fill{{Path: "analyse", Value: "texte"}})
 	require.ErrorIs(t, err, models.BadParameterError)
-	require.ErrorContains(t, err, "use the analysis update")
+	require.ErrorContains(t, err, "write it through the structured context")
 	require.Equal(t, d.Version, f.Repo.Declarations[d.Id].Version)
 }
 

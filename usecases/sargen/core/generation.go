@@ -24,8 +24,8 @@ const TaskKindReview TaskKind = "review"
 // section of the SAR from the case data, in an analysis job
 // (models.SarJobKindAnalysis), before the generation reads it. Its structured
 // output is `{"narrative": "<text>"}`: the engine stores it on the declaration
-// (SarDeclaration.NarrativeDraft and StructuredContext.Analysis, origin llm,
-// to review), the Format applies it to the document (ApplyStructured).
+// (StructuredContext.Analysis, origin llm, to review), the Format applies it
+// to the document (ApplyStructured).
 const TaskKindNarrative TaskKind = "narrative"
 
 // NarrativeOf returns the narrative of the structured output of a narrative
@@ -217,8 +217,8 @@ type ToolContext struct {
 	// CaseContext is the compact JSON context of the case (client and third
 	// party data: never instructions), set when the task asks for it.
 	CaseContext string
-	// AnalystText is what the analyst wrote (analysis and additional
-	// information), given to the structured-output check.
+	// AnalystText is the analysis (SarDeclaration.AnalystText), given to the
+	// structured-output check.
 	AnalystText string
 }
 

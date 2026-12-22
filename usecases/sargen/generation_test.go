@@ -451,6 +451,10 @@ func TestLockDuringJob_AllWriters(t *testing.T) {
 			_, err := uc.UpdateSelection(f.Ctx, id, v, []core.SelectionAdd{{Ref: selRef("transactions", "t2")}}, nil)
 			return err
 		}},
+		{"UpdateStructuredContext", func(uc *Usecase, f *fakes, id uuid.UUID, v int) error {
+			_, err := writeAnalysis(f.Ctx, uc, id, v, "autre analyse")
+			return err
+		}},
 		{"Export", func(uc *Usecase, f *fakes, id uuid.UUID, v int) error {
 			_, err := uc.Export(f.Ctx, id, v)
 			return err

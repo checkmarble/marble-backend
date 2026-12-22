@@ -254,13 +254,13 @@ func selectionRefs(sel []models.SarSelectedObject) []core.ObjectRef {
 
 // narrativeSpec drafts the Analysis section of the SAR from the case context
 // and the selected objects (structured output, no fills). The payload carries
-// the characters left for it beside the Actions section ("max_length", absent
-// when the format sets no limit).
+// the characters left for it beside the Actions section ("max_length"; no
+// payload when the format sets no limit).
 func (f *format) narrativeSpec(st core.PlanState) core.TaskSpec {
 	schema := narrativeSchema()
-	payload := map[string]any{}
+	var payload map[string]any
 	if maxLen := f.narrativeMaxLength(st.Declaration); maxLen > 0 {
-		payload["max_length"] = maxLen
+		payload = map[string]any{"max_length": maxLen}
 	}
 	return core.TaskSpec{
 		Kind:         core.TaskKindNarrative,
@@ -674,8 +674,8 @@ func sharedPayload(st core.PlanState, extra map[string]any) map[string]any {
 	return p
 }
 
-// understandingPayloadOf returns the analyst payload (the analysis)
-// the done understanding task was planned with, JSON-encoded.
+// understandingPayloadOf returns the analyst payload (the analysis) the done
+// understanding task was planned with, JSON-encoded.
 func understandingPayloadOf(t models.SarGenerationTask) string {
 	var in struct {
 		Spec core.TaskSpec `json:"spec"`
@@ -729,16 +729,14 @@ func understandingOf(done []models.SarGenerationTask, st core.PlanState) any {
 	return nil
 }
 
-// analystPayload is what the analyst wrote: the analysis. Absent when empty.
+// analystPayload is the analysis (SarDeclaration.AnalystText). Absent when
+// empty.
 func analystPayload(st core.PlanState) map[string]any {
-	p := map[string]any{}
-	if a := st.Declaration.AnalystText(); a != "" {
-		p["analysis"] = a
-	}
-	if len(p) == 0 {
+	a := st.Declaration.AnalystText()
+	if a == "" {
 		return nil
 	}
-	return p
+	return map[string]any{"analysis": a}
 }
 
 // correctionSpecs plans one correction task per root item holding blocking

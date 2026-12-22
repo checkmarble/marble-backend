@@ -7,7 +7,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/checkmarble/marble-backend/models"
-	"github.com/checkmarble/marble-backend/pure_utils"
 )
 
 // StructuredContextSectionView is the API view of one Structured context
@@ -48,65 +47,16 @@ func ComposeStructuredContext(analysis, actions string) string {
 	}
 }
 
-// EffectiveStructuredContext returns the stored StructuredContext of d, or a
-// fallback derived from legacy Analysis / NarrativeDraft / document analyst
-// leaf when d.StructuredContext is nil.
-func EffectiveStructuredContext(d models.SarDeclaration, doc *Document, spec *Spec) models.SarStructuredContext {
+// EffectiveStructuredContext returns the stored StructuredContext of d, or an
+// empty one while nothing was written, with the origin of each section set.
+func EffectiveStructuredContext(d models.SarDeclaration) models.SarStructuredContext {
+	var sc models.SarStructuredContext
 	if d.StructuredContext != nil {
-		sc := *d.StructuredContext
-		sc.Analysis.Origin = cmp.Or(sc.Analysis.Origin, string(OriginManual))
-		sc.Actions.Origin = cmp.Or(sc.Actions.Origin, string(OriginManual))
-		// Hydrate draft text if the Case Agent drafted a narrative after creation.
-		if d.NarrativeDraft != "" {
-			draft := d.NarrativeDraft
-			newerDraft := d.NarrativeDraftedAt != nil && (sc.Analysis.UpdatedAt == nil || d.NarrativeDraftedAt.After(*sc.Analysis.UpdatedAt))
-			if sc.Analysis.DraftText == nil || newerDraft {
-				sc.Analysis.DraftText = &draft
-			}
-			if strings.TrimSpace(sc.Analysis.Text) == "" && (!sc.Analysis.Reviewed || newerDraft) {
-				sc.Analysis.Text = d.NarrativeDraft
-				sc.Analysis.Origin = string(OriginLLM)
-				sc.Analysis.Reviewed = false
-				sc.Analysis.UpdatedAt = d.NarrativeDraftedAt
-			}
-		}
-		return sc
+		sc = *d.StructuredContext
 	}
-
-	var leafVal Value
-	var hasLeaf bool
-	if spec != nil && doc != nil {
-		if path, err := spec.AnalystLeaf(); err == nil && path != "" {
-			leafVal, hasLeaf = doc.Values[path]
-		}
-	}
-
-	analysis := models.SarStructuredContextSection{
-		DraftText: pure_utils.NilIfZero(d.NarrativeDraft),
-		Origin:    string(OriginManual),
-	}
-	switch {
-	case strings.TrimSpace(d.Analysis) != "":
-		analysis.Text = d.Analysis
-		analysis.Reviewed = true
-	case d.NarrativeDraft != "":
-		analysis.Text = d.NarrativeDraft
-		analysis.Origin = string(OriginLLM)
-		analysis.Reviewed = hasLeaf && leafVal.Reviewed
-		analysis.UpdatedAt = d.NarrativeDraftedAt
-	case hasLeaf && leafVal.Value != "":
-		origin := normalizeContextOrigin(string(leafVal.Origin))
-		analysis.Text = leafVal.Value
-		analysis.Origin = origin
-		analysis.Reviewed = leafVal.Reviewed || origin == string(OriginManual)
-	}
-
-	return models.SarStructuredContext{
-		Analysis: analysis,
-		Actions: models.SarStructuredContextSection{
-			Origin: string(OriginManual),
-		},
-	}
+	sc.Analysis.Origin = cmp.Or(sc.Analysis.Origin, string(OriginManual))
+	sc.Actions.Origin = cmp.Or(sc.Actions.Origin, string(OriginManual))
+	return sc
 }
 
 // AnalysisHumanWritten tells whether the Analysis section holds text the
@@ -136,8 +86,8 @@ func StructuredContextLimits(spec *Spec) *int {
 
 // BuildStructuredContextView constructs the DTO-ready view of a declaration's
 // Structured context including composed length and limits.
-func BuildStructuredContextView(d models.SarDeclaration, doc *Document, spec *Spec) *StructuredContextView {
-	sc := EffectiveStructuredContext(d, doc, spec)
+func BuildStructuredContextView(d models.SarDeclaration, spec *Spec) *StructuredContextView {
+	sc := EffectiveStructuredContext(d)
 	maxLen := StructuredContextLimits(spec)
 	hasActions := spec.HasContextSection(models.SarContextSectionActions)
 	actionsText := ""

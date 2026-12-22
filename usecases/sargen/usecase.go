@@ -30,9 +30,9 @@ type SarDeclarationRepository interface {
 	ListSarDeclarationsByCase(ctx context.Context, exec repositories.Executor, caseId uuid.UUID) ([]models.SarDeclaration, error)
 	// UpdateSarDeclarationDocument returns the new version, or models.ErrSarVersionConflict.
 	UpdateSarDeclarationDocument(ctx context.Context, exec repositories.Executor, id uuid.UUID,
-		expectedVersion int, document []byte, analysis string) (int, error)
+		expectedVersion int, document []byte) (int, error)
 	UpdateSarDeclarationStructuredContext(ctx context.Context, exec repositories.Executor, id uuid.UUID,
-		expectedVersion int, document []byte, analysis string, sc *models.SarStructuredContext) (int, error)
+		expectedVersion int, document []byte, sc *models.SarStructuredContext) (int, error)
 	BumpSarDeclarationVersion(ctx context.Context, exec repositories.Executor, id uuid.UUID,
 		expectedVersion int) (int, error)
 	GetSarOrgFormatSettings(ctx context.Context, exec repositories.Executor, orgId uuid.UUID,
@@ -325,7 +325,8 @@ func (uc *Usecase) buildState(ctx context.Context, exec repositories.Executor, d
 	if err != nil {
 		return core.DeclarationState{}, err
 	}
-	todo, err := withShortAnalysis(buildTodo(format.Spec(), confirmComputedOf(format), issues, doc, open), format.Spec(), d.Analysis)
+	todo, err := withShortAnalysis(buildTodo(format.Spec(), confirmComputedOf(format), issues, doc, open),
+		format.Spec(), core.EffectiveStructuredContext(d))
 	if err != nil {
 		return core.DeclarationState{}, err
 	}
@@ -364,7 +365,7 @@ func (uc *Usecase) buildState(ctx context.Context, exec repositories.Executor, d
 		Generation:           uc.lastJobState(jobs, models.SarJobKindGenerate, now),
 		AnalysisGeneration:   uc.lastJobState(jobs, models.SarJobKindAnalysis, now),
 		AllowedActions:       actions,
-		StructuredContext:    core.BuildStructuredContextView(d, doc, format.Spec()),
+		StructuredContext:    core.BuildStructuredContextView(d, format.Spec()),
 		LinkedDocumentsCount: linkedDocsCount,
 		Acknowledgment:       acknowledgment,
 	}, nil
@@ -504,20 +505,8 @@ func (uc *Usecase) CreateDeclarationWithComplement(
 
 		if source != nil {
 			decl.ComplementOf = utils.Ptr(source.Id)
-			decl.Analysis = source.Analysis
-
-			srcDoc, err := decodeDocument(source.Document)
-			if err != nil {
-				return err
-			}
-			var srcSpec *core.Spec
-			if srcFormat, fmtErr := uc.formatOf(*source); fmtErr == nil {
-				srcSpec = srcFormat.Spec()
-			}
-			effectiveSC := core.EffectiveStructuredContext(*source, srcDoc, srcSpec)
-			if source.StructuredContext != nil || strings.TrimSpace(effectiveSC.Analysis.Text) != "" ||
-				strings.TrimSpace(effectiveSC.Actions.Text) != "" {
-				decl.StructuredContext = &effectiveSC
+			if source.StructuredContext != nil {
+				decl.StructuredContext = utils.Ptr(*source.StructuredContext)
 			}
 
 			if source.FormatKey == key.String() && len(source.Document) > 0 {
@@ -637,31 +626,20 @@ func (uc *Usecase) ListDeclarations(ctx context.Context, caseId uuid.UUID) ([]mo
 }
 
 // declarationEdit is what an edit may change on one declaration row: the
-// document (its values) and the analysis column. Format is
-// read only. AfterSave, when the edit sets it, runs in the same transaction
+// document (its values) and the structured context. Format is read only. AfterSave, when the edit sets it, runs in the same transaction
 // once the row is saved, or left as is when nothing changed (closing the
 // questions a value answers, for example).
 type declarationEdit struct {
 	Format            core.Format
 	Doc               *core.Document
-	Analysis          string
 	StructuredContext *models.SarStructuredContext
-	// NarrativeDraft and NarrativeDraftedAt are the stored draft of the Case
-	// Agent (read-only here).
-	NarrativeDraft     string
-	NarrativeDraftedAt *time.Time
-	AfterSave          func(tx repositories.Transaction) error
+	AfterSave         func(tx repositories.Transaction) error
 }
 
 // effectiveContext is the structured context of the declaration as edited so
 // far (core.EffectiveStructuredContext).
 func (e *declarationEdit) effectiveContext() models.SarStructuredContext {
-	return core.EffectiveStructuredContext(models.SarDeclaration{
-		Analysis:           e.Analysis,
-		NarrativeDraft:     e.NarrativeDraft,
-		NarrativeDraftedAt: e.NarrativeDraftedAt,
-		StructuredContext:  e.StructuredContext,
-	}, e.Doc, e.Format.Spec())
+	return core.EffectiveStructuredContext(models.SarDeclaration{StructuredContext: e.StructuredContext})
 }
 
 // editDeclaration loads the declaration, checks access, locks the row, refuses
@@ -669,7 +647,7 @@ func (e *declarationEdit) effectiveContext() models.SarStructuredContext {
 // generation job is active (ErrGenerationInProgress, checked
 // under the row lock) and checks the version (a stale one returns
 // models.ErrSarVersionConflict), then lets fn change the document and/or the
-// texts. fn returns an error to abort: nothing is written. A change is saved
+// structured context. fn returns an error to abort: nothing is written. A change is saved
 // with version+1; an edit that changes nothing writes nothing and keeps the
 // version. AfterSave runs in both cases, then the questions of the format are
 // brought in line with the document (refreshFormatQuestions).
@@ -720,11 +698,7 @@ func (uc *Usecase) editDeclaration(ctx context.Context, id uuid.UUID, version in
 		if d.StructuredContext != nil {
 			scCopy = utils.Ptr(*d.StructuredContext)
 		}
-		e := declarationEdit{
-			Format: format, Doc: doc, Analysis: d.Analysis,
-			StructuredContext: scCopy, NarrativeDraft: d.NarrativeDraft,
-			NarrativeDraftedAt: d.NarrativeDraftedAt,
-		}
+		e := declarationEdit{Format: format, Doc: doc, StructuredContext: scCopy}
 		if err := fn(&e); err != nil {
 			return err
 		}
@@ -737,20 +711,20 @@ func (uc *Usecase) editDeclaration(ctx context.Context, id uuid.UUID, version in
 			return err
 		}
 		scChanged := !bytes.Equal(afterSC, beforeSC)
-		if !bytes.Equal(raw, before) || e.Analysis != d.Analysis || scChanged {
+		if !bytes.Equal(raw, before) || scChanged {
 			// Something changed (otherwise no write and no version bump: a bump
 			// would make a colleague's next write fail with a version conflict).
 			var newVersion int
 			if scChanged {
 				newVersion, err = uc.repository.UpdateSarDeclarationStructuredContext(
-					ctx, tx, id, version, raw, e.Analysis, e.StructuredContext)
+					ctx, tx, id, version, raw, e.StructuredContext)
 			} else {
-				newVersion, err = uc.repository.UpdateSarDeclarationDocument(ctx, tx, id, version, raw, e.Analysis)
+				newVersion, err = uc.repository.UpdateSarDeclarationDocument(ctx, tx, id, version, raw)
 			}
 			if err != nil {
 				return err
 			}
-			d.Document, d.Analysis, d.StructuredContext, d.Version = raw, e.Analysis, e.StructuredContext, newVersion
+			d.Document, d.StructuredContext, d.Version = raw, e.StructuredContext, newVersion
 		}
 		if e.AfterSave != nil {
 			if err := e.AfterSave(tx); err != nil {
@@ -880,7 +854,7 @@ func (uc *Usecase) applyManualFills(ctx context.Context, format core.Format, doc
 		if n != nil && n.EffectiveNature() == core.NatureAnalyst {
 			issues = append(issues, core.Issue{
 				Path: f.Path, Code: "analyst_field", Severity: core.SeverityBlocking,
-				Message: "analysis field: use the analysis update",
+				Message: "analysis field: write it through the structured context",
 			})
 			continue
 		}

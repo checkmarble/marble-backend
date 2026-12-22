@@ -79,7 +79,7 @@ func TestStartAnalysis_RefusedOnceTheDraftIsGenerated(t *testing.T) {
 // A drafted analysis is replaced only with confirmation, accepted or not.
 func TestStartAnalysis_DraftedAnalysisNeedsConfirmation(t *testing.T) {
 	uc, f, declId := analysisReady(t)
-	storeAgentAnalysis(t, uc, f, declId, "Drafted by agent.")
+	storeAgentAnalysis(t, f, declId, "Drafted by agent.")
 
 	_, err := uc.StartAnalysis(f.Ctx, declId, false)
 	require.ErrorIs(t, err, ErrAnalysisOverwriteUnconfirmed)
@@ -116,20 +116,11 @@ func TestStartAnalysis_HumanAnalysisIsNeverReplaced(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// A legacy analysis (written through PUT /analysis) is the analyst's too.
-func TestStartAnalysis_LegacyAnalysisIsHuman(t *testing.T) {
-	uc, f, declId := analysisReady(t)
-	genAnalyse(t, uc, f, declId)
-
-	_, err := uc.StartAnalysis(f.Ctx, declId, true)
-	require.ErrorIs(t, err, ErrAnalysisHumanWritten)
-}
-
 // A failed analysis job is resumed with the start refusals, except the
 // confirmation, given when it started.
 func TestResumeJob_AnalysisAppliesStartRefusals(t *testing.T) {
 	uc, f, declId := analysisReady(t)
-	storeAgentAnalysis(t, uc, f, declId, "Drafted by agent.")
+	storeAgentAnalysis(t, f, declId, "Drafted by agent.")
 	failed := f.SeedJob(t, declId, models.SarJobKindAnalysis, models.SarJobStatusFailed)
 
 	job, err := uc.ResumeJob(f.Ctx, failed.Id)

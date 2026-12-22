@@ -136,12 +136,11 @@ type DeclarationRepository interface {
 	GetSarDeclarationForUpdate(ctx context.Context, exec repositories.Executor, id uuid.UUID) (models.SarDeclaration, error)
 	// UpdateSarDeclarationDocument returns the new version, or models.ErrSarVersionConflict.
 	UpdateSarDeclarationDocument(ctx context.Context, exec repositories.Executor, id uuid.UUID,
-		expectedVersion int, document []byte, analysis string) (int, error)
-	// UpdateSarDeclarationNarrative stores the narrative a narrative task drafted
-	// and the structured context that holds it as its Analysis section, at the
-	// given time.
+		expectedVersion int, document []byte) (int, error)
+	// UpdateSarDeclarationNarrative stores the structured context that holds
+	// the narrative a narrative task drafted as its Analysis section.
 	UpdateSarDeclarationNarrative(ctx context.Context, exec repositories.Executor, id uuid.UUID,
-		narrative string, sc models.SarStructuredContext, at time.Time) error
+		sc models.SarStructuredContext) error
 }
 
 type SelectionRepository interface {
@@ -752,7 +751,7 @@ func (r *jobRun) runTask(ctx context.Context, rt readyTask) (claimed bool, err e
 		tc := core.ToolContext{
 			OrgId: r.orgId, DeclarationId: r.declId, TaskId: rt.task.Id, Format: r.format,
 			Doc: doc.Clone(), Selection: r.selection, DataModel: r.dataModel,
-			AnalystText: analystText(decl),
+			AnalystText: decl.AnalystText(),
 		}
 		if rt.spec.Kind == core.TaskKindReview {
 			open, err := o.generation.ListSarQuestions(ctx, exec, r.declId, models.SarQuestionStatusOpen)
@@ -915,7 +914,7 @@ func (r *jobRun) applyOutput(ctx context.Context, tx repositories.Transaction, r
 	if rt.spec.Kind == core.TaskKindNarrative {
 		// The analyst may have written the analysis since the job started: a
 		// human analysis is never replaced (see StartAnalysis).
-		sc := core.EffectiveStructuredContext(decl, doc, r.format.Spec())
+		sc := core.EffectiveStructuredContext(decl)
 		if core.AnalysisHumanWritten(sc) {
 			return false, ErrAnalysisHumanWritten
 		}
@@ -926,7 +925,7 @@ func (r *jobRun) applyOutput(ctx context.Context, tx repositories.Transaction, r
 			// the frozen selection is rejected as a whole, nothing of it applied.
 			cand := doc.Clone()
 			sctx := StructuredContextFor(r.selection, r.dataModel)
-			sctx.AnalystText = analystText(decl)
+			sctx.AnalystText = decl.AnalystText()
 			if err := r.format.ApplyStructured(rt.spec.Kind, cand, out.Structured, sctx); err != nil {
 				return false, errors.Wrap(err, "invalid structured output")
 			}
@@ -1240,11 +1239,11 @@ func (r *jobRun) applyOutput(ctx context.Context, tx repositories.Transaction, r
 		// The narrative becomes the Analysis section, to review; the Actions
 		// section is kept as it is.
 		at := time.Now().UTC().Truncate(time.Microsecond)
-		sc := core.EffectiveStructuredContext(decl, doc, r.format.Spec())
+		sc := core.EffectiveStructuredContext(decl)
 		sc.Analysis = models.SarStructuredContextSection{
 			Text: narrative, DraftText: &narrative, Origin: string(core.OriginLLM), UpdatedAt: &at,
 		}
-		if err := o.declarations.UpdateSarDeclarationNarrative(ctx, tx, r.declId, narrative, sc, at); err != nil {
+		if err := o.declarations.UpdateSarDeclarationNarrative(ctx, tx, r.declId, sc); err != nil {
 			return false, errors.Wrap(err, "cannot save the narrative")
 		}
 	}
@@ -1280,8 +1279,7 @@ func (r *jobRun) saveDocument(ctx context.Context, exec repositories.Executor, d
 	if err != nil {
 		return errors.Wrap(err, "cannot encode document")
 	}
-	if _, err := r.o.declarations.UpdateSarDeclarationDocument(ctx, exec, decl.Id, decl.Version, raw,
-		decl.Analysis); err != nil {
+	if _, err := r.o.declarations.UpdateSarDeclarationDocument(ctx, exec, decl.Id, decl.Version, raw); err != nil {
 		return errors.Wrap(err, "cannot save document")
 	}
 	return nil

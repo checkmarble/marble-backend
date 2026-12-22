@@ -45,15 +45,15 @@ func (r *e2eRepo) GetSarDeclarationForUpdate(ctx context.Context, e repositories
 }
 
 func (r *e2eRepo) UpdateSarDeclarationDocument(ctx context.Context, e repositories.Executor, id uuid.UUID,
-	version int, doc []byte, analysis string,
+	version int, doc []byte,
 ) (int, error) {
-	return r.f.Repo.UpdateSarDeclarationDocument(ctx, e, id, version, doc, analysis)
+	return r.f.Repo.UpdateSarDeclarationDocument(ctx, e, id, version, doc)
 }
 
 func (r *e2eRepo) UpdateSarDeclarationNarrative(ctx context.Context, e repositories.Executor, id uuid.UUID,
-	narrative string, sc models.SarStructuredContext, at time.Time,
+	sc models.SarStructuredContext,
 ) error {
-	return r.f.Repo.UpdateSarDeclarationNarrative(ctx, e, id, narrative, sc, at)
+	return r.f.Repo.UpdateSarDeclarationNarrative(ctx, e, id, sc)
 }
 
 func (r *e2eRepo) ListSarSelection(ctx context.Context, e repositories.Executor, id uuid.UUID) ([]models.SarSelectedObject, error) {

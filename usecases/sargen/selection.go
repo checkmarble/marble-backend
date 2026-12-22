@@ -248,8 +248,7 @@ func (uc *Usecase) UpdateSelection(ctx context.Context, id uuid.UUID, version in
 				return err
 			}
 		}
-		newVersion, err := uc.repository.UpdateSarDeclarationDocument(ctx, tx, id, version,
-			locked.Document, locked.Analysis)
+		newVersion, err := uc.repository.UpdateSarDeclarationDocument(ctx, tx, id, version, locked.Document)
 		if err != nil {
 			return err
 		}
