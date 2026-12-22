@@ -445,7 +445,7 @@ func (r *memRepo) SetTask(t *testing.T, kind, target string, change func(*models
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, tk := range r.tasks {
-		if tk.Kind == string(kind) && tk.TargetPath == target {
+		if tk.Kind == kind && tk.TargetPath == target {
 			change(tk)
 			return
 		}
