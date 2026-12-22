@@ -9,13 +9,23 @@ import {
 } from "testcontainers";
 import { NATIVE_ARCH } from "./utils";
 
-const BUILDER_IMAGE = "docker.io/golang:1.27.1";
+const goVersion = (): string => {
+	const goMod = fs.readFileSync(path.resolve("../../go.mod"), "utf-8");
+	const match = goMod.match(/^go (\d+\.\d+(?:\.\d+)?)$/m);
+
+	if (!match) {
+		throw new Error("could not find go directive in go.mod");
+	}
+
+	return match[1];
+};
 
 export const buildMarble = async () => {
 	if (fs.existsSync("../../marble-backend")) {
 		return;
 	}
 
+	const BUILDER_IMAGE = `docker.io/library/golang:${goVersion()}`;
 	const client = await getContainerRuntimeClient();
 
 	await client.image.pull(ImageName.fromString(BUILDER_IMAGE), {
@@ -27,14 +37,12 @@ export const buildMarble = async () => {
 		.withPlatform(NATIVE_ARCH)
 		.withEnvironment({ CGO_ENABLED: "1" })
 		.withWaitStrategy(Wait.forOneShotStartup())
-		.withStartupTimeout(5 * 60 * 1000)
+		.withSecurityOpt("label=disable")
+		.withStartupTimeout(10 * 60 * 1000)
 		.withBindMounts([{ source: path.resolve("../.."), target: "/app" }])
 		.withWorkingDir("/app")
-		.withCommand([
-			"sh",
-			"-c",
-			"go build -buildvcs=false -ldflags '-s -w' .",
-		]);
+		.withCommand(["sh", "-c", "go build -buildvcs=false -ldflags '-s -w' ."]);
 
-	await builder.start();
+	const startedBuilder = await builder.start();
+	await startedBuilder.stop();
 };
