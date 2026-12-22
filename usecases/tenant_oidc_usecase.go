@@ -95,17 +95,21 @@ func (usecase TenantOIDCUsecase) SaveConfiguration(ctx context.Context, tenantId
 			}
 			secret = current.ClientSecret
 		}
-		return usecase.repository.UpsertTenantOIDCConfiguration(ctx, tx, models.TenantOIDCConfiguration{
-			TenantId:     tenantId,
-			Issuer:       strings.TrimSpace(input.Issuer),
-			ClientId:     strings.TrimSpace(input.ClientId),
-			ClientSecret: secret,
-			Scopes:       tenantOIDCScopes(input.Scopes),
-			ExtraParams:  input.ExtraParams,
-			EmailClaim:   strings.TrimSpace(input.EmailClaim),
-			SsoEnabled:   input.SsoEnabled,
-		})
+		return usecase.repository.UpsertTenantOIDCConfiguration(ctx, tx, buildTenantOIDCConfiguration(tenantId, input, secret))
 	})
+}
+
+func buildTenantOIDCConfiguration(tenantId uuid.UUID, input TenantOIDCConfigurationInput, secret string) models.TenantOIDCConfiguration {
+	return models.TenantOIDCConfiguration{
+		TenantId:     tenantId,
+		Issuer:       strings.TrimSpace(input.Issuer),
+		ClientId:     strings.TrimSpace(input.ClientId),
+		ClientSecret: secret,
+		Scopes:       tenantOIDCScopes(input.Scopes),
+		ExtraParams:  input.ExtraParams,
+		EmailClaim:   strings.TrimSpace(input.EmailClaim),
+		SsoEnabled:   input.SsoEnabled,
+	}
 }
 
 func tenantOIDCScopes(scopes []string) []string {

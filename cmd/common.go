@@ -2,8 +2,12 @@ package cmd
 
 import (
 	"context"
+	"fmt"
 	"io/fs"
+	"log/slog"
+	"net/url"
 
+	"github.com/checkmarble/marble-backend/api"
 	"github.com/checkmarble/marble-backend/infra"
 	"github.com/checkmarble/marble-backend/models"
 	"github.com/checkmarble/marble-backend/repositories"
@@ -11,6 +15,71 @@ import (
 	"github.com/checkmarble/marble-backend/utils"
 	"github.com/cockroachdb/errors"
 )
+
+func pgConfigFromEnv() (infra.PgConfig, error) {
+	pgConfig := infra.PgConfig{
+		CloudSqlConnectionName: utils.GetEnv("CLOUDSQL_CONNECTION_NAME", ""),
+		ConnectionString:       utils.GetEnv("PG_CONNECTION_STRING", ""),
+		Database:               utils.GetEnv("PG_DATABASE", "marble"),
+		Hostname:               utils.GetEnv("PG_HOSTNAME", ""),
+		Password:               utils.GetEnv("PG_PASSWORD", ""),
+		Port:                   utils.GetEnv("PG_PORT", "5432"),
+		User:                   utils.GetEnv("PG_USER", ""),
+		MaxPoolConnections:     utils.GetEnv("PG_MAX_POOL_SIZE", infra.DEFAULT_MAX_CONNECTIONS),
+		ClientDbConfigFile:     utils.GetEnv("CLIENT_DB_CONFIG_FILE", ""),
+		SslMode:                utils.GetEnv("PG_SSL_MODE", "prefer"),
+		ImpersonateRole:        utils.GetEnv("PG_IMPERSONATE_ROLE", ""),
+	}
+
+	if pgConfig.ConnectionString != "" {
+		if u, err := url.Parse(pgConfig.ConnectionString); err != nil || !u.IsAbs() {
+			switch err {
+			case nil:
+				return infra.PgConfig{}, errors.New("invalid database connection string")
+			default:
+				return infra.PgConfig{}, errors.Wrap(err, "invalid database connection string")
+			}
+		}
+	}
+
+	return pgConfig, nil
+}
+
+func licenseConfigFromEnv() models.LicenseConfiguration {
+	return models.LicenseConfiguration{
+		LicenseKey:             utils.GetEnv("LICENSE_KEY", ""),
+		KillIfReadLicenseError: utils.GetEnv("KILL_IF_READ_LICENSE_ERROR", false),
+	}
+}
+
+func firebaseConfigFromEnv(logger *slog.Logger, gcpProjectId string) api.FirebaseConfig {
+	firebaseConfig := api.FirebaseConfig{
+		ProjectId:    utils.GetEnv("FIREBASE_PROJECT_ID", ""),
+		EmulatorHost: utils.GetEnv("FIREBASE_AUTH_EMULATOR_HOST", ""),
+		ApiKey:       utils.GetRequiredEnv[string]("FIREBASE_API_KEY"),
+		AuthDomain:   utils.GetEnv("FIREBASE_AUTH_DOMAIN", ""),
+	}
+
+	if firebaseConfig.ProjectId == "" {
+		logger.Info("FIREBASE_PROJECT_ID was not provided, falling back to Google Cloud project", "project", gcpProjectId)
+
+		firebaseConfig.ProjectId = gcpProjectId
+	}
+
+	if !firebaseConfig.IsEmulator() {
+		if firebaseConfig.AuthDomain == "" {
+			firebaseConfig.AuthDomain = fmt.Sprintf("%s.firebaseapp.com", firebaseConfig.ProjectId)
+			logger.Warn(fmt.Sprintf("no FIREBASE_AUTH_DOMAIN specified, defaulting to %s", firebaseConfig.AuthDomain))
+		}
+	} else {
+		// The auth domain, when using the emulator, is always the emulator host itself
+		firebaseConfig.AuthDomain = firebaseConfig.EmulatorHost
+	}
+
+	logger.Info("firebase project configured", "project", firebaseConfig.ProjectId)
+
+	return firebaseConfig
+}
 
 func GetDeploymentMetadata(ctx context.Context, repositories repositories.Repositories) (models.Metadata, error) {
 	// Get deployment ID from Marble DB
