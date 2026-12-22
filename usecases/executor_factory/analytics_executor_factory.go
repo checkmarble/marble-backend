@@ -65,6 +65,15 @@ func (f AnalyticsExecutorFactory) GetExecutor(ctx context.Context) (repositories
 			}
 
 			_, err = execer.ExecContext(ctx, `set allocator_background_threads = true;`, nil)
+			if err != nil {
+				return err
+			}
+
+			// GCS serves private objects with "Cache-Control: private, max-age=0", which DuckDB 2.0 honours by never
+			// reusing cached blocks. Explicitly setting this, even to its default value, makes httpfs ignore the server's
+			// cache policy while still validating entries against ETag and Last-Modified.
+			// See https://github.com/duckdb/duckdb-httpfs/issues/504
+			_, err = execer.ExecContext(ctx, `set enable_external_file_cache = true;`, nil)
 
 			return err
 		})
