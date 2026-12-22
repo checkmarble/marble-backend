@@ -37,7 +37,6 @@ const (
 	SarCodeTransitionNotAllowed      SarErrorCode = "sar_transition_not_allowed"
 	SarCodeLocked                    SarErrorCode = "sar_locked"
 	SarCodeCurrentExists             SarErrorCode = "sar_current_exists"
-	SarCodeDocumentsInvalid          SarErrorCode = "sar_documents_invalid"
 	SarCodeAnalysisHumanWritten      SarErrorCode = "sar_analysis_human_written"
 	SarCodeAnalysisOverwrite         SarErrorCode = "sar_analysis_overwrite_unconfirmed"
 	// SarCodeExportOutdated: the export to file is not the latest one of the
@@ -74,8 +73,8 @@ func (e *SarError) Unwrap() error { return e.kind }
 var ErrSarVersionConflict = NewSarError(ConflictError, SarCodeVersionConflict,
 	"the declaration was modified in the meantime")
 
-// ErrSarCurrentExists is returned when a case already holds a current (Pending
-// or In review) SAR: a new one can be created once it is filed or cancelled.
+// ErrSarCurrentExists is returned when a case already holds a current (Pending)
+// SAR: a new one can be created once it is filed or cancelled.
 var ErrSarCurrentExists = NewSarError(ConflictError, SarCodeCurrentExists,
 	"this case already has a SAR in progress: file or cancel it first")
 
@@ -90,14 +89,10 @@ type SarDeclaration struct {
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
 
-	// Status is the life cycle state. SubmittedAt/By: the last send for review
-	// (kept after a recall or a send back). CancelledAt/By and CancelReason are
-	// set once the SAR is cancelled.
+	// Status is the life cycle state. CancelledAt and CancelReason are set once
+	// the SAR is cancelled; who cancelled or filed it is in its transitions.
 	Status       SarDeclarationStatus
-	SubmittedAt  *time.Time
-	SubmittedBy  *uuid.UUID
 	CancelledAt  *time.Time
-	CancelledBy  *uuid.UUID
 	CancelReason *string
 
 	// StructuredContext holds the analysis: the Analysis section (written by
@@ -106,25 +101,17 @@ type SarDeclaration struct {
 	// until one of them is written.
 	StructuredContext *SarStructuredContext
 
-	// ComplementOf links a complement SAR to the source Filed SAR on the same
-	// case; ComplementOfReceiptReference snapshots the source SAR's receipt.
-	ComplementOf                 *uuid.UUID
-	ComplementOfReceiptReference *string
-
 	// Filing is set once the SAR is marked as filed, nil before.
 	Filing *SarFiling
 }
 
 // SarFiling records that an analyst filed an export of the SAR on the
 // regulator's platform: Marble does not send the file. FiledAt is the date the
-// regulator received it (a date, at midnight UTC); RecordedAt when it was
-// marked as filed in Marble.
+// regulator received it (a date, at midnight UTC).
 type SarFiling struct {
 	ExportId         uuid.UUID
 	ReceiptReference string
 	FiledAt          time.Time
-	FiledBy          *uuid.UUID
-	RecordedAt       time.Time
 	// AcknowledgmentId is the acknowledgment of receipt, when the analyst
 	// uploaded one: it is optional.
 	AcknowledgmentId *uuid.UUID
@@ -150,37 +137,31 @@ const SarAcknowledgmentMaxBytes = 20 * 1024 * 1024
 // SarReceiptReferenceMaxLength bounds the receipt reference, in characters.
 const SarReceiptReferenceMaxLength = 200
 
-// SarDeclarationStatus is the life cycle state of a SAR. Pending and In review
-// are current; Filed and Cancelled are history. Only a Pending SAR can be
-// edited.
+// SarDeclarationStatus is the life cycle state of a SAR. Pending is current and
+// can be edited; Filed and Cancelled are history.
 type SarDeclarationStatus string
 
 const (
 	SarStatusPending   SarDeclarationStatus = "pending"
-	SarStatusInReview  SarDeclarationStatus = "in_review"
 	SarStatusFiled     SarDeclarationStatus = "filed"
 	SarStatusCancelled SarDeclarationStatus = "cancelled"
 )
 
 // IsCurrent: a case holds at most one current SAR.
 func (s SarDeclarationStatus) IsCurrent() bool {
-	return s == SarStatusPending || s == SarStatusInReview
+	return s == SarStatusPending
 }
 
 // SarDeclarationAction is a state change of a SAR.
 type SarDeclarationAction string
 
 const (
-	SarActionSendForReview   SarDeclarationAction = "send_for_review"
-	SarActionRecall          SarDeclarationAction = "recall"
-	SarActionSendBack        SarDeclarationAction = "send_back"
-	SarActionFile            SarDeclarationAction = "file"
-	SarActionCancel          SarDeclarationAction = "cancel"
-	SarActionDraftComplement SarDeclarationAction = "draft_complement"
+	SarActionFile   SarDeclarationAction = "file"
+	SarActionCancel SarDeclarationAction = "cancel"
 )
 
-// SarDeclarationTransition records one state change. Note is the note sent for
-// review, the comment sent back or the cancel reason; ExportId the export filed.
+// SarDeclarationTransition records one state change. Note is the cancel
+// reason; ExportId the export filed.
 type SarDeclarationTransition struct {
 	Id            uuid.UUID
 	DeclarationId uuid.UUID
@@ -227,8 +208,6 @@ type SarDeclarationExport struct {
 	Sha256             string
 	CreatedBy          *uuid.UUID
 	CreatedAt          time.Time
-	Documents          []SarExportDocument
-	Artifacts          []SarExportArtifact
 }
 
 type SarStructuredContextSectionKey string
@@ -249,88 +228,4 @@ type SarStructuredContextSection struct {
 type SarStructuredContext struct {
 	Analysis SarStructuredContextSection `json:"analysis"`
 	Actions  SarStructuredContextSection `json:"actions"`
-}
-
-type SarDocumentDeliveryMode string
-
-const (
-	SarDeliveryModeEmbeddedXML SarDocumentDeliveryMode = "embedded_xml"
-	SarDeliveryModeZipPackage  SarDocumentDeliveryMode = "zip_package"
-	SarDeliveryModeListedOnly  SarDocumentDeliveryMode = "listed_only"
-)
-
-type SarDocumentSource string
-
-const (
-	SarDocumentSourceCaseFile  SarDocumentSource = "case_file"
-	SarDocumentSourceComment   SarDocumentSource = "comment"
-	SarDocumentSourceScreening SarDocumentSource = "screening"
-	SarDocumentSourceUploaded  SarDocumentSource = "uploaded"
-)
-
-type SarDocumentIdentityDetails struct {
-	DocumentNumber   *string `json:"document_number,omitempty"`
-	IssuingAuthority *string `json:"issuing_authority,omitempty"`
-	IssuingCountry   *string `json:"issuing_country,omitempty"`
-	IssueDate        *string `json:"issue_date,omitempty"`
-	ExpiryDate       *string `json:"expiry_date,omitempty"`
-}
-
-type SarDeclarationDocument struct {
-	DeclarationId   uuid.UUID
-	CaseFileId      uuid.UUID
-	MimeType        string
-	Size            *int64
-	Source          SarDocumentSource
-	SourceLabel     *string
-	DeliveryMode    *SarDocumentDeliveryMode
-	AttachmentType  *string
-	Label           *string
-	IdentityDetails *SarDocumentIdentityDetails
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
-}
-
-type SarExportDocument struct {
-	CaseFileId     uuid.UUID                `json:"case_file_id"`
-	FileName       string                   `json:"file_name"`
-	MimeType       string                   `json:"mime_type"`
-	Size           *int64                   `json:"size,omitempty"`
-	AttachmentType *string                  `json:"attachment_type,omitempty"`
-	Label          *string                  `json:"label,omitempty"`
-	DeliveryMode   *SarDocumentDeliveryMode `json:"delivery_mode,omitempty"`
-}
-
-type SarExportArtifactKind string
-
-const (
-	SarExportArtifactXML      SarExportArtifactKind = "xml"
-	SarExportArtifactPackage  SarExportArtifactKind = "package"
-	SarExportArtifactManifest SarExportArtifactKind = "manifest"
-)
-
-type SarExportArtifact struct {
-	Kind         SarExportArtifactKind `json:"kind"`
-	FileName     string                `json:"file_name"`
-	Size         *int64                `json:"size,omitempty"`
-	DownloadPath *string               `json:"download_path,omitempty"`
-}
-
-// SarFieldMapping maps a field of a data-model table to a fact of a SAR: the
-// kind of item the fact belongs to and the chain of fact keys below it.
-type SarFieldMapping struct {
-	FieldName string
-	ItemKind  string
-	FactPath  string
-}
-
-// SarTableMapping is an organization's mapping of one data-model table: the
-// kind of item its objects are declared as (empty: context only), whether it
-// was stored by the organization (false: default from semantic types), and the
-// facts its fields feed.
-type SarTableMapping struct {
-	TableName  string
-	ItemKind   string
-	Customized bool
-	Fields     []SarFieldMapping
 }

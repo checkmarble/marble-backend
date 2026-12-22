@@ -46,13 +46,13 @@ func rowRef(o models.SarSelectedObject) core.ObjectRef {
 // turns it into an analyst choice.
 //
 // The direct parents of the analyst's objects (one to-single link away) are
-// added automatically as context-only objects, at most 50 per declaration
-// (see recomputeContext); DeclarationState.ContextTruncated tells when the cap
-// left some out. Removing a context-only object records an exclusion so that it
+// added automatically (auto-added objects), at most 50 per declaration
+// (see recomputeAutoParents); DeclarationState.ContextTruncated tells when the cap
+// left some out. Removing an auto-added object records an exclusion so that it
 // does not come back; adding it explicitly (moving it into the report) turns it
 // into an analyst choice and clears the exclusion. Removing an analyst choice
 // records an exclusion too, so that it does not come back as context of another
-// selected object. Context-only objects no analyst object leads to any more are
+// selected object. Auto-added objects no analyst object leads to any more are
 // removed with their last analyst object.
 func (uc *Usecase) UpdateSelection(ctx context.Context, id uuid.UUID, version int,
 	add []core.SelectionAdd, remove []core.ObjectRef,
@@ -169,7 +169,7 @@ func (uc *Usecase) UpdateSelection(ctx context.Context, id uuid.UUID, version in
 	// The auto-added set is recomputed from every analyst row left (not only the
 	// new ones): a parent that several rows lead to stays while one of them does,
 	// a parent nothing leads to any more leaves, a new one joins.
-	parents, err := uc.recomputeContext(ctx, orgId, ctxData, id, remaining, excluded)
+	parents, err := uc.recomputeAutoParents(ctx, orgId, ctxData, id, remaining, excluded)
 	if err != nil {
 		return core.DeclarationState{}, err
 	}
@@ -193,7 +193,7 @@ func (uc *Usecase) UpdateSelection(ctx context.Context, id uuid.UUID, version in
 		if err := uc.checkDeclarationAccess(ctx, tx, locked); err != nil {
 			return err
 		}
-		if err := requirePending(locked); err != nil {
+		if err := requirePending(locked, "changed"); err != nil {
 			return err
 		}
 		jobs, err := uc.listJobsFailingStale(ctx, tx, id)

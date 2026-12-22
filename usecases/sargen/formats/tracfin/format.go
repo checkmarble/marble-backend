@@ -75,43 +75,6 @@ func (f *format) RequiredSettings() []core.Path {
 	}
 }
 
-// DocumentConstraints describes TRACFIN attachment rules from t_pieceJointe
-// (up to 15 attachments, 30-character libelle, liste_ref_piece_jointe.csv types,
-// liste_ref_typemime.csv MIME types, and conditional identity details for TA2,
-// TA3 and TA5). Delivery is restricted to listed_only until t_pieceJointe XML
-// embedding is supported. The 20 MB per-file cap matches the frontend upload
-// limit (SAR_CASE_DOCUMENT_MAX_BYTES) and 50 MB total is provisional.
-func (f *format) DocumentConstraints() core.DocumentConstraints {
-	maxCount := 15
-	maxFileSize := int64(20 * 1024 * 1024)
-	maxTotalSize := int64(50 * 1024 * 1024)
-	labelMaxLen := 30
-	allowedMimes := []string{}
-	if mimeList, ok := f.spec.CodeLists["liste_ref_typemime.csv"]; ok {
-		for _, c := range mimeList.Codes {
-			if c.Value != "" {
-				allowedMimes = append(allowedMimes, c.Value)
-			}
-		}
-	}
-	out := core.DocumentConstraints{
-		DeliveryModes: []models.SarDocumentDeliveryMode{
-			models.SarDeliveryModeListedOnly,
-		},
-		MaxCount:          &maxCount,
-		MaxFileSizeBytes:  &maxFileSize,
-		MaxTotalSizeBytes: &maxTotalSize,
-		AllowedMimeTypes:  allowedMimes,
-		LabelMaxLength:    &labelMaxLen,
-		IdentityTypeCodes: []string{"TA2", "TA3", "TA5"},
-	}
-	if list, ok := f.spec.CodeLists["liste_ref_piece_jointe.csv"]; ok {
-		cl := core.SchemaCodeListOf(list)
-		out.TypeCodeList = &cl
-	}
-	return out
-}
-
 func (f *format) WriteXML(doc *core.Document, w io.Writer) error {
 	if f.status == core.VersionRetired {
 		return &core.ExportError{Code: core.ExportVersionRetired, Params: core.Params("version", f.key.Version),

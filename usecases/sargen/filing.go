@@ -36,7 +36,7 @@ type AcknowledgmentUpload struct {
 }
 
 // UploadAcknowledgment stores the regulator's acknowledgment of receipt of a
-// current (Pending or In review) SAR, so that File can refer to it. Uploading
+// Pending SAR, so that File can refer to it. Uploading
 // does not file the SAR. The file is written to the case manager bucket before
 // its row; when the row cannot be written, the file is deleted (best effort).
 func (uc *Usecase) UploadAcknowledgment(ctx context.Context, declarationId uuid.UUID,
@@ -55,9 +55,8 @@ func (uc *Usecase) UploadAcknowledgment(ctx context.Context, declarationId uuid.
 	if err != nil {
 		return models.SarAcknowledgment{}, err
 	}
-	if !d.Status.IsCurrent() {
-		return models.SarAcknowledgment{}, models.NewSarErrorf(models.ConflictError, models.SarCodeLocked,
-			"this SAR is %s: it can no longer be filed", statusLabel(d.Status))
+	if err := requirePending(d, "filed"); err != nil {
+		return models.SarAcknowledgment{}, err
 	}
 
 	id := pure_utils.NewId()
@@ -97,9 +96,8 @@ func (uc *Usecase) UploadAcknowledgment(ctx context.Context, declarationId uuid.
 		if err != nil {
 			return err
 		}
-		if !locked.Status.IsCurrent() {
-			return models.NewSarErrorf(models.ConflictError, models.SarCodeLocked,
-				"this SAR is %s: it can no longer be filed", statusLabel(locked.Status))
+		if err := requirePending(locked, "filed"); err != nil {
+			return err
 		}
 		return uc.repository.CreateSarAcknowledgment(ctx, tx, a)
 	})
@@ -175,7 +173,7 @@ type FileInput struct {
 	AcknowledgmentId *uuid.UUID
 }
 
-// File marks a Pending or In review SAR as filed, with the checks of every
+// File marks a Pending SAR as filed, with the checks of every
 // transition (see transition) and these: the export is the latest one of the
 // current version (sar_export_outdated); the acknowledgment, when given, belongs
 // to the SAR; the receipt reference is set and the filing date is neither in
@@ -221,22 +219,18 @@ func (uc *Usecase) File(ctx context.Context, id uuid.UUID, in FileInput) (core.D
 				}
 				acknowledgmentId = &a.Id
 			}
-			now := uc.now().UTC().Truncate(time.Microsecond)
 			d.Filing = &models.SarFiling{
 				ExportId:         e.Id,
 				ReceiptReference: receipt,
 				FiledAt:          filedAt,
-				FiledBy:          actorId(ctx),
-				RecordedAt:       now,
 				AcknowledgmentId: acknowledgmentId,
 			}
-			return recordedTransition{exportId: &e.Id, eventValue: receipt, at: now}, nil
+			return recordedTransition{exportId: &e.Id, eventValue: receipt, at: uc.now().UTC().Truncate(time.Microsecond)}, nil
 		})
 }
 
 // fileableExport returns the export of d to file: it must be the latest export
-// of d, made from its current version (a change of the attached documents
-// bumps the version too).
+// of d, made from its current version.
 func (uc *Usecase) fileableExport(ctx context.Context, exec repositories.Executor,
 	d models.SarDeclaration, exportId uuid.UUID,
 ) (models.SarDeclarationExport, error) {

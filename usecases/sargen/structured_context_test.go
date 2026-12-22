@@ -182,7 +182,7 @@ func TestStructuredContext_ValidationAndGuards(t *testing.T) {
 	})
 
 	t.Run("rejects outside pending with sar_locked", func(t *testing.T) {
-		_, err := uc.Transition(f.Ctx, st.Declaration.Id, st.Declaration.Version, models.SarActionSendForReview, "")
+		_, err := uc.Cancel(f.Ctx, st.Declaration.Id, st.Declaration.Version, "wrong case")
 		require.NoError(t, err)
 
 		_, err = uc.UpdateStructuredContext(f.Ctx, st.Declaration.Id, st.Declaration.Version,

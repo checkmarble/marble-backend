@@ -41,7 +41,6 @@ func TestListCasesSumsUpSarStatus(t *testing.T) {
 	}{
 		{name: "no SAR"},
 		{name: "pending declaration", declarations: []string{"pending"}, expected: utils.Ptr(models.CaseSarStatusPending)},
-		{name: "declaration in review", declarations: []string{"in_review"}, expected: utils.Ptr(models.CaseSarStatusPending)},
 		{name: "filed declaration", declarations: []string{"filed"}, expected: utils.Ptr(models.CaseSarStatusFiled)},
 		{name: "cancelled declaration", declarations: []string{"cancelled"}, expected: utils.Ptr(models.CaseSarStatusCancelled)},
 		{

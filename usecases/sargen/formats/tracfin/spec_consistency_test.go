@@ -1,14 +1,11 @@
 package tracfin_test
 
 import (
-	"encoding/json"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/checkmarble/marble-backend/models"
 	"github.com/checkmarble/marble-backend/usecases/sargen/core"
 	"github.com/checkmarble/marble-backend/usecases/sargen/formats/tracfin"
 	"github.com/stretchr/testify/assert"
@@ -218,30 +215,18 @@ func TestSchema_Tracfin(t *testing.T) {
 	assert.Equal(t, "tracfin:FR:1.4.0", schema.FormatKey)
 
 	byTemplate := map[string]core.SchemaNode{}
-	objectGroups, mappableFacts := 0, 0
-	var walk func(nodes []core.SchemaNode, inItem bool)
-	walk = func(nodes []core.SchemaNode, inItem bool) {
+	var walk func(nodes []core.SchemaNode)
+	walk = func(nodes []core.SchemaNode) {
 		for _, n := range nodes {
 			if n.Group != nil {
 				byTemplate[n.Group.Template] = n
-				if n.Group.ObjectBacked {
-					objectGroups++
-				}
-				walk(n.Group.Children, inItem || n.Group.ObjectBacked)
+				walk(n.Group.Children)
 				continue
 			}
 			byTemplate[n.Fact.Template] = n
-			if n.Fact.Mappable {
-				mappableFacts++
-				assert.True(t, inItem, n.Fact.Template)
-				assert.NotEmpty(t, n.Fact.ItemKind)
-				assert.NotEmpty(t, n.Fact.FactPath)
-			}
 		}
 	}
-	walk(schema.Sections, false)
-	assert.Equal(t, 40, objectGroups)
-	assert.Positive(t, mappableFacts)
+	walk(schema.Sections)
 
 	_, hasExportID := byTemplate["personnes.pp[].id"]
 	assert.False(t, hasExportID, "export ids are not facts")
@@ -316,121 +301,4 @@ func TestSchema_Tracfin(t *testing.T) {
 			assert.Contains(t, schema.CodeLists, n.Fact.CodeList, n.Fact.Template)
 		}
 	}
-}
-
-func TestSpec_MappableTargetsAndDefaults(t *testing.T) {
-	s := currentSpec(t)
-
-	// Within one object item group, a fact path designates one field, and every
-	// occurrence of a kind offers the same targets.
-	byKind := map[string][]core.FactTarget{}
-	walkNodes(s.Root, func(n *core.Node) {
-		if n.Kind != core.NodeGroup || !n.ObjectItem {
-			return
-		}
-		seen := map[core.FactTarget]string{}
-		var got []core.FactTarget
-		for _, f := range n.FactNodes() {
-			prev, dup := seen[f.Target]
-			assert.False(t, dup, "%s: %s designates both %s and %s", n.Template, f.Target.FactPath, prev, f.Node.Template)
-			seen[f.Target] = f.Node.Template
-			got = append(got, f.Target)
-		}
-		if first, ok := byKind[n.Fact]; ok {
-			assert.Equal(t, first, got, "%s", n.Template)
-		} else {
-			byKind[n.Fact] = got
-		}
-	})
-
-	targets := map[core.FactTarget]bool{}
-	for _, f := range s.MappableTargets() {
-		targets[f.Target] = true
-	}
-
-	// Every default mapping of the data model's semantic types resolves in TRACFIN.
-	semantics := []models.FieldSemanticType{
-		models.FieldSemanticTypeName, models.FieldSemanticTypeFirstName, models.FieldSemanticTypeLastName,
-		models.FieldSemanticTypeCurrency, models.FieldSemanticTypeRegistrationNumber, models.FieldSemanticTypeTaxId,
-		models.FieldSemanticTypeIban, models.FieldSemanticTypeBic, models.FieldSemanticTypeUrl,
-		models.FieldSemanticTypeEmail, models.FieldSemanticTypePhoneNumber, models.FieldSemanticTypeDateOfBirth,
-		models.FieldSemanticTypeInitiationDate, models.FieldSemanticTypeMonetaryAmount,
-	}
-	fields := map[string]models.Field{}
-	for _, sem := range semantics {
-		fields[string(sem)] = models.Field{Name: string(sem), SemanticType: sem}
-	}
-	for _, st := range []models.SemanticType{
-		models.SemanticTypePerson, models.SemanticTypeCompany, models.SemanticTypeTransaction, models.SemanticTypeAccount,
-	} {
-		m := core.DefaultTableMapping(models.Table{SemanticType: st, Fields: fields})
-		require.NotEmpty(t, m.ItemKind, st)
-		assert.NotEmpty(t, m.Fields, st)
-		for _, f := range m.Fields {
-			assert.True(t, targets[core.FactTarget{ItemKind: f.ItemKind, FactPath: f.FactPath}], "%s.%s -> %s %s", st, f.FieldName, f.ItemKind, f.FactPath)
-			assert.Equal(t, m.ItemKind, f.ItemKind)
-		}
-	}
-
-	// Ambiguous semantic types feed nothing; non-entity tables and accounts without IBAN are context.
-	twice := map[string]models.Field{
-		"mail_1": {Name: "mail_1", SemanticType: models.FieldSemanticTypeEmail},
-		"mail_2": {Name: "mail_2", SemanticType: models.FieldSemanticTypeEmail},
-		"first":  {Name: "first", SemanticType: models.FieldSemanticTypeFirstName},
-	}
-	m := core.DefaultTableMapping(models.Table{SemanticType: models.SemanticTypePerson, Fields: twice})
-	assert.Equal(t, []models.SarFieldMapping{{FieldName: "first", ItemKind: "natural_person", FactPath: "civil_status.first_name"}}, m.Fields)
-	assert.Empty(t, core.DefaultTableMapping(models.Table{SemanticType: models.SemanticTypeEvent, Fields: fields}).ItemKind)
-	assert.Empty(t, core.DefaultTableMapping(models.Table{SemanticType: models.SemanticTypeAccount, Fields: twice}).ItemKind)
-}
-
-func TestMappingSuggestions(t *testing.T) {
-	s := currentSpec(t)
-	customer := core.ObjectRef{Table: "customers", ObjectID: "c1"}
-	other := core.ObjectRef{Table: "customers", ObjectID: "c2"}
-	doc := core.NewDocument()
-	pp := doc.AddItem("personnes.pp", "pp", customer, other)
-	iban := doc.AddItem(core.Path(string(pp)+".referencesFinancieres.referenceFinanciereIban"), "iban", customer)
-	emailPath := core.Path(string(pp) + ".coordonnees.courriel")
-	doc.Values[emailPath] = core.Value{Value: "typed@example.com", Origin: core.OriginManual}
-
-	snapshots := map[core.ObjectRef]map[string]any{
-		customer: {
-			"first_name": "Jeanne",
-			"born":       time.Date(1980, 5, 17, 0, 0, 0, 0, time.UTC),
-			"iban":       "FR7630006000011234567890189",
-			"email":      "jeanne@example.com",
-			"bad_sex":    "zzz-not-a-code",
-		},
-		other: {"first_name": "Marie", "email": "jeanne@example.com"},
-	}
-	mappings := core.Mappings{"customers": {
-		"first_name": {ItemKind: "natural_person", FactPath: "civil_status.first_name"},
-		"born":       {ItemKind: "natural_person", FactPath: "civil_status.birth_date"},
-		"email":      {ItemKind: "natural_person", FactPath: "contact_details.email"},
-		"bad_sex":    {ItemKind: "natural_person", FactPath: "civil_status.sex"},
-		"iban":       {ItemKind: "iban_reference", FactPath: "iban"},
-		"unknown":    {ItemKind: "natural_person", FactPath: "no.such.fact"},
-	}}
-	before, err := json.Marshal(doc)
-	require.NoError(t, err)
-
-	got := core.MappingSuggestions(s, doc, snapshots, mappings)
-
-	type sugg struct{ path, value, field string }
-	var flat []sugg
-	for _, g := range got {
-		flat = append(flat, sugg{string(g.Path), g.Value, g.Source.Field})
-	}
-	assert.ElementsMatch(t, []sugg{
-		{string(pp) + ".etatCivil.dateNaissance", "1980-05-17", "born"},
-		{string(emailPath), "jeanne@example.com", "email"},
-		{string(pp) + ".etatCivil.prenom", "Jeanne", "first_name"},
-		{string(pp) + ".etatCivil.prenom", "Marie", "first_name"},
-		{string(iban) + ".iban", "FR7630006000011234567890189", "iban"},
-	}, flat, "every source of the item is offered, a filled field too; refused and repeated values are left out")
-
-	after, err := json.Marshal(doc)
-	require.NoError(t, err)
-	assert.JSONEq(t, string(before), string(after), "nothing is written")
 }

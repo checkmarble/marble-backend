@@ -178,27 +178,3 @@ func TestSecurity_ReadersUseDeclarationOrganization(t *testing.T) {
 		assert.Equal(t, f.OrgId, o, "every data model read must use the declaration organization")
 	}
 }
-
-func TestSecurity_MappingsMutationsRequireDataModelWrite(t *testing.T) {
-	uc, f := mappingsSetup(t)
-	// Seed a mapping while write is permitted.
-	_, err := uc.PutDataModelMappings(f.Ctx, []models.SarTableMapping{{
-		TableName: "customers", ItemKind: "natural_person",
-		Fields: []models.SarFieldMapping{{FieldName: "segment", ItemKind: "natural_person", FactPath: "civil_status.nationality"}},
-	}})
-	require.NoError(t, err)
-	require.Len(t, f.Mappings.Mappings, 1)
-
-	// Without DATA_MODEL_WRITE (e.g. VIEWER), GET works while PUT and DELETE are forbidden.
-	f.Security.ForbidDataModelWrite()
-	_, err = uc.GetDataModelMappings(f.Ctx)
-	require.NoError(t, err)
-
-	_, err = uc.PutDataModelMappings(f.Ctx, []models.SarTableMapping{{TableName: "customers"}})
-	require.ErrorIs(t, err, models.ForbiddenError)
-	assert.Equal(t, "natural_person", f.Mappings.Mappings["customers"].ItemKind)
-
-	_, err = uc.DeleteDataModelMapping(f.Ctx, "customers")
-	require.ErrorIs(t, err, models.ForbiddenError)
-	assert.Contains(t, f.Mappings.Mappings, "customers")
-}

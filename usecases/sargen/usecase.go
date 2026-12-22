@@ -11,7 +11,6 @@ import (
 
 	"github.com/cockroachdb/errors"
 	"github.com/google/uuid"
-	"gocloud.dev/blob"
 
 	"github.com/checkmarble/marble-backend/models"
 	"github.com/checkmarble/marble-backend/pure_utils"
@@ -33,8 +32,6 @@ type SarDeclarationRepository interface {
 		expectedVersion int, document []byte) (int, error)
 	UpdateSarDeclarationStructuredContext(ctx context.Context, exec repositories.Executor, id uuid.UUID,
 		expectedVersion int, document []byte, sc *models.SarStructuredContext) (int, error)
-	BumpSarDeclarationVersion(ctx context.Context, exec repositories.Executor, id uuid.UUID,
-		expectedVersion int) (int, error)
 	GetSarOrgFormatSettings(ctx context.Context, exec repositories.Executor, orgId uuid.UUID,
 		family string) (*models.SarOrgFormatSettings, error)
 	UpsertSarOrgFormatSettings(ctx context.Context, exec repositories.Executor, s models.SarOrgFormatSettings) error
@@ -50,14 +47,6 @@ type SarDeclarationRepository interface {
 		d models.SarDeclaration, t models.SarDeclarationTransition) error
 	ListSarDeclarationTransitions(ctx context.Context, exec repositories.Executor,
 		declarationId uuid.UUID) ([]models.SarDeclarationTransition, error)
-	ListSarDeclarationDocuments(ctx context.Context, exec repositories.Executor,
-		declarationId uuid.UUID) ([]models.SarDeclarationDocument, error)
-	CountSarDeclarationDocuments(ctx context.Context, exec repositories.Executor,
-		declarationId uuid.UUID) (int, error)
-	UpsertSarDeclarationDocument(ctx context.Context, exec repositories.Executor,
-		doc models.SarDeclarationDocument) error
-	DeleteSarDeclarationDocument(ctx context.Context, exec repositories.Executor,
-		declarationId, caseFileId uuid.UUID) error
 	CreateSarAcknowledgment(ctx context.Context, exec repositories.Executor, a models.SarAcknowledgment) error
 	GetSarAcknowledgment(ctx context.Context, exec repositories.Executor, id uuid.UUID) (models.SarAcknowledgment, error)
 }
@@ -77,18 +66,11 @@ type CaseSecurity interface {
 	ReadOrUpdateCase(c models.CaseMetadata, availableInboxIds []uuid.UUID) error
 }
 
-// DataModelSecurity is satisfied by security.EnforceSecurityOrganization.
-type DataModelSecurity interface {
-	WriteDataModel(organizationId uuid.UUID) error
-}
-
 // BlobStore is the subset of repositories.BlobRepository used here.
 type BlobStore interface {
 	OpenStream(ctx context.Context, bucketUrl, key string, fileName string) (io.WriteCloser, error)
 	GetBlob(ctx context.Context, bucketUrl, key string, opts ...repositories.GetBlobOption) (models.Blob, error)
 	DeleteFile(ctx context.Context, bucketUrl, key string) error
-	// GetBlobAttributes reads size and content type without the file bytes.
-	GetBlobAttributes(ctx context.Context, bucketUrl, key string) (blob.Attributes, error)
 }
 
 // GenerationMaxAttempts is the number of River attempts of a generation job,
@@ -98,26 +80,23 @@ type BlobStore interface {
 const GenerationMaxAttempts = 5
 
 type Usecase struct {
-	executorFactory          executor_factory.ExecutorFactory
-	transactionFactory       executor_factory.TransactionFactory
-	enforceCaseSecurity      CaseSecurity
-	enforceDataModelSecurity DataModelSecurity
-	repository               SarDeclarationRepository
-	caseEvents               CaseEventWriter
-	caseReader               CaseReader
-	caseFiles                CaseFileReader
-	inboxReader              InboxReader
-	blobRepository           BlobStore
-	selectionRepo            SarSelectionRepository
-	mappingsRepo             SarMappingsRepository
-	decisionReader           DecisionReader
-	caseEntityLister         CaseEntityLister
-	caseEntityObjects        CaseEntityObjectReader
-	ingestedReader           IngestedDataReader
-	dataModelReader          DataModelReader
-	generation               SarGenerationRepository
-	enqueuer                 GenerationEnqueuer
-	aiAccess                 AiAccessChecker
+	executorFactory     executor_factory.ExecutorFactory
+	transactionFactory  executor_factory.TransactionFactory
+	enforceCaseSecurity CaseSecurity
+	repository          SarDeclarationRepository
+	caseEvents          CaseEventWriter
+	caseReader          CaseReader
+	inboxReader         InboxReader
+	blobRepository      BlobStore
+	selectionRepo       SarSelectionRepository
+	decisionReader      DecisionReader
+	caseEntityLister    CaseEntityLister
+	caseEntityObjects   CaseEntityObjectReader
+	ingestedReader      IngestedDataReader
+	dataModelReader     DataModelReader
+	generation          SarGenerationRepository
+	enqueuer            GenerationEnqueuer
+	aiAccess            AiAccessChecker
 	// jobTimeout is SAR_GENERATION_TIMEOUT: a running job without update for
 	// more than 2 x jobTimeout can be resumed.
 	jobTimeout time.Duration
@@ -131,21 +110,18 @@ type Usecase struct {
 
 // Deps groups the collaborators of Usecase.
 type Deps struct {
-	ExecutorFactory          executor_factory.ExecutorFactory
-	TransactionFactory       executor_factory.TransactionFactory
-	EnforceCaseSecurity      CaseSecurity
-	EnforceDataModelSecurity DataModelSecurity
-	Repository               SarDeclarationRepository
+	ExecutorFactory     executor_factory.ExecutorFactory
+	TransactionFactory  executor_factory.TransactionFactory
+	EnforceCaseSecurity CaseSecurity
+	Repository          SarDeclarationRepository
 	// CaseEvents records the sar_declaration_* events on the case.
 	CaseEvents     CaseEventWriter
 	CaseReader     CaseReader
-	CaseFiles      CaseFileReader
 	InboxReader    InboxReader
 	BlobRepository BlobStore
 	// BucketUrl is the case manager bucket (caseManagerBucketUrl).
 	BucketUrl         string
 	SelectionRepo     SarSelectionRepository
-	MappingsRepo      SarMappingsRepository
 	DecisionReader    DecisionReader
 	CaseEntityLister  CaseEntityLister
 	CaseEntityObjects CaseEntityObjectReader
@@ -170,30 +146,27 @@ func NewUsecase(d Deps) *Usecase {
 		d.Now = time.Now
 	}
 	return &Usecase{
-		generation:               d.Generation,
-		enqueuer:                 d.Enqueuer,
-		aiAccess:                 d.AiAccess,
-		jobTimeout:               d.JobTimeout,
-		now:                      d.Now,
-		executorFactory:          d.ExecutorFactory,
-		transactionFactory:       d.TransactionFactory,
-		enforceCaseSecurity:      d.EnforceCaseSecurity,
-		enforceDataModelSecurity: d.EnforceDataModelSecurity,
-		repository:               d.Repository,
-		caseEvents:               d.CaseEvents,
-		caseReader:               d.CaseReader,
-		caseFiles:                d.CaseFiles,
-		inboxReader:              d.InboxReader,
-		blobRepository:           d.BlobRepository,
-		bucketUrl:                d.BucketUrl,
-		selectionRepo:            d.SelectionRepo,
-		mappingsRepo:             d.MappingsRepo,
-		decisionReader:           d.DecisionReader,
-		caseEntityLister:         d.CaseEntityLister,
-		caseEntityObjects:        d.CaseEntityObjects,
-		ingestedReader:           d.IngestedReader,
-		dataModelReader:          d.DataModelReader,
-		formatGetter:             formats.Get,
+		generation:          d.Generation,
+		enqueuer:            d.Enqueuer,
+		aiAccess:            d.AiAccess,
+		jobTimeout:          d.JobTimeout,
+		now:                 d.Now,
+		executorFactory:     d.ExecutorFactory,
+		transactionFactory:  d.TransactionFactory,
+		enforceCaseSecurity: d.EnforceCaseSecurity,
+		repository:          d.Repository,
+		caseEvents:          d.CaseEvents,
+		caseReader:          d.CaseReader,
+		inboxReader:         d.InboxReader,
+		blobRepository:      d.BlobRepository,
+		bucketUrl:           d.BucketUrl,
+		selectionRepo:       d.SelectionRepo,
+		decisionReader:      d.DecisionReader,
+		caseEntityLister:    d.CaseEntityLister,
+		caseEntityObjects:   d.CaseEntityObjects,
+		ingestedReader:      d.IngestedReader,
+		dataModelReader:     d.DataModelReader,
+		formatGetter:        formats.Get,
 	}
 }
 
@@ -330,10 +303,6 @@ func (uc *Usecase) buildState(ctx context.Context, exec repositories.Executor, d
 	if err != nil {
 		return core.DeclarationState{}, err
 	}
-	linkedDocsCount, err := uc.repository.CountSarDeclarationDocuments(ctx, exec, d.Id)
-	if err != nil {
-		return core.DeclarationState{}, err
-	}
 	var acknowledgment *models.SarAcknowledgment
 	if d.Filing != nil && d.Filing.AcknowledgmentId != nil {
 		a, err := uc.repository.GetSarAcknowledgment(ctx, exec, *d.Filing.AcknowledgmentId)
@@ -342,36 +311,25 @@ func (uc *Usecase) buildState(ctx context.Context, exec repositories.Executor, d
 		}
 		acknowledgment = &a
 	}
-	actions := allowedActions(d.Status)
-	if d.Status == models.SarStatusFiled {
-		hasCurrent, err := uc.caseHasCurrentSar(ctx, exec, d.CaseId)
-		if err != nil {
-			return core.DeclarationState{}, err
-		}
-		if !hasCurrent {
-			actions = append(actions, models.SarActionDraftComplement)
-		}
-	}
 	return core.DeclarationState{
-		Declaration:          d,
-		Format:               format,
-		Doc:                  doc,
-		Issues:               issues,
-		Todo:                 withComputedNotes(todo, format, doc),
-		ExportsCount:         count,
-		LastExportAt:         last,
-		ActiveJobId:          activeJobId,
-		SelectionFrozen:      frozen,
-		Generation:           uc.lastJobState(jobs, models.SarJobKindGenerate, now),
-		AnalysisGeneration:   uc.lastJobState(jobs, models.SarJobKindAnalysis, now),
-		AllowedActions:       actions,
-		StructuredContext:    core.BuildStructuredContextView(d, format.Spec()),
-		LinkedDocumentsCount: linkedDocsCount,
-		Acknowledgment:       acknowledgment,
+		Declaration:        d,
+		Format:             format,
+		Doc:                doc,
+		Issues:             issues,
+		Todo:               withComputedNotes(todo, format, doc),
+		ExportsCount:       count,
+		LastExportAt:       last,
+		ActiveJobId:        activeJobId,
+		SelectionFrozen:    frozen,
+		Generation:         uc.lastJobState(jobs, models.SarJobKindGenerate, now),
+		AnalysisGeneration: uc.lastJobState(jobs, models.SarJobKindAnalysis, now),
+		AllowedActions:     allowedActions(d.Status),
+		StructuredContext:  core.BuildStructuredContextView(d, format.Spec()),
+		Acknowledgment:     acknowledgment,
 	}, nil
 }
 
-// caseHasCurrentSar tells whether the case holds a Pending or In review SAR.
+// caseHasCurrentSar tells whether the case holds a Pending SAR.
 func (uc *Usecase) caseHasCurrentSar(ctx context.Context, exec repositories.Executor, caseId uuid.UUID) (bool, error) {
 	siblings, err := uc.repository.ListSarDeclarationsByCase(ctx, exec, caseId)
 	if err != nil {
@@ -384,14 +342,6 @@ func (uc *Usecase) caseHasCurrentSar(ctx context.Context, exec repositories.Exec
 // status other than active -> BadParameterError, sar_format_not_active), creates the empty document, applies Spec.Defaults (OriginComputed; the marker `{case_id}`
 // is replaced by the case id), then the org settings (OriginOrgSetting).
 func (uc *Usecase) CreateDeclaration(ctx context.Context, caseId uuid.UUID, formatKey string) (core.DeclarationState, error) {
-	return uc.CreateDeclarationWithComplement(ctx, caseId, formatKey, nil)
-}
-
-// CreateDeclarationWithComplement creates a new Pending declaration, optionally
-// pre-filled as a complement of an existing Filed SAR on the same case.
-func (uc *Usecase) CreateDeclarationWithComplement(
-	ctx context.Context, caseId uuid.UUID, formatKey string, complementOf *uuid.UUID,
-) (core.DeclarationState, error) {
 	orgId, err := credsOrg(ctx)
 	if err != nil {
 		return core.DeclarationState{}, err
@@ -473,26 +423,6 @@ func (uc *Usecase) CreateDeclarationWithComplement(
 	// creation back, so a retry of the caller never makes a second declaration.
 	var state core.DeclarationState
 	err = uc.transactionFactory.Transaction(ctx, func(tx repositories.Transaction) error {
-		decl := d
-		var source *models.SarDeclaration
-		if complementOf != nil {
-			src, err := uc.repository.GetSarDeclaration(ctx, tx, *complementOf)
-			if err != nil {
-				return err
-			}
-			if src.OrganizationId != orgId {
-				return models.NewSarError(models.ForbiddenError, models.SarCodeForbidden, "this declaration does not belong to your organization")
-			}
-			if src.CaseId != caseId {
-				return models.NewSarError(models.BadParameterError, models.SarCodeInvalidRequest, "the source SAR does not belong to this case")
-			}
-			if src.Status != models.SarStatusFiled {
-				return models.NewSarErrorf(models.ConflictError, models.SarCodeTransitionNotAllowed,
-					"only a filed SAR can be complemented (current status: %s)", statusLabel(src.Status))
-			}
-			source = &src
-		}
-
 		// One current SAR per case (backed by a unique index for concurrent
 		// creations): a new one waits until the current one is filed or cancelled.
 		hasCurrent, err := uc.caseHasCurrentSar(ctx, tx, caseId)
@@ -503,85 +433,13 @@ func (uc *Usecase) CreateDeclarationWithComplement(
 			return models.ErrSarCurrentExists
 		}
 
-		if source != nil {
-			decl.ComplementOf = utils.Ptr(source.Id)
-			if source.StructuredContext != nil {
-				decl.StructuredContext = utils.Ptr(*source.StructuredContext)
-			}
-
-			if source.FormatKey == key.String() && len(source.Document) > 0 {
-				decl.Document = bytes.Clone(source.Document)
-			} else if decl.StructuredContext != nil {
-				// Complementing onto a different format version starts from fresh
-				// defaults/org settings; compose the copied StructuredContext into
-				// the new format's analyst leaf so document and UI stay in sync.
-				newDoc, err := decodeDocument(decl.Document)
-				if err != nil {
-					return err
-				}
-				composed := core.ComposeStructuredContext(decl.StructuredContext.Analysis.Text, decl.StructuredContext.Actions.Text)
-				if composed != "" {
-					if err := applyComposedContextToDocument(spec, newDoc, *decl.StructuredContext, composed); err != nil {
-						return err
-					}
-					updatedRaw, err := json.Marshal(newDoc)
-					if err != nil {
-						return errors.Wrap(err, "cannot encode declaration document")
-					}
-					decl.Document = updatedRaw
-				}
-			}
-
-			// Snapshot the receipt reference of the source SAR's filing.
-			if source.Filing != nil {
-				decl.ComplementOfReceiptReference = utils.Ptr(source.Filing.ReceiptReference)
-			}
-		}
-
-		if err := uc.repository.CreateSarDeclaration(ctx, tx, decl); err != nil {
+		if err := uc.repository.CreateSarDeclaration(ctx, tx, d); err != nil {
 			return err
 		}
-		if source != nil {
-			if uc.selectionRepo != nil {
-				srcSelection, err := uc.selectionRepo.ListSarSelection(ctx, tx, source.Id)
-				if err != nil {
-					return err
-				}
-				if len(srcSelection) > 0 {
-					copied := pure_utils.Map(srcSelection, func(obj models.SarSelectedObject) models.SarSelectedObject {
-						obj.Id = pure_utils.NewId()
-						obj.DeclarationId = decl.Id
-						return obj
-					})
-					if err := uc.selectionRepo.AddSarSelection(ctx, tx, copied); err != nil {
-						return err
-					}
-				}
-				srcExclusions, err := uc.selectionRepo.ListSarSelectionExclusions(ctx, tx, source.Id)
-				if err != nil {
-					return err
-				}
-				if len(srcExclusions) > 0 {
-					if err := uc.selectionRepo.AddSarSelectionExclusions(ctx, tx, decl.Id, srcExclusions); err != nil {
-						return err
-					}
-				}
-			}
-			srcDocs, err := uc.repository.ListSarDeclarationDocuments(ctx, tx, source.Id)
-			if err != nil {
-				return err
-			}
-			for _, docRow := range srcDocs {
-				docRow.DeclarationId = decl.Id
-				if err := uc.repository.UpsertSarDeclarationDocument(ctx, tx, docRow); err != nil {
-					return err
-				}
-			}
-		}
-		if err := uc.recordCaseEvent(ctx, tx, decl, models.SarDeclarationCreated, decl.FormatKey); err != nil {
+		if err := uc.recordCaseEvent(ctx, tx, d, models.SarDeclarationCreated, d.FormatKey); err != nil {
 			return err
 		}
-		created, err := uc.repository.GetSarDeclaration(ctx, tx, decl.Id)
+		created, err := uc.repository.GetSarDeclaration(ctx, tx, d.Id)
 		if err != nil {
 			return err
 		}
@@ -668,7 +526,7 @@ func (uc *Usecase) editDeclaration(ctx context.Context, id uuid.UUID, version in
 		if err := uc.checkDeclarationAccess(ctx, tx, d); err != nil {
 			return err
 		}
-		if err := requirePending(d); err != nil {
+		if err := requirePending(d, "changed"); err != nil {
 			return err
 		}
 		if err := uc.requireNoActiveJob(ctx, tx, id); err != nil {

@@ -69,8 +69,7 @@ func TestFiling_MarksThePendingSarAsFiled(t *testing.T) {
 	require.Equal(t, &a.Id, st.Declaration.Filing.AcknowledgmentId)
 	require.NotNil(t, st.Acknowledgment)
 	require.Equal(t, a.Id, st.Acknowledgment.Id)
-	require.Equal(t, []models.SarDeclarationAction{models.SarActionDraftComplement}, st.AllowedActions,
-		"a Filed SAR only offers a complement")
+	require.Empty(t, st.AllowedActions)
 
 	ts, err := uc.ListTransitions(f.Ctx, d.Id)
 	require.NoError(t, err)
@@ -89,11 +88,6 @@ func TestFiling_MarksThePendingSarAsFiled(t *testing.T) {
 	requireSarCode(t, err, models.SarCodeLocked)
 	_, err = uc.File(f.Ctx, d.Id, in)
 	requireSarCode(t, err, models.SarCodeTransitionNotAllowed)
-
-	// A complement snapshots the receipt reference of the filing.
-	complement, err := uc.CreateDeclarationWithComplement(f.Ctx, f.CaseId, tracfinFormatKey, &d.Id)
-	require.NoError(t, err)
-	require.Equal(t, "ERMES-2026-0042", *complement.Declaration.ComplementOfReceiptReference)
 }
 
 func TestFiling_WithoutAcknowledgment(t *testing.T) {
@@ -118,20 +112,6 @@ func TestFiling_WithoutAcknowledgment(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "ERMES-2026-0043", st.Declaration.Filing.ReceiptReference)
 	require.Nil(t, st.Acknowledgment)
-}
-
-func TestFiling_FilesAnInReviewSar(t *testing.T) {
-	uc, f := newTestUsecase(t)
-	d := seedValidDeclaration(t, uc, f)
-	e := exportForFiling(t, uc, f, d)
-	_, err := uc.Transition(f.Ctx, d.Id, d.Version, models.SarActionSendForReview, "")
-	require.NoError(t, err)
-	a := uploadAck(t, uc, f, d.Id)
-
-	st, err := uc.File(f.Ctx, d.Id, fileInput(f, d, e, a))
-	require.NoError(t, err)
-	require.Equal(t, models.SarStatusFiled, st.Declaration.Status)
-	require.Equal(t, models.SarStatusInReview, f.Repo.Transitions[len(f.Repo.Transitions)-1].FromStatus)
 }
 
 func TestFiling_Refusals(t *testing.T) {
@@ -211,15 +191,6 @@ func TestFiling_Refusals(t *testing.T) {
 		_, err = uc.File(f.Ctx, d.Id, in)
 		requireSarCode(t, err, models.SarCodeExportOutdated)
 	})
-	t.Run("documents changed after the export", func(t *testing.T) {
-		uc, f, d, in := setup(t)
-		fileId := seedCaseFile(t, f, f.CaseId, "evidence.pdf", "application/pdf", []byte("pdf"))
-		st, _, err := uc.UpdateDocuments(f.Ctx, d.Id, d.Version, []core.DocumentUpdate{{CaseFileId: fileId, Selected: true}})
-		require.NoError(t, err)
-		in.Version = st.Declaration.Version
-		_, err = uc.File(f.Ctx, d.Id, in)
-		requireSarCode(t, err, models.SarCodeExportOutdated)
-	})
 	t.Run("export of another SAR", func(t *testing.T) {
 		uc, f, d, in := setup(t)
 		other := models.SarDeclarationExport{Id: uuid.New(), DeclarationId: uuid.New(), CreatedAt: f.Clock.Now()}
@@ -244,7 +215,7 @@ func TestFiling_Refusals(t *testing.T) {
 	})
 	t.Run("cancelled SAR", func(t *testing.T) {
 		uc, f, d, in := setup(t)
-		_, err := uc.Transition(f.Ctx, d.Id, d.Version, models.SarActionCancel, "duplicate")
+		_, err := uc.Cancel(f.Ctx, d.Id, d.Version, "duplicate")
 		require.NoError(t, err)
 		_, err = uc.File(f.Ctx, d.Id, in)
 		requireSarCode(t, err, models.SarCodeTransitionNotAllowed)

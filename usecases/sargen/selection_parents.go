@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	// maxAutoAddedPerDeclaration caps the context-only objects of one
+	// maxAutoAddedPerDeclaration caps the auto-added objects of one
 	// declaration, whatever the number of explicit additions.
 	maxAutoAddedPerDeclaration = 50
 	// maxParentReads bounds the object reads of one selection change (the cache
@@ -43,32 +43,32 @@ type parentRead struct {
 	found bool
 }
 
-// contextObjects is the outcome of recomputeContext for one selection change.
-type contextObjects struct {
-	// added: new context-only rows to insert.
+// autoParents is the outcome of recomputeAutoParents for one selection change.
+type autoParents struct {
+	// added: new auto-added rows to insert.
 	added []models.SarSelectedObject
-	// dead: existing context-only rows no analyst row leads to any more.
+	// dead: existing auto-added rows no analyst row leads to any more.
 	dead []models.SarSelectedObject
 	// truncated: the cap or the read budget was reached; some direct parents
 	// were left out.
 	truncated bool
 }
 
-// recomputeContext recomputes the context-only set of a declaration from its
-// analyst rows (the rows that are not context-only). A context-only row is a
+// recomputeAutoParents recomputes the auto-added set of a declaration from its
+// analyst rows (the rows that are not auto-added). An auto-added row is a
 // direct parent of an analyst row: the object one to-single link of the data
 // model leads to from the analyst row's frozen snapshot. Only direct parents are
 // added, whatever their table (no semantic filter): going further is the
 // analyst's choice, by navigating from the parent (/candidates, /navigate) and
-// selecting what they want. Context-only rows never bring their own parents,
+// selecting what they want. Auto-added rows never bring their own parents,
 // and to-many links are never followed.
 //
-// A context-only row is context for the generation, never declared on its own,
+// An auto-added row is context for the generation, never declared on its own,
 // even when it is also a candidate of the declaration: only what the analyst
 // selects is declared. Selecting it explicitly turns it into an analyst choice.
 //
-// It returns the parent rows to add and the existing context-only rows nothing
-// leads to any more (to remove: a context-only row stays while at least one
+// It returns the parent rows to add and the existing auto-added rows nothing
+// leads to any more (to remove: an auto-added row stays while at least one
 // analyst row leads to it).
 //
 // A parent already selected is found in the selection (by the parent field of
@@ -84,18 +84,18 @@ type contextObjects struct {
 // analyst choice (taken from its decision); any other parent is the data just
 // read.
 //
-// At most maxAutoAddedPerDeclaration rows are context-only in the declaration:
+// At most maxAutoAddedPerDeclaration rows are auto-added in the declaration:
 // the existing ones still alive count first, new ones fill what is left, in a
 // deterministic order (new analyst rows first, then by table and object id,
 // then by link name); truncated tells that something was left out. When the
-// read budget is spent, the existing context-only rows that were not found are
+// read budget is spent, the existing auto-added rows that were not found are
 // kept: absence of proof is not a removal.
 //
 // selected holds the selection after the current change, analyst rows
 // included; c.selected is the selection before it (to tell new analyst rows).
-func (uc *Usecase) recomputeContext(ctx context.Context, orgId uuid.UUID, c selectionContext,
+func (uc *Usecase) recomputeAutoParents(ctx context.Context, orgId uuid.UUID, c selectionContext,
 	declarationId uuid.UUID, selected map[core.ObjectRef]models.SarSelectedObject, excluded map[core.ObjectRef]bool,
-) (contextObjects, error) {
+) (autoParents, error) {
 	dm := c.dataModel
 
 	var newSeeds, oldSeeds []models.SarSelectedObject
@@ -145,7 +145,7 @@ func (uc *Usecase) recomputeContext(ctx context.Context, orgId uuid.UUID, c sele
 				}
 				var err error
 				if read, err = uc.readParent(ctx, orgId, dm, cache, budget, seed.Snapshot, l); err != nil {
-					return contextObjects{}, err
+					return autoParents{}, err
 				}
 			}
 			if !read.found || excluded[read.ref] {
@@ -168,7 +168,7 @@ func (uc *Usecase) recomputeContext(ctx context.Context, orgId uuid.UUID, c sele
 		}
 	}
 
-	var out contextObjects
+	var out autoParents
 	existing := 0
 	for r, o := range selected {
 		if !o.AutoAdded {

@@ -11,7 +11,6 @@ import (
 
 	"github.com/cockroachdb/errors"
 	"github.com/google/uuid"
-	"gocloud.dev/blob"
 
 	"github.com/checkmarble/marble-backend/mocks"
 	"github.com/checkmarble/marble-backend/models"
@@ -42,17 +41,15 @@ type fakes struct {
 	OtherInboxId  uuid.UUID
 	OtherCaseId   uuid.UUID
 
-	Repo      *fakeRepo
-	Blobs     *fakeBlobs
-	Security  *fakeSecurity
-	Tx        *fakeTxFactory
-	CaseFiles *fakeCaseFiles
+	Repo     *fakeRepo
+	Blobs    *fakeBlobs
+	Security *fakeSecurity
+	Tx       *fakeTxFactory
 
 	Decisions    *fakeDecisions
 	Ingested     *fakeIngested
 	CaseEntities *fakeCaseEntities
 	Selection    *fakeSelectionRepo
-	Mappings     *fakeMappingsRepo
 	DataModel    *fakeDataModel
 
 	// Generation jobs, tasks, questions; the enqueuer and the AI access check
@@ -82,10 +79,9 @@ func newTestUsecase(t *testing.T) (*Usecase, *fakes) {
 		OtherInboxId:  uuid.New(),
 		OtherCaseId:   uuid.New(),
 		Repo:          newFakeRepo(),
-		Blobs:         &fakeBlobs{files: map[string][]byte{}, contentTypes: map[string]string{}},
+		Blobs:         &fakeBlobs{files: map[string][]byte{}},
 		Security:      &fakeSecurity{},
 		Tx:            &fakeTxFactory{},
-		CaseFiles:     &fakeCaseFiles{},
 	}
 	f.Decisions = &fakeDecisions{DefaultCase: f.CaseId.String()}
 	f.DataModel = &fakeDataModel{OrgId: f.OrgId}
@@ -94,7 +90,6 @@ func newTestUsecase(t *testing.T) (*Usecase, *fakes) {
 	f.Ingested.model = f.DataModel
 	f.CaseEntities = &fakeCaseEntities{CaseId: f.CaseId.String(), ingested: f.Ingested}
 	f.Selection = &fakeSelectionRepo{}
-	f.Mappings = &fakeMappingsRepo{}
 	f.Clock = &fakeClock{t: time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)}
 	f.Repo.now = f.Clock.Now
 	f.Gen = newFakeGenRepo(f.Clock.Now)
@@ -103,29 +98,26 @@ func newTestUsecase(t *testing.T) (*Usecase, *fakes) {
 	f.Ctx = context.WithValue(context.Background(), utils.ContextKeyCredentials,
 		models.Credentials{OrganizationId: f.OrgId})
 	uc := NewUsecase(Deps{
-		ExecutorFactory:          fakeExecFactory{},
-		TransactionFactory:       f.Tx,
-		EnforceCaseSecurity:      f.Security,
-		EnforceDataModelSecurity: f.Security,
-		Repository:               f.Repo,
-		CaseEvents:               f.Repo,
-		CaseReader:               fakeCaseReader{f},
-		CaseFiles:                f.CaseFiles,
-		InboxReader:              fakeInboxReader{f},
-		BlobRepository:           f.Blobs,
-		BucketUrl:                "mem://bucket",
-		SelectionRepo:            f.Selection,
-		MappingsRepo:             f.Mappings,
-		DecisionReader:           f.Decisions,
-		CaseEntityLister:         f.CaseEntities,
-		CaseEntityObjects:        f.CaseEntities,
-		IngestedReader:           f.Ingested,
-		DataModelReader:          f.DataModel,
-		Generation:               f.Gen,
-		Enqueuer:                 f.Enqueuer,
-		AiAccess:                 f.AI,
-		JobTimeout:               30 * time.Minute,
-		Now:                      f.Clock.Now,
+		ExecutorFactory:     fakeExecFactory{},
+		TransactionFactory:  f.Tx,
+		EnforceCaseSecurity: f.Security,
+		Repository:          f.Repo,
+		CaseEvents:          f.Repo,
+		CaseReader:          fakeCaseReader{f},
+		InboxReader:         fakeInboxReader{f},
+		BlobRepository:      f.Blobs,
+		BucketUrl:           "mem://bucket",
+		SelectionRepo:       f.Selection,
+		DecisionReader:      f.Decisions,
+		CaseEntityLister:    f.CaseEntities,
+		CaseEntityObjects:   f.CaseEntities,
+		IngestedReader:      f.Ingested,
+		DataModelReader:     f.DataModel,
+		Generation:          f.Gen,
+		Enqueuer:            f.Enqueuer,
+		AiAccess:            f.AI,
+		JobTimeout:          30 * time.Minute,
+		Now:                 f.Clock.Now,
 	})
 	return uc, f
 }
@@ -191,33 +183,17 @@ func (r fakeInboxReader) ListInboxes(_ context.Context, _ repositories.Executor,
 }
 
 type fakeSecurity struct {
-	mu                   sync.Mutex
-	forbidden            bool
-	forbidDataModelWrite bool
+	mu        sync.Mutex
+	forbidden bool
 }
 
 func (s *fakeSecurity) Forbid() { s.mu.Lock(); s.forbidden = true; s.mu.Unlock() }
-
-func (s *fakeSecurity) ForbidDataModelWrite() {
-	s.mu.Lock()
-	s.forbidDataModelWrite = true
-	s.mu.Unlock()
-}
 
 func (s *fakeSecurity) ReadOrUpdateCase(_ models.CaseMetadata, _ []uuid.UUID) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.forbidden {
 		return errors.Wrap(models.ForbiddenError, "case not accessible")
-	}
-	return nil
-}
-
-func (s *fakeSecurity) WriteDataModel(_ uuid.UUID) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.forbidden || s.forbidDataModelWrite {
-		return errors.Wrap(models.ForbiddenError, "data model write forbidden")
 	}
 	return nil
 }
@@ -246,7 +222,6 @@ type fakeRepo struct {
 	// Transitions are the recorded state changes; CaseEvents the case events.
 	Transitions []models.SarDeclarationTransition
 	CaseEvents  []models.CreateCaseEventAttributes
-	Documents   map[uuid.UUID]map[uuid.UUID]models.SarDeclarationDocument
 	// Acknowledgments are the uploaded acknowledgments of receipt; FailAcknowledgmentCreate
 	// makes CreateSarAcknowledgment fail.
 	Acknowledgments          map[uuid.UUID]models.SarAcknowledgment
@@ -259,7 +234,6 @@ func newFakeRepo() *fakeRepo {
 		Declarations: map[uuid.UUID]models.SarDeclaration{},
 		Settings:     map[string]models.SarOrgFormatSettings{},
 		Exports:      map[uuid.UUID]models.SarDeclarationExport{},
-		Documents:    map[uuid.UUID]map[uuid.UUID]models.SarDeclarationDocument{},
 
 		Acknowledgments: map[uuid.UUID]models.SarAcknowledgment{},
 	}
@@ -320,8 +294,7 @@ func (r *fakeRepo) UpdateSarDeclarationStatus(_ context.Context, _ repositories.
 	if !ok {
 		return models.NotFoundError
 	}
-	stored.Status, stored.SubmittedAt, stored.SubmittedBy = d.Status, d.SubmittedAt, d.SubmittedBy
-	stored.CancelledAt, stored.CancelledBy, stored.CancelReason = d.CancelledAt, d.CancelledBy, d.CancelReason
+	stored.Status, stored.CancelledAt, stored.CancelReason = d.Status, d.CancelledAt, d.CancelReason
 	if d.Filing != nil {
 		stored.Filing = d.Filing
 	}
@@ -422,52 +395,6 @@ func (r *fakeRepo) UpdateSarDeclarationStructuredContext(_ context.Context, _ re
 	})
 }
 
-func (r *fakeRepo) BumpSarDeclarationVersion(_ context.Context, _ repositories.Executor, id uuid.UUID,
-	expectedVersion int,
-) (int, error) {
-	return r.updateVersioned(id, expectedVersion, nil)
-}
-
-func (r *fakeRepo) ListSarDeclarationDocuments(_ context.Context, _ repositories.Executor, declarationId uuid.UUID) ([]models.SarDeclarationDocument, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	m := r.Documents[declarationId]
-	out := make([]models.SarDeclarationDocument, 0, len(m))
-	for _, doc := range m {
-		out = append(out, doc)
-	}
-	sort.Slice(out, func(i, j int) bool {
-		if !out[i].CreatedAt.Equal(out[j].CreatedAt) {
-			return out[i].CreatedAt.Before(out[j].CreatedAt)
-		}
-		return out[i].CaseFileId.String() < out[j].CaseFileId.String()
-	})
-	return out, nil
-}
-
-func (r *fakeRepo) CountSarDeclarationDocuments(_ context.Context, _ repositories.Executor, declarationId uuid.UUID) (int, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return len(r.Documents[declarationId]), nil
-}
-
-func (r *fakeRepo) UpsertSarDeclarationDocument(_ context.Context, _ repositories.Executor, doc models.SarDeclarationDocument) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.Documents[doc.DeclarationId] == nil {
-		r.Documents[doc.DeclarationId] = map[uuid.UUID]models.SarDeclarationDocument{}
-	}
-	r.Documents[doc.DeclarationId][doc.CaseFileId] = doc
-	return nil
-}
-
-func (r *fakeRepo) DeleteSarDeclarationDocument(_ context.Context, _ repositories.Executor, declarationId, caseFileId uuid.UUID) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	delete(r.Documents[declarationId], caseFileId)
-	return nil
-}
-
 func (r *fakeRepo) UpdateSarDeclarationNarrative(_ context.Context, _ repositories.Executor, id uuid.UUID,
 	sc models.SarStructuredContext,
 ) error {
@@ -563,63 +490,10 @@ func (r *fakeRepo) GetSarDeclarationExportsSummary(ctx context.Context, exec rep
 	return len(list), &last, nil
 }
 
-// fakeCaseFiles is an in-memory CaseFileReader.
-type fakeCaseFiles struct {
-	mu    sync.Mutex
-	files []models.CaseFile
-}
-
-func (c *fakeCaseFiles) Add(cf models.CaseFile) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.files = append(c.files, cf)
-}
-
-func (c *fakeCaseFiles) GetCasesFileByCaseId(_ context.Context, _ repositories.Executor, caseId string) ([]models.CaseFile, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	out := []models.CaseFile{}
-	for _, cf := range c.files {
-		if cf.CaseId == caseId {
-			out = append(out, cf)
-		}
-	}
-	return out, nil
-}
-
 // fakeBlobs is an in-memory BlobStore keyed by "<bucketUrl>/<key>".
 type fakeBlobs struct {
-	mu           sync.Mutex
-	files        map[string][]byte
-	contentTypes map[string]string
-}
-
-func (b *fakeBlobs) Put(key string, content []byte, contentType string) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.files == nil {
-		b.files = map[string][]byte{}
-	}
-	if b.contentTypes == nil {
-		b.contentTypes = map[string]string{}
-	}
-	b.files[key] = append([]byte(nil), content...)
-	if contentType != "" {
-		b.contentTypes[key] = contentType
-	}
-}
-
-func (b *fakeBlobs) GetBlobAttributes(_ context.Context, _ string, key string) (blob.Attributes, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	c, ok := b.files[key]
-	if !ok {
-		return blob.Attributes{}, errors.Wrap(models.NotFoundError, "blob")
-	}
-	return blob.Attributes{
-		Size:        int64(len(c)),
-		ContentType: b.contentTypes[key],
-	}, nil
+	mu    sync.Mutex
+	files map[string][]byte
 }
 
 // Keys returns the stored keys (without bucket url) sorted.

@@ -4,8 +4,8 @@ package core
 // format gives each node of its spec a fact key (Node.Fact): a group fact
 // names what the group describes (a natural person, an address), a field fact
 // names the piece of information (a date of birth, a city). The same key is
-// used by every format, so the front end and the organization's data-model
-// mappings never depend on a format's own field names. A field fact is read
+// used by every format, so the front end never depends on a format's own field
+// names. A field fact is read
 // with the facts of its enclosing groups: `city` under `address` under
 // `natural_person`.
 //

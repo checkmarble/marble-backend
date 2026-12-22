@@ -189,6 +189,18 @@ func TestStartGeneration_RefusedWhenAlreadyGenerated(t *testing.T) {
 	assert.Empty(t, f.Enqueuer.Calls)
 }
 
+// Waiting for the review to end would not make a second generation possible.
+func TestStartGeneration_AlreadyGeneratedWinsOverAnActiveReview(t *testing.T) {
+	uc, f, declId := genReady(t, false)
+	f.SeedDoneGeneration(t, declId)
+	f.SeedJob(t, declId, models.SarJobKindReview, models.SarJobStatusRunning)
+
+	_, err := uc.StartGeneration(f.Ctx, declId)
+	require.ErrorIs(t, err, ErrAlreadyGenerated)
+	_, err = uc.StartReview(f.Ctx, declId)
+	require.ErrorIs(t, err, models.ErrSarJobAlreadyActive)
+}
+
 func TestStartGeneration_RefusedWithoutAiAccess(t *testing.T) {
 	uc, f, declId := genReady(t, false)
 	f.AI.Deny()

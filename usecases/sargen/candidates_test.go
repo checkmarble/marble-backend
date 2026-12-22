@@ -441,14 +441,14 @@ func TestListCandidates_FiltersEmptyAndDeclaredLinksInBatch(t *testing.T) {
 	require.Len(t, f.Ingested.ProbeBatches, 1)
 	assert.Len(t, f.Ingested.ProbeBatches[0], 2)
 
-	// Selecting t1 auto-adds a1 as context-only: a1 is STILL addable (can be declared),
+	// Selecting t1 auto-adds a1: it is STILL addable (can be declared),
 	// so t1's link to a1 stays offered.
 	_, err = uc.UpdateSelection(f.Ctx, declId, 1, []core.SelectionAdd{{Ref: selRef("transactions", "t1")}}, nil)
 	require.NoError(t, err)
 	cands, err = uc.ListCandidates(f.Ctx, declId)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"account"}, linksByRef(cands)[selRef("transactions", "t1")],
-		"context-only target can still be declared")
+		"auto-added target can still be declared")
 
 	// Declaring a1 and t10 explicitly hides both links (and skips probing declared a1 on object_id).
 	_, err = uc.UpdateSelection(f.Ctx, declId, 2, []core.SelectionAdd{

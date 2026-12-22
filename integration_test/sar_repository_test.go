@@ -11,7 +11,6 @@ import (
 
 	"github.com/checkmarble/marble-backend/models"
 	"github.com/checkmarble/marble-backend/repositories"
-	"github.com/checkmarble/marble-backend/utils"
 )
 
 func sarTestFixture(t *testing.T) (uuid.UUID, uuid.UUID, *repositories.MarbleDbRepository, repositories.Executor) {
@@ -74,42 +73,6 @@ func TestSarDeclaration_NarrativeDraft(t *testing.T) {
 	require.Equal(t, before.Version, after.Version, "the draft does not bump the version")
 }
 
-func TestSarMappingsRepository(t *testing.T) {
-	ctx := t.Context()
-	orgID, _, repo, exec := sarTestFixture(t)
-
-	got, err := repo.ListSarTableMappings(ctx, exec, orgID)
-	require.NoError(t, err)
-	assert.Empty(t, got)
-
-	customers := models.SarTableMapping{TableName: "customers", ItemKind: "natural_person", Fields: []models.SarFieldMapping{
-		{FieldName: "email", ItemKind: "natural_person", FactPath: "contact_details.email"},
-		{FieldName: "iban", ItemKind: "iban_reference", FactPath: "iban"},
-	}}
-	require.NoError(t, repo.ReplaceSarTableMapping(ctx, exec, orgID, customers))
-	require.NoError(t, repo.ReplaceSarTableMapping(ctx, exec, orgID, models.SarTableMapping{TableName: "events"}))
-
-	got, err = repo.ListSarTableMappings(ctx, exec, orgID)
-	require.NoError(t, err)
-	require.Len(t, got, 2)
-	assert.Equal(t, "customers", got[0].TableName)
-	assert.Equal(t, customers.Fields, got[0].Fields)
-	assert.Equal(t, "events", got[1].TableName)
-	assert.Empty(t, got[1].Fields)
-
-	customers.Fields = customers.Fields[:1]
-	require.NoError(t, repo.ReplaceSarTableMapping(ctx, exec, orgID, customers))
-	got, err = repo.ListSarTableMappings(ctx, exec, orgID)
-	require.NoError(t, err)
-	assert.Equal(t, customers.Fields, got[0].Fields)
-
-	require.NoError(t, repo.DeleteSarTableMapping(ctx, exec, orgID, "customers"))
-	got, err = repo.ListSarTableMappings(ctx, exec, orgID)
-	require.NoError(t, err)
-	require.Len(t, got, 1)
-	assert.Equal(t, "events", got[0].TableName)
-}
-
 func TestSarDeclaration_StatesAndTransitions(t *testing.T) {
 	ctx := t.Context()
 	orgID, caseID, repo, exec := sarTestFixture(t)
@@ -149,20 +112,9 @@ func TestSarDeclaration_StatesAndTransitions(t *testing.T) {
 	require.NoError(t, repo.CreateSarDeclaration(ctx, exec, second), "a new SAR once the current one is cancelled")
 }
 
-func TestSarDeclaration_DocumentsStructuredContextRatingsAndComplement(t *testing.T) {
+func TestSarDeclaration_StructuredContext(t *testing.T) {
 	ctx := t.Context()
 	orgID, caseID, repo, exec := sarTestFixture(t)
-
-	// Create a case file for document linking.
-	fileID := uuid.New()
-	_, err := repo.CreateDbCaseFile(ctx, exec, models.CreateDbCaseFileInput{
-		Id:            fileID.String(),
-		BucketName:    "mem://bucket",
-		CaseId:        caseID.String(),
-		FileName:      "passport.pdf",
-		FileReference: "ref/passport.pdf",
-	})
-	require.NoError(t, err)
 
 	decl := newTestSarDeclaration(orgID, caseID)
 	require.NoError(t, repo.CreateSarDeclaration(ctx, exec, decl))
@@ -181,49 +133,6 @@ func TestSarDeclaration_DocumentsStructuredContextRatingsAndComplement(t *testin
 	require.NoError(t, err)
 	require.NotNil(t, loaded.StructuredContext)
 	assert.Equal(t, "Account frozen", loaded.StructuredContext.Actions.Text)
-
-	// Documents persistence + version bump.
-	require.NoError(t, repo.UpsertSarDeclarationDocument(ctx, exec, models.SarDeclarationDocument{
-		DeclarationId:  decl.Id,
-		CaseFileId:     fileID,
-		MimeType:       "application/pdf",
-		Size:           utils.Ptr(int64(4096)),
-		Source:         models.SarDocumentSourceCaseFile,
-		DeliveryMode:   utils.Ptr(models.SarDeliveryModeListedOnly),
-		AttachmentType: utils.Ptr("TA2"),
-		Label:          utils.Ptr("Client ID"),
-		IdentityDetails: &models.SarDocumentIdentityDetails{
-			DocumentNumber: utils.Ptr("ID-999"),
-		},
-	}))
-	count, err := repo.CountSarDeclarationDocuments(ctx, exec, decl.Id)
-	require.NoError(t, err)
-	assert.Equal(t, 1, count)
-	docs, err := repo.ListSarDeclarationDocuments(ctx, exec, decl.Id)
-	require.NoError(t, err)
-	require.Len(t, docs, 1)
-	assert.Equal(t, "ID-999", *docs[0].IdentityDetails.DocumentNumber)
-
-	v3, err := repo.BumpSarDeclarationVersion(ctx, exec, decl.Id, v2)
-	require.NoError(t, err)
-	assert.Equal(t, 3, v3)
-
-	// Complement FK persistence.
-	loaded.Status = models.SarStatusFiled
-	require.NoError(t, repo.UpdateSarDeclarationStatus(ctx, exec, loaded, models.SarDeclarationTransition{
-		Id: uuid.New(), DeclarationId: decl.Id, Action: models.SarActionFile,
-		FromStatus: models.SarStatusPending, ToStatus: models.SarStatusFiled, Note: "RCP-1", CreatedAt: now,
-	}))
-	comp := newTestSarDeclaration(orgID, caseID)
-	comp.ComplementOf = &decl.Id
-	comp.ComplementOfReceiptReference = utils.Ptr("RCP-1")
-	require.NoError(t, repo.CreateSarDeclaration(ctx, exec, comp))
-	loadedComp, err := repo.GetSarDeclaration(ctx, exec, comp.Id)
-	require.NoError(t, err)
-	require.NotNil(t, loadedComp.ComplementOf)
-	assert.Equal(t, decl.Id, *loadedComp.ComplementOf)
-	require.NotNil(t, loadedComp.ComplementOfReceiptReference)
-	assert.Equal(t, "RCP-1", *loadedComp.ComplementOfReceiptReference)
 }
 
 func TestSarDeclaration_Filing(t *testing.T) {
@@ -253,7 +162,7 @@ func TestSarDeclaration_Filing(t *testing.T) {
 	filedAt := time.Date(2026, 12, 17, 0, 0, 0, 0, time.UTC)
 	d.Status = models.SarStatusFiled
 	d.Filing = &models.SarFiling{
-		ExportId: export.Id, ReceiptReference: "ERMES-1", FiledAt: filedAt, RecordedAt: now, AcknowledgmentId: &ack.Id,
+		ExportId: export.Id, ReceiptReference: "ERMES-1", FiledAt: filedAt, AcknowledgmentId: &ack.Id,
 	}
 	require.NoError(t, repo.UpdateSarDeclarationStatus(ctx, exec, d, models.SarDeclarationTransition{
 		Id: uuid.New(), DeclarationId: d.Id, Action: models.SarActionFile, FromStatus: models.SarStatusPending,
@@ -267,7 +176,6 @@ func TestSarDeclaration_Filing(t *testing.T) {
 	assert.Equal(t, export.Id, filed.Filing.ExportId)
 	assert.Equal(t, "ERMES-1", filed.Filing.ReceiptReference)
 	assert.Equal(t, "2026-12-17", filed.Filing.FiledAt.Format(time.DateOnly))
-	assert.Equal(t, now, filed.Filing.RecordedAt.UTC())
 	assert.Equal(t, &ack.Id, filed.Filing.AcknowledgmentId)
 
 	// The filing columns are set together or not at all.

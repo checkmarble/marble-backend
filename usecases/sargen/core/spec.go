@@ -69,11 +69,6 @@ type Node struct {
 	TextAttribute *XMLAttribute `json:"text_attribute,omitempty"`
 	Label         string        `json:"label,omitempty"`
 	Description   string        `json:"description,omitempty"`
-	// ObjectItem marks a repeatable group whose items are built from selected
-	// ingested objects (a person, a financial reference, a transaction): its
-	// items carry those objects as Sources, and the organization maps the
-	// fields of an object to the facts of such a group.
-	ObjectItem bool `json:"object_item,omitempty"`
 	// Fact is the format-agnostic key of what the node holds (a group: what it
 	// describes; a field: the piece of information), from the catalogue of
 	// facts.go. Empty on the root and on export ids.

@@ -22,8 +22,8 @@ import (
 const CodeQuestionOpen = "question_open"
 
 // Export refuses (BadParameterError) when a blocking issue remains or the
-// format version is retired; a deprecated version still exports. A Pending or
-// In review SAR exports; a filed or cancelled one does not (sar_locked). The
+// format version is retired; a deprecated version still exports. Only a
+// Pending SAR exports (sar_locked). The
 // declaration row is locked (FOR UPDATE) so that the exported document is
 // exactly the version the caller saw. The XML is written to the case-manager
 // bucket and one export row (sha256, document copy, declaration version, file
@@ -51,7 +51,7 @@ func (uc *Usecase) Export(ctx context.Context, id uuid.UUID, version int) (model
 		if err := uc.checkDeclarationAccess(ctx, tx, d); err != nil {
 			return err
 		}
-		if err := requireExportable(d); err != nil {
+		if err := requirePending(d, "exported"); err != nil {
 			return err
 		}
 		if err := uc.requireNoActiveJob(ctx, tx, id); err != nil {
@@ -67,19 +67,6 @@ func (uc *Usecase) Export(ctx context.Context, id uuid.UUID, version int) (model
 		if format.Status() == core.VersionRetired {
 			return models.NewSarError(models.BadParameterError, models.SarCodeFormatRetired,
 				"this format version is no longer accepted: export is impossible")
-		}
-		if d.ComplementOf != nil {
-			ce, ok := format.(core.ComplementExporter)
-			if !ok || !ce.SupportsComplementExport() {
-				return NewIssuesErrorWithMessage(models.SarCodeExportBlocked,
-					"export is impossible: this format version does not yet support complementary declarations",
-					[]core.Issue{{
-						Path:     "context.general",
-						Code:     "complement_not_supported",
-						Severity: core.SeverityBlocking,
-						Message:  "this format version does not yet support complementary declarations",
-					}})
-			}
 		}
 		doc, err := decodeDocument(d.Document)
 		if err != nil {
@@ -109,11 +96,6 @@ func (uc *Usecase) Export(ctx context.Context, id uuid.UUID, version int) (model
 		}
 		if len(blocking) > 0 {
 			return NewIssuesErrorWithMessage(models.SarCodeExportBlocked, "export is impossible: blocking issues remain", blocking)
-		}
-
-		exportDocs, err := uc.snapshotExportDocuments(ctx, tx, d)
-		if err != nil {
-			return err
 		}
 
 		var buf bytes.Buffer
@@ -150,13 +132,6 @@ func (uc *Usecase) Export(ctx context.Context, id uuid.UUID, version int) (model
 			CreatedBy:          actorId(ctx),
 			// Postgres keeps microseconds: the returned date equals the stored one.
 			CreatedAt: time.Now().UTC().Truncate(time.Microsecond),
-			Documents: exportDocs,
-			Artifacts: []models.SarExportArtifact{{
-				Kind:         models.SarExportArtifactXML,
-				FileName:     fmt.Sprintf("%s-%s.xml", d.Id, exportId),
-				Size:         utils.Ptr(int64(buf.Len())),
-				DownloadPath: utils.Ptr(fmt.Sprintf("/sar-declarations/%s/exports/%s/download", d.Id, exportId)),
-			}},
 		}
 		if err := uc.repository.CreateSarDeclarationExport(ctx, tx, out); err != nil {
 			return err

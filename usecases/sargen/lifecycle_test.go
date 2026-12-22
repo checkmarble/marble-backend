@@ -22,7 +22,7 @@ func TestLifecycle_CreatedSarIsPending(t *testing.T) {
 
 	require.Equal(t, models.SarStatusPending, st.Declaration.Status)
 	require.Equal(t, []models.SarDeclarationAction{
-		models.SarActionSendForReview, models.SarActionFile, models.SarActionCancel,
+		models.SarActionFile, models.SarActionCancel,
 	}, st.AllowedActions)
 	ev := lastCaseEvent(t, f)
 	require.Equal(t, models.SarDeclarationCreated, ev.EventType)
@@ -39,7 +39,7 @@ func TestLifecycle_OneCurrentSarPerCase(t *testing.T) {
 	require.ErrorIs(t, err, models.ConflictError)
 	requireSarCode(t, err, models.SarCodeCurrentExists)
 
-	_, err = uc.Transition(f.Ctx, first.Declaration.Id, first.Declaration.Version, models.SarActionCancel, "duplicate")
+	_, err = uc.Cancel(f.Ctx, first.Declaration.Id, first.Declaration.Version, "duplicate")
 	require.NoError(t, err)
 
 	again, err := uc.CreateDeclaration(f.Ctx, f.CaseId, tracfinFormatKey)
@@ -51,104 +51,39 @@ func TestLifecycle_OneCurrentSarPerCase(t *testing.T) {
 	require.Len(t, list, 2, "the cancelled SAR stays in the case's history")
 }
 
-func TestLifecycle_SendForReviewKeepsTheVersion(t *testing.T) {
+func TestLifecycle_CancelledIsFinal(t *testing.T) {
 	uc, f := newTestUsecase(t)
 	d := seedValidDeclaration(t, uc, f)
 
-	st, err := uc.Transition(f.Ctx, d.Id, d.Version, models.SarActionSendForReview, "  please check  ")
-	require.NoError(t, err)
+	_, err := uc.Cancel(f.Ctx, d.Id, d.Version, "")
+	require.ErrorIs(t, err, models.BadParameterError, "a cancel needs a reason")
 
-	require.Equal(t, models.SarStatusInReview, st.Declaration.Status)
+	st, err := uc.Cancel(f.Ctx, d.Id, d.Version, "Opened by mistake")
+	require.NoError(t, err)
+	require.Equal(t, models.SarStatusCancelled, st.Declaration.Status)
+	require.Equal(t, "Opened by mistake", *st.Declaration.CancelReason)
+	require.NotNil(t, st.Declaration.CancelledAt)
 	require.Equal(t, d.Version, st.Declaration.Version, "a state change never bumps the version")
-	require.NotNil(t, st.Declaration.SubmittedAt)
-	require.Equal(t, []models.SarDeclarationAction{
-		models.SarActionRecall, models.SarActionSendBack, models.SarActionFile, models.SarActionCancel,
-	}, st.AllowedActions)
+	require.Empty(t, st.AllowedActions)
+	require.Equal(t, models.SarDeclarationCancelled, lastCaseEvent(t, f).EventType)
 
 	ts, err := uc.ListTransitions(f.Ctx, d.Id)
 	require.NoError(t, err)
 	require.Len(t, ts, 1)
-	require.Equal(t, models.SarActionSendForReview, ts[0].Action)
+	require.Equal(t, models.SarActionCancel, ts[0].Action)
 	require.Equal(t, models.SarStatusPending, ts[0].FromStatus)
-	require.Equal(t, models.SarStatusInReview, ts[0].ToStatus)
-	require.Equal(t, "please check", ts[0].Note)
+	require.Equal(t, models.SarStatusCancelled, ts[0].ToStatus)
+	require.Equal(t, "Opened by mistake", ts[0].Note)
 
-	ev := lastCaseEvent(t, f)
-	require.Equal(t, models.SarDeclarationSentForReview, ev.EventType)
-	require.Equal(t, "please check", *ev.NewValue)
-}
-
-func TestLifecycle_InReviewIsReadOnlyButExportable(t *testing.T) {
-	uc, f := newTestUsecase(t)
-	d := seedValidDeclaration(t, uc, f)
-	_, err := uc.Transition(f.Ctx, d.Id, d.Version, models.SarActionSendForReview, "")
-	require.NoError(t, err)
-
-	_, err = uc.UpdateFields(f.Ctx, d.Id, d.Version, []core.Fill{{Path: "declarant.coordonnees.prenom", Value: "Paul"}})
+	_, err = uc.Cancel(f.Ctx, d.Id, d.Version, "again")
 	require.ErrorIs(t, err, models.ConflictError)
-	requireSarCode(t, err, models.SarCodeLocked)
+	requireSarCode(t, err, models.SarCodeTransitionNotAllowed)
 
 	_, err = writeAnalysis(f.Ctx, uc, d.Id, d.Version, "new analysis")
 	requireSarCode(t, err, models.SarCodeLocked)
 
 	_, err = uc.StartGeneration(f.Ctx, d.Id)
 	requireSarCode(t, err, models.SarCodeLocked)
-
-	exp, err := uc.Export(f.Ctx, d.Id, d.Version)
-	require.NoError(t, err, "the validator exports the SAR in review")
-	require.Equal(t, d.Version, exp.DeclarationVersion, "the export made in review is not outdated")
-}
-
-func TestLifecycle_SendBackNeedsACommentAndReopensEdits(t *testing.T) {
-	uc, f := newTestUsecase(t)
-	d := seedValidDeclaration(t, uc, f)
-	_, err := uc.Transition(f.Ctx, d.Id, d.Version, models.SarActionSendForReview, "")
-	require.NoError(t, err)
-
-	_, err = uc.Transition(f.Ctx, d.Id, d.Version, models.SarActionSendBack, "   ")
-	require.ErrorIs(t, err, models.BadParameterError)
-
-	st, err := uc.Transition(f.Ctx, d.Id, d.Version, models.SarActionSendBack, "Add the IBAN")
-	require.NoError(t, err)
-	require.Equal(t, models.SarStatusPending, st.Declaration.Status)
-	require.Equal(t, models.SarDeclarationSentBack, lastCaseEvent(t, f).EventType)
-
-	st, err = uc.UpdateFields(f.Ctx, d.Id, d.Version, []core.Fill{{Path: "declarant.coordonnees.prenom", Value: "Paul"}})
-	require.NoError(t, err, "a SAR sent back can be edited again")
-	require.Greater(t, st.Declaration.Version, d.Version, "edits still bump the version")
-}
-
-func TestLifecycle_RecallReturnsToPending(t *testing.T) {
-	uc, f := newTestUsecase(t)
-	d := seedValidDeclaration(t, uc, f)
-	_, err := uc.Transition(f.Ctx, d.Id, d.Version, models.SarActionSendForReview, "")
-	require.NoError(t, err)
-
-	st, err := uc.Transition(f.Ctx, d.Id, d.Version, models.SarActionRecall, "")
-	require.NoError(t, err)
-	require.Equal(t, models.SarStatusPending, st.Declaration.Status)
-	require.Equal(t, models.SarDeclarationRecalled, lastCaseEvent(t, f).EventType)
-	require.Nil(t, lastCaseEvent(t, f).NewValue)
-}
-
-func TestLifecycle_CancelledIsFinal(t *testing.T) {
-	uc, f := newTestUsecase(t)
-	d := seedValidDeclaration(t, uc, f)
-
-	_, err := uc.Transition(f.Ctx, d.Id, d.Version, models.SarActionCancel, "")
-	require.ErrorIs(t, err, models.BadParameterError, "a cancel needs a reason")
-
-	st, err := uc.Transition(f.Ctx, d.Id, d.Version, models.SarActionCancel, "Opened by mistake")
-	require.NoError(t, err)
-	require.Equal(t, models.SarStatusCancelled, st.Declaration.Status)
-	require.Equal(t, "Opened by mistake", *st.Declaration.CancelReason)
-	require.NotNil(t, st.Declaration.CancelledAt)
-	require.Empty(t, st.AllowedActions)
-	require.Equal(t, models.SarDeclarationCancelled, lastCaseEvent(t, f).EventType)
-
-	_, err = uc.Transition(f.Ctx, d.Id, d.Version, models.SarActionSendForReview, "")
-	require.ErrorIs(t, err, models.ConflictError)
-	requireSarCode(t, err, models.SarCodeTransitionNotAllowed)
 
 	_, err = uc.Export(f.Ctx, d.Id, d.Version)
 	requireSarCode(t, err, models.SarCodeLocked)
@@ -161,27 +96,15 @@ func TestLifecycle_TransitionChecks(t *testing.T) {
 	t.Run("stale version", func(t *testing.T) {
 		uc, f := newTestUsecase(t)
 		d := seedValidDeclaration(t, uc, f)
-		_, err := uc.Transition(f.Ctx, d.Id, d.Version+1, models.SarActionSendForReview, "")
+		_, err := uc.Cancel(f.Ctx, d.Id, d.Version+1, "no")
 		require.ErrorIs(t, err, models.ErrSarVersionConflict)
 		require.Empty(t, f.Repo.Transitions)
-	})
-	t.Run("not allowed from pending", func(t *testing.T) {
-		uc, f := newTestUsecase(t)
-		d := seedValidDeclaration(t, uc, f)
-		_, err := uc.Transition(f.Ctx, d.Id, d.Version, models.SarActionRecall, "")
-		requireSarCode(t, err, models.SarCodeTransitionNotAllowed)
-	})
-	t.Run("filing needs its details", func(t *testing.T) {
-		uc, f := newTestUsecase(t)
-		d := seedValidDeclaration(t, uc, f)
-		_, err := uc.Transition(f.Ctx, d.Id, d.Version, models.SarActionFile, "")
-		require.ErrorIs(t, err, models.BadParameterError)
 	})
 	t.Run("forbidden case", func(t *testing.T) {
 		uc, f := newTestUsecase(t)
 		d := seedValidDeclaration(t, uc, f)
 		f.Security.Forbid()
-		_, err := uc.Transition(f.Ctx, d.Id, d.Version, models.SarActionCancel, "no")
+		_, err := uc.Cancel(f.Ctx, d.Id, d.Version, "no")
 		require.ErrorIs(t, err, models.ForbiddenError)
 		_, err = uc.ListTransitions(f.Ctx, d.Id)
 		require.ErrorIs(t, err, models.ForbiddenError)
@@ -190,7 +113,7 @@ func TestLifecycle_TransitionChecks(t *testing.T) {
 		uc, f := newTestUsecase(t)
 		d := seedValidDeclaration(t, uc, f)
 		f.SeedJob(t, d.Id, models.SarJobKindGenerate, models.SarJobStatusRunning)
-		_, err := uc.Transition(f.Ctx, d.Id, d.Version, models.SarActionCancel, "no")
+		_, err := uc.Cancel(f.Ctx, d.Id, d.Version, "no")
 		require.ErrorIs(t, err, ErrGenerationInProgress)
 	})
 }

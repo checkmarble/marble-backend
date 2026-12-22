@@ -17,11 +17,7 @@ const (
 	OriginLLM        Origin = "llm"
 	OriginOrgSetting Origin = "org_setting"
 	OriginComputed   Origin = "computed"
-	// OriginMapping: copied from an ingested object by the organization's
-	// data-model mapping, without the Case Agent. It cites its source like an
-	// LLM value but needs no justification.
-	OriginMapping Origin = "mapping"
-	OriginManual  Origin = "manual"
+	OriginManual     Origin = "manual"
 )
 
 type Confidence string

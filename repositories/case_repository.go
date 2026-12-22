@@ -233,21 +233,21 @@ func caseSarStatusColumn() string {
 			WHEN bool_or(s.status = '%[3]s') THEN '%[3]s'
 		END FROM (
 			SELECT CASE
-				WHEN sd.status IN ('%[5]s', '%[6]s') THEN '%[1]s'
-				WHEN sd.status = '%[7]s' THEN '%[2]s'
-				WHEN sd.status = '%[8]s' THEN '%[3]s'
+				WHEN sd.status = '%[5]s' THEN '%[1]s'
+				WHEN sd.status = '%[6]s' THEN '%[2]s'
+				WHEN sd.status = '%[7]s' THEN '%[3]s'
 			END AS status
 			FROM %[4]s AS sd WHERE sd.case_id = c.id
 			UNION ALL
 			SELECT CASE
-				WHEN sar.status = '%[10]s' THEN '%[1]s'
-				WHEN sar.status = '%[11]s' THEN '%[2]s'
+				WHEN sar.status = '%[9]s' THEN '%[1]s'
+				WHEN sar.status = '%[10]s' THEN '%[2]s'
 			END AS status
-			FROM %[9]s AS sar WHERE sar.case_id = c.id AND sar.deleted_at IS NULL
+			FROM %[8]s AS sar WHERE sar.case_id = c.id AND sar.deleted_at IS NULL
 		) AS s) AS sar_status`,
 		models.CaseSarStatusPending, models.CaseSarStatusFiled, models.CaseSarStatusCancelled,
 		dbmodels.TABLE_SAR_DECLARATIONS,
-		models.SarStatusPending, models.SarStatusInReview, models.SarStatusFiled, models.SarStatusCancelled,
+		models.SarStatusPending, models.SarStatusFiled, models.SarStatusCancelled,
 		dbmodels.TABLE_SUSPICIOUS_ACTIVITY_REPORTS,
 		models.SarPending.String(), models.SarCompleted.String(),
 	)

@@ -2,7 +2,6 @@ package sargen
 
 import (
 	"context"
-	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -22,129 +21,68 @@ type CaseEventWriter interface {
 		attrs models.CreateCaseEventAttributes) (models.CaseEvent, error)
 }
 
-// MaxTransitionNoteLength bounds the note sent for review, the comment sent
-// back and the cancel reason, in characters.
-const MaxTransitionNoteLength = 2000
+// MaxCancelReasonLength bounds the cancel reason, in characters.
+const MaxCancelReasonLength = 2000
 
 type transitionRule struct {
-	from      []models.SarDeclarationStatus
-	to        models.SarDeclarationStatus
-	needsNote bool // a comment (send back) or a reason (cancel) is required
-	event     models.CaseEventType
+	from  models.SarDeclarationStatus
+	to    models.SarDeclarationStatus
+	event models.CaseEventType
 }
 
 var transitionRules = map[models.SarDeclarationAction]transitionRule{
-	models.SarActionSendForReview: {
-		from:  []models.SarDeclarationStatus{models.SarStatusPending},
-		to:    models.SarStatusInReview,
-		event: models.SarDeclarationSentForReview,
-	},
-	models.SarActionRecall: {
-		from:  []models.SarDeclarationStatus{models.SarStatusInReview},
-		to:    models.SarStatusPending,
-		event: models.SarDeclarationRecalled,
-	},
-	models.SarActionSendBack: {
-		from:      []models.SarDeclarationStatus{models.SarStatusInReview},
-		to:        models.SarStatusPending,
-		needsNote: true,
-		event:     models.SarDeclarationSentBack,
-	},
-	// Marking as filed goes through File, which takes the filing details.
 	models.SarActionFile: {
-		from:  []models.SarDeclarationStatus{models.SarStatusPending, models.SarStatusInReview},
-		to:    models.SarStatusFiled,
-		event: models.SarDeclarationFiled,
+		from: models.SarStatusPending, to: models.SarStatusFiled, event: models.SarDeclarationFiled,
 	},
 	models.SarActionCancel: {
-		from:      []models.SarDeclarationStatus{models.SarStatusPending, models.SarStatusInReview},
-		to:        models.SarStatusCancelled,
-		needsNote: true,
-		event:     models.SarDeclarationCancelled,
+		from: models.SarStatusPending, to: models.SarStatusCancelled, event: models.SarDeclarationCancelled,
 	},
 }
 
 // servedActions are the actions this backend performs, in the order
 // allowed_actions lists them.
-var servedActions = []models.SarDeclarationAction{
-	models.SarActionSendForReview,
-	models.SarActionRecall,
-	models.SarActionSendBack,
-	models.SarActionFile,
-	models.SarActionCancel,
-}
+var servedActions = []models.SarDeclarationAction{models.SarActionFile, models.SarActionCancel}
 
 // allowedActions lists the actions the SAR's state allows. Any user with
-// access to the case may make them until the validation permission exists.
+// access to the case may make them.
 func allowedActions(status models.SarDeclarationStatus) []models.SarDeclarationAction {
 	out := []models.SarDeclarationAction{}
 	for _, a := range servedActions {
-		if slices.Contains(transitionRules[a].from, status) {
+		if transitionRules[a].from == status {
 			out = append(out, a)
 		}
 	}
 	return out
 }
 
-func statusLabel(s models.SarDeclarationStatus) string {
-	return strings.ReplaceAll(string(s), "_", " ")
-}
-
-// requirePending refuses a change of a SAR that is not Pending: once sent for
-// review, filed or cancelled, its content, selection, questions and jobs are
-// read-only.
-func requirePending(d models.SarDeclaration) error {
+// requirePending refuses an operation (what: "changed", "exported", "filed") on
+// a SAR that is not Pending: once filed or cancelled, it is read-only.
+func requirePending(d models.SarDeclaration, what string) error {
 	if d.Status == models.SarStatusPending {
 		return nil
 	}
 	return models.NewSarErrorf(models.ConflictError, models.SarCodeLocked,
-		"this SAR is %s: it can no longer be changed", statusLabel(d.Status))
+		"this SAR is %s: it can no longer be %s", d.Status, what)
 }
 
-// requireExportable refuses an export of a SAR that is filed or cancelled; a
-// SAR in review can still be exported (exporting does not change it).
-func requireExportable(d models.SarDeclaration) error {
-	if d.Status.IsCurrent() {
-		return nil
-	}
-	return models.NewSarErrorf(models.ConflictError, models.SarCodeLocked,
-		"this SAR is %s: it can no longer be exported", statusLabel(d.Status))
-}
-
-// Transition moves a SAR to a new state: send for review, recall, send back or
-// cancel (marking as filed is File). Checks, under the row lock: case access,
-// no active job (ErrGenerationInProgress), the version
-// (models.ErrSarVersionConflict) and the current state
-// (sar_transition_not_allowed). A send back needs a comment and a cancel a
-// reason (400). The version does not change; the transition and its case event
-// are recorded with the new state.
-func (uc *Usecase) Transition(ctx context.Context, id uuid.UUID, version int,
-	action models.SarDeclarationAction, note string,
-) (core.DeclarationState, error) {
-	rule, ok := transitionRules[action]
-	if !ok || action == models.SarActionFile {
-		return core.DeclarationState{}, models.NewSarErrorf(models.BadParameterError, models.SarCodeInvalidRequest,
-			"unknown action: %s", action)
-	}
-	note = strings.TrimSpace(note)
-	if rule.needsNote && note == "" {
+// Cancel moves a Pending SAR to Cancelled, for good, with the checks of every
+// transition (see transition). The reason is required (400).
+func (uc *Usecase) Cancel(ctx context.Context, id uuid.UUID, version int, reason string) (core.DeclarationState, error) {
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
 		return core.DeclarationState{}, models.NewSarError(models.BadParameterError, models.SarCodeInvalidRequest,
-			"a comment is required")
+			"a reason is required")
 	}
-	if utf8.RuneCountInString(note) > MaxTransitionNoteLength {
+	if utf8.RuneCountInString(reason) > MaxCancelReasonLength {
 		return core.DeclarationState{}, models.NewSarErrorf(models.BadParameterError, models.SarCodeInvalidRequest,
-			"the comment is longer than %d characters", MaxTransitionNoteLength)
+			"the reason is longer than %d characters", MaxCancelReasonLength)
 	}
-	return uc.transition(ctx, id, version, action, func(tx repositories.Transaction, d *models.SarDeclaration) (recordedTransition, error) {
-		now := uc.now().UTC().Truncate(time.Microsecond)
-		switch action {
-		case models.SarActionSendForReview:
-			d.SubmittedAt, d.SubmittedBy = &now, actorId(ctx)
-		case models.SarActionCancel:
-			d.CancelledAt, d.CancelledBy, d.CancelReason = &now, actorId(ctx), &note
-		}
-		return recordedTransition{note: note, eventValue: note, at: now}, nil
-	})
+	return uc.transition(ctx, id, version, models.SarActionCancel,
+		func(_ repositories.Transaction, d *models.SarDeclaration) (recordedTransition, error) {
+			now := uc.now().UTC().Truncate(time.Microsecond)
+			d.CancelledAt, d.CancelReason = &now, &reason
+			return recordedTransition{note: reason, eventValue: reason, at: now}, nil
+		})
 }
 
 // recordedTransition is what an action records besides the state change: the
@@ -157,9 +95,10 @@ type recordedTransition struct {
 }
 
 // transition runs action on the SAR in one transaction. Under the row lock it
-// checks case access, no active job, the version and that the current state
-// allows the action, then lets apply check the rest and set the columns of
-// the new state on d. It saves the new state with its transition and case
+// checks case access, no active job (ErrGenerationInProgress), the version
+// (models.ErrSarVersionConflict) and that the current state allows the action
+// (sar_transition_not_allowed), then lets apply check the rest and set the
+// columns of the new state on d. The version does not change. It saves the new state with its transition and case
 // event and returns the state read back in the transaction.
 func (uc *Usecase) transition(ctx context.Context, id uuid.UUID, version int, action models.SarDeclarationAction,
 	apply func(tx repositories.Transaction, d *models.SarDeclaration) (recordedTransition, error),
@@ -185,9 +124,9 @@ func (uc *Usecase) transition(ctx context.Context, id uuid.UUID, version int, ac
 		if d.Version != version {
 			return models.ErrSarVersionConflict
 		}
-		if !slices.Contains(rule.from, d.Status) {
+		if d.Status != rule.from {
 			return models.NewSarErrorf(models.ConflictError, models.SarCodeTransitionNotAllowed,
-				"this SAR is %s: this action is not possible", statusLabel(d.Status))
+				"this SAR is %s: this action is not possible", d.Status)
 		}
 		from := d.Status
 		rec, err := apply(tx, &d)

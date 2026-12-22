@@ -376,7 +376,7 @@ func intValue(v any) (int64, bool) {
 }
 
 // filterAddableCandidateLinks keeps only the links of each candidate that reach at
-// least one ingested object not already declared in the SAR (context-only objects still
+// least one ingested object not already declared in the SAR (auto-added objects still
 // count as addable). All links targeting the same (table, field) are batched into one
 // probe query on the client database.
 func (uc *Usecase) filterAddableCandidateLinks(
