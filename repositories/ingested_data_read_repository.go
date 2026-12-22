@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -760,7 +761,13 @@ func addConditionForOperator(query squirrel.SelectBuilder, fieldName string, fie
 	if fieldType == models.Int && slices.Contains(comparisonOperators, operator) {
 		// Without the cast, postgres gives the parameter the type of the column (INTEGER) and pgx fails to encode
 		// the values that do not fit in it.
-		return query.Where(fmt.Sprintf("%s %s ?::bigint", fieldName, operator), value), nil
+		cast := "bigint"
+		if f, ok := value.(float64); ok && math.Abs(f) >= 1<<63 {
+			// These values do not fit in a bigint either. The cast to float8 is only for them: it prevents postgres
+			// from using an index on the column.
+			cast = "float8"
+		}
+		return query.Where(fmt.Sprintf("%s %s ?::%s", fieldName, operator, cast), value), nil
 	}
 
 	switch operator {

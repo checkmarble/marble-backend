@@ -365,6 +365,33 @@ func TestIngestedDataQueryAggregatedValueWithIntOutOfInt4Range(t *testing.T) {
 	}
 }
 
+func TestIngestedDataQueryAggregatedValueWithFloatOnIntField(t *testing.T) {
+	tests := []struct {
+		name  string
+		value float64
+		cast  string
+	}{
+		{"in the int4 range", 1000, "bigint"},
+		{"largest value below 2^63", math.Nextafter(1<<63, 0), "bigint"},
+		{"2^63", 1 << 63, "float8"},
+		{"above 2^63", 1e20, "float8"},
+		{"below -2^63", -1e20, "float8"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			query, err := addConditionForOperator(NewQueryBuilder().Select("*").From("t"),
+				"amount", models.Int, ast.FILTER_GREATER_OR_EQUAL, tt.value)
+			assert.NoError(t, err)
+
+			sql, args, err := query.ToSql()
+			assert.NoError(t, err)
+			assert.Equal(t, []any{tt.value}, args)
+			assert.Equal(t, "SELECT * FROM t WHERE amount >= $1::"+tt.cast, sql)
+		})
+	}
+}
+
 func TestIngestedDataQueryAggregatedValueWithIsMultipleOfFilter(t *testing.T) {
 	tests := []struct {
 		name         string
