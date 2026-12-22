@@ -1,12 +1,23 @@
 {
   "hooks": {
-    "PostToolUse": [
+    "PreToolUse": [
       {
         "matcher": "Edit|Write",
         "hooks": [
           {
             "type": "command",
-            "command": "if echo \"$CLAUDE_FILE_PATH\" | grep -qE '(usecases/|api/handle_|pubapi/|dto/)'; then echo 'REMINDER: Check that all resource IDs from user input have org ownership validation. Run /auth-review if unsure.'; fi"
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/block-merged-migration-edits.sh"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/stop-check.sh",
+            "timeout": 300
           }
         ]
       }
