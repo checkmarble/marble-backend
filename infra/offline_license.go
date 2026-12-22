@@ -27,7 +27,9 @@ const (
 
 // Public keys trusted to sign offline licenses, indexed by `kid`, as base64-encoded DER (SPKI)
 // P-384 keys. A new key must ship in a release before any license is signed with it.
-var offlineLicensePublicKeys = map[string]string{}
+var offlineLicensePublicKeys = map[string]string{
+	"8e49d7c6-8c00-43be-b0b2-92e5bab95f17": "MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAEGit83nyouGJXe1ffXhzySf3ORvmwJf9Vq5K5o9zZaKmLS9Tw+DyE0xMeIdHmTyk3HkSIzBIrSy2/LYNeDUJ1QKVEtnouf/uvVzFhpK8E3zNSIOvRmSLGO14P1Z/s5Y0j", // 2026-12-22
+}
 
 // Offline licenses cannot be checked against the license server, so revoking one requires
 // listing its `jti` here.
