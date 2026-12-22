@@ -148,13 +148,6 @@ func agentSelection(table, id string, snapshot map[string]any) models.SarSelecte
 	return models.SarSelectedObject{TableName: table, ObjectId: id, Snapshot: rt}
 }
 
-// mustSetItemSources sets the sources of an item that must already exist.
-func mustSetItemSources(d *core.Document, item core.Path, sources []core.ObjectRef) {
-	if !d.SetItemSources(item, sources) {
-		panic("test fixture: no such item " + string(item))
-	}
-}
-
 // agentToolContext builds a ToolContext on the real TRACFIN format with a
 // document holding two persons personnes.pp[pp-1] (item source: persons/p1) and
 // personnes.pp[pp-2] (persons/p2), and the given selection. The data model is
