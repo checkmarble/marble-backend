@@ -6,6 +6,9 @@ on:
       tag:
         type: string
         required: true
+      version:
+        type: string
+        required: true
 
 permissions:
   contents: write
@@ -17,7 +20,8 @@ jobs:
     runs-on: ubuntu-26.04
     env:
       PRERELEASE: ${{ contains(inputs.tag, '-rc.') }}
-      BINARY: marble-backend-${{ inputs.tag }}-linux-amd64
+      BACKPORT: ${{ contains(inputs.tag, '+backport') }}
+      BINARY: marble-backend-${{ inputs.version }}-linux-amd64
     steps:
       - name: Download binary
         uses: actions/download-artifact@v8
@@ -38,9 +42,9 @@ jobs:
         with:
           tag_name: ${{ inputs.tag }}
           target_commitish: ${{ github.sha }}
-          name: ${{ inputs.tag }}
+          name: ${{ inputs.version }}
           generate_release_notes: true
-          make_latest: ${{ env.PRERELEASE == 'false' }}
+          make_latest: ${{ env.PRERELEASE == 'false' && env.BACKPORT == 'false' }}
           draft: true
           prerelease: ${{ env.PRERELEASE == 'true' }}
           files: ${{ runner.temp }}/${{ env.BINARY }}
@@ -50,5 +54,5 @@ jobs:
         with:
           tag_name: ${{ inputs.tag }}
           target_commitish: ${{ github.sha }}
-          name: ${{ inputs.tag }}
+          name: ${{ inputs.version }}
           draft: false
