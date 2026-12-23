@@ -76,6 +76,13 @@ func Test_ReadInbox(t *testing.T) {
 				t.Errorf("Expected no error, got %v", err)
 			}
 		})
+		t.Run("User is member of the inbox, in another org", func(t *testing.T) {
+			err := sec.ReadInbox(models.Inbox{
+				OrganizationId: anotherOrgId,
+				InboxUsers:     []models.InboxUser{{UserId: actorParsedUUID}},
+			})
+			assert.ErrorIs(t, err, models.ForbiddenError)
+		})
 		t.Run("User is not member of the inbox", func(t *testing.T) {
 			err := sec.ReadInbox(models.Inbox{OrganizationId: orgId})
 			if err == nil {
