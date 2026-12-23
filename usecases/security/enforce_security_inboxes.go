@@ -58,7 +58,6 @@ func (e EnforceSecurityInboxes) ReadInboxUser(inboxUser models.InboxUser, actorI
 		return err
 	}
 
-	// org admins can read all inbox users
 	if err := e.Permission(models.INBOX_EDITOR); err == nil {
 		return nil
 	}
@@ -105,7 +104,6 @@ func (e EnforceSecurityInboxes) UpdateInboxUser(inboxUser models.InboxUser, acto
 		return err
 	}
 
-	// org admins can update all inbox users
 	if err := e.Permission(models.INBOX_EDITOR); err == nil {
 		return nil
 	}
