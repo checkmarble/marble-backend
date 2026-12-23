@@ -45,6 +45,7 @@ type DataModelRepository interface {
 		lifecycle *models.TableLifecycle,
 	) error
 	GetDataModelTable(ctx context.Context, exec Executor, tableID string) (models.TableMetadata, error)
+	DataModelTableExistsByName(ctx context.Context, exec Executor, organizationId uuid.UUID, name string) (bool, error)
 	CreateDataModelField(ctx context.Context, exec Executor, organizationId uuid.UUID, fieldId string, field models.CreateFieldInput) error
 	UpdateDataModelField(
 		ctx context.Context,
@@ -260,6 +261,37 @@ func (repo MarbleDbRepository) GetDataModelTable(ctx context.Context, exec Execu
 			Where(squirrel.Eq{"id": tableID}),
 		dbmodels.AdaptTableMetadata,
 	)
+}
+
+// Deliberately bypasses the data model caches, so it can be relied upon inside a
+// transaction that just created tables.
+func (repo MarbleDbRepository) DataModelTableExistsByName(ctx context.Context, exec Executor, organizationId uuid.UUID, name string) (bool, error) {
+	if err := validateMarbleDbExecutor(exec); err != nil {
+		return false, err
+	}
+
+	query := NewQueryBuilder().
+		Select("1").
+		Prefix("select exists(").
+		Suffix(")").
+		From(dbmodels.TableDataModelTables).
+		Where(squirrel.Eq{
+			"organization_id": organizationId,
+			"name":            name,
+		})
+
+	sql, args, err := query.ToSql()
+	if err != nil {
+		return false, err
+	}
+
+	var exists bool
+
+	if err := exec.QueryRow(ctx, sql, args...).Scan(&exists); err != nil {
+		return false, err
+	}
+
+	return exists, nil
 }
 
 func (repo MarbleDbRepository) UpdateDataModelTable(

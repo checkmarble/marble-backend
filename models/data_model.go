@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 
 	"github.com/checkmarble/marble-backend/models/ast"
@@ -12,6 +13,12 @@ import (
 	"github.com/google/uuid"
 	"github.com/sosodev/duration"
 )
+
+var validDataModelNameRegex = regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`)
+
+func IsValidDataModelName(name string) bool {
+	return validDataModelNameRegex.MatchString(name)
+}
 
 // Reserved field names in client data model
 // Those fields are created when creating the table in org database

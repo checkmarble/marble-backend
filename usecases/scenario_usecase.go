@@ -24,6 +24,7 @@ type ScenarioUsecase struct {
 	enforceSecurity           security.EnforceSecurityScenario
 	repository                repositories.ScenarioUsecaseRepository
 	orgRepository             repositories.OrganizationRepository
+	dataModelRepository       repositories.DataModelRepository
 	workflowRepository        workflowRepository
 	iterationRepository       IterationUsecaseRepository
 	screeningConfigRepository ScreeningConfigRepository
@@ -142,6 +143,15 @@ func (usecase *ScenarioUsecase) CreateScenario(
 			org, err := usecase.orgRepository.GetOrganizationById(ctx, tx, usecase.enforceSecurity.OrgId())
 			if err != nil {
 				return models.Scenario{}, err
+			}
+
+			exists, err := usecase.dataModelRepository.DataModelTableExistsByName(ctx, tx, scenario.OrganizationId, scenario.TriggerObjectType)
+			if err != nil {
+				return models.Scenario{}, err
+			}
+			if !exists {
+				return models.Scenario{}, errors.Wrapf(models.BadParameterError,
+					"trigger object type %q does not exist in the data model", scenario.TriggerObjectType)
 			}
 
 			newScenarioId := pure_utils.NewId().String()

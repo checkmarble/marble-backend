@@ -281,6 +281,7 @@ func (usecases *UsecasesWithCreds) NewScenarioUsecase() ScenarioUsecase {
 		enforceSecurity:           usecases.NewEnforceScenarioSecurity(),
 		repository:                usecases.Repositories.MarbleDbRepository,
 		orgRepository:             usecases.Repositories.MarbleDbRepository,
+		dataModelRepository:       usecases.Repositories.MarbleDbRepository,
 		workflowRepository:        usecases.Repositories.MarbleDbRepository,
 		iterationRepository:       usecases.Repositories.MarbleDbRepository,
 		screeningConfigRepository: usecases.Repositories.MarbleDbRepository,
