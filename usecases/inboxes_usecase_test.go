@@ -200,7 +200,8 @@ func (suite *InboxUsecaseTestSuite) Test_GetInboxUserById_nominal() {
 	suite.inboxRepository.On("GetInboxUserById", suite.ctx, suite.transaction,
 		parsedTestInboxUserId).Return(inboxUser, nil)
 	suite.inboxRepository.On("ListInboxUsers", suite.ctx, suite.transaction, models.InboxUserFilterInput{
-		UserId: models.UserId(suite.nonAdminUserId),
+		OrganizationId: suite.organizationId,
+		UserId:         models.UserId(suite.nonAdminUserId),
 	}).Return([]models.InboxUser{inboxUser}, nil)
 	suite.enforceSecurity.On("ReadInboxUser", inboxUser,
 		mock.AnythingOfType("[]models.InboxUser")).Return(nil)
@@ -225,7 +226,8 @@ func (suite *InboxUsecaseTestSuite) Test_GetInboxUserById_security_error() {
 	suite.inboxRepository.On("GetInboxUserById", suite.ctx, suite.transaction,
 		parsedTestInboxUserId).Return(inboxUser, nil)
 	suite.inboxRepository.On("ListInboxUsers", suite.ctx, suite.transaction, models.InboxUserFilterInput{
-		UserId: models.UserId(suite.nonAdminUserId),
+		OrganizationId: suite.organizationId,
+		UserId:         models.UserId(suite.nonAdminUserId),
 	}).Return([]models.InboxUser{inboxUser}, nil)
 	suite.enforceSecurity.On("ReadInboxUser", inboxUser, []models.InboxUser{inboxUser}).Return(suite.securityError)
 
@@ -247,7 +249,8 @@ func (suite *InboxUsecaseTestSuite) Test_ListInboxUsers_nominal() {
 		InboxId: suite.parsedInboxId,
 	}).Return([]models.InboxUser{inboxUser}, nil)
 	suite.inboxRepository.On("ListInboxUsers", suite.ctx, suite.transaction, models.InboxUserFilterInput{
-		UserId: models.UserId(suite.nonAdminUserId),
+		OrganizationId: suite.organizationId,
+		UserId:         models.UserId(suite.nonAdminUserId),
 	}).Return([]models.InboxUser{inboxUser}, nil)
 	suite.enforceSecurity.On("ReadInboxUser", inboxUser, []models.InboxUser{inboxUser}).Return(nil)
 
@@ -305,7 +308,8 @@ func (suite *InboxUsecaseTestSuite) Test_CreateInboxUser_nominal_non_admin() {
 	suite.enforceSecurity.On("CreateInboxUser", input,
 		mock.AnythingOfType("[]models.InboxUser"), targetInbox, targetGrants).Return(nil)
 	suite.inboxRepository.On("ListInboxUsers", suite.ctx, suite.transaction, models.InboxUserFilterInput{
-		UserId: models.UserId(suite.nonAdminUserId),
+		OrganizationId: suite.organizationId,
+		UserId:         models.UserId(suite.nonAdminUserId),
 	}).Return([]models.InboxUser{inboxUser}, nil)
 	suite.inboxRepository.On("GetInboxById", suite.ctx, suite.transaction, suite.parsedInboxId).Return(
 		targetInbox, nil).Return(targetInbox, nil)
@@ -332,7 +336,8 @@ func (suite *InboxUsecaseTestSuite) Test_CreateInboxUser_requires_active_organiz
 	targetUser := models.User{UserId: models.UserId(suite.nonAdminUserId), OrganizationId: suite.organizationId}
 	suite.transactionFactory.On("Transaction", suite.ctx, mock.Anything).Return(nil)
 	suite.inboxRepository.On("ListInboxUsers", suite.ctx, suite.transaction, models.InboxUserFilterInput{
-		UserId: models.UserId(suite.nonAdminUserId),
+		OrganizationId: suite.organizationId,
+		UserId:         models.UserId(suite.nonAdminUserId),
 	}).Return([]models.InboxUser{}, nil)
 	suite.userRepository.On("UserById", suite.ctx, suite.transaction, suite.nonAdminUserId).Return(targetUser, nil)
 	suite.inboxRepository.On("GetInboxById", suite.ctx, suite.transaction, suite.parsedInboxId).Return(suite.inbox, nil)
