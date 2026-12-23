@@ -155,6 +155,7 @@ func (c *checker) checkFills(final json.RawMessage) checkResult {
 	var good []pendingFill
 	for i, w := range out.Fills {
 		path := core.Path(w.Path)
+		w.Value = trimmed(w.Value)
 		if last[path] != i {
 			res.Notes = append(res.Notes, fmt.Sprintf("fills[%d] %s : duplicate path in the answer, the last value is kept", i, path))
 			continue
@@ -482,6 +483,7 @@ func (c *checker) optionFills(ws []wireFill, questionPaths []core.Path, doc *cor
 	}
 	fills := make([]core.Fill, 0, len(ws))
 	for _, w := range ws {
+		w.Value = trimmed(w.Value)
 		if w.Value == "" {
 			return nil, "empty value"
 		}
@@ -562,6 +564,10 @@ func (c *checker) toFill(w wireFill) (fill core.Fill, msg string) {
 	if smsg != "" {
 		return core.Fill{}, smsg
 	}
+	if f.Value == string(trimmed(w.Source.RawValue)) {
+		// A plain copy: write the text of the object, not the model's copy of it.
+		f.Value = strings.TrimSpace(src.RawValue)
+	}
 	f.Sources = []core.SourceRef{src}
 	if !copied {
 		return f, ""
@@ -617,12 +623,31 @@ func (c *checker) toSource(target core.Path, w wireSource) (core.SourceRef, stri
 	if !ok {
 		return core.SourceRef{}, "the source object " + ref.Table + "/" + ref.ObjectID + " is not part of the selection"
 	}
-	if !proves(obj, string(w.Field), string(w.RawValue)) {
-		return core.SourceRef{}, fmt.Sprintf(
-			"raw_value does not match the value of field %q of object %s/%s: read the object again with read_object and copy the exact value",
-			w.Field, ref.Table, ref.ObjectID)
+	raw := string(w.RawValue)
+	if !proves(obj, string(w.Field), raw) {
+		exact, ok := miscopiedText(obj, string(w.Field), raw)
+		if !ok {
+			return core.SourceRef{}, fmt.Sprintf(
+				"raw_value does not match the value of field %q of object %s/%s: read the object again with read_object and copy the exact value",
+				w.Field, ref.Table, ref.ObjectID)
+		}
+		raw = exact
 	}
-	return core.SourceRef{Object: ref, Field: string(w.Field), RawValue: string(w.RawValue)}, ""
+	return core.SourceRef{Object: ref, Field: string(w.Field), RawValue: raw}, ""
+}
+
+func trimmed(s flexString) flexString { return flexString(strings.TrimSpace(string(s))) }
+
+// miscopiedText returns the text of the object's field when raw holds the same
+// letters and digits in the same order. A model writing its final answer may
+// add or lose a space or a sign around a text it read correctly, and repeats
+// the mistake when the answer is sent back.
+func miscopiedText(o models.SarSelectedObject, field, raw string) (string, bool) {
+	text, ok := o.Snapshot[field].(string)
+	if !ok || foldAlnum(text) == "" || foldAlnum(text) != foldAlnum(raw) {
+		return "", false
+	}
+	return text, true
 }
 
 // defaultSource is the single item source of the nearest ancestor item that has
