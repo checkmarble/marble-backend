@@ -38,10 +38,15 @@ func (uc AnalyticsQueryUsecase) DecisionOutcomePerDay(ctx context.Context,
 		return nil, err
 	}
 
+	target, err := uc.analyticsFactory.BuildTarget("decisions", scenario.OrganizationId, scenario.TriggerObjectType)
+	if err != nil {
+		return nil, err
+	}
+
 	_, tzOffset := filters.End.In(filters.Timezone).Zone()
 
 	subquery := squirrel.Select(fmt.Sprintf("(created_at + interval %d seconds)::date as date, outcome, count() as decisions", tzOffset)).
-		From(uc.analyticsFactory.BuildTarget("decisions", scenario.OrganizationId, scenario.TriggerObjectType)).
+		From(target).
 		Where("created_at between ? and ?", filters.Start, filters.End).
 		GroupBy("date", "outcome")
 
@@ -77,8 +82,13 @@ func (uc AnalyticsQueryUsecase) DecisionsScoreDistribution(ctx context.Context,
 		return nil, err
 	}
 
+	target, err := uc.analyticsFactory.BuildTarget("decisions", scenario.OrganizationId, scenario.TriggerObjectType)
+	if err != nil {
+		return nil, err
+	}
+
 	query := squirrel.Select("score, count() as decisions").
-		From(uc.analyticsFactory.BuildTarget("decisions", scenario.OrganizationId, scenario.TriggerObjectType)).
+		From(target).
 		Where("created_at between ? and ?", filters.Start, filters.End).
 		GroupBy("score").
 		OrderBy("score")
@@ -101,6 +111,11 @@ func (uc AnalyticsQueryUsecase) RuleHitTable(ctx context.Context, filters dto.An
 		return nil, err
 	}
 
+	target, err := uc.analyticsFactory.BuildTarget("decision_rules", scenario.OrganizationId, scenario.TriggerObjectType)
+	if err != nil {
+		return nil, err
+	}
+
 	query := squirrel.
 		Select(
 			"stable_rule_id as rule_id",
@@ -111,7 +126,7 @@ func (uc AnalyticsQueryUsecase) RuleHitTable(ctx context.Context, filters dto.An
 			"count(distinct pivot_value) filter (outcome = 'hit') as distinct_pivots",
 			"IFNULL(100 - (count(distinct pivot_value) filter (outcome = 'hit') / NULLIF(count() filter (outcome = 'hit'), 0) ) * 100, 0) as repeat_ratio",
 		).
-		From(uc.analyticsFactory.BuildTarget("decision_rules", scenario.OrganizationId, scenario.TriggerObjectType)).
+		From(target).
 		Where("created_at between ? and ?", filters.Start, filters.End).
 		Where("rule_name is not null").
 		GroupBy("stable_rule_id").
@@ -133,18 +148,18 @@ func (uc AnalyticsQueryUsecase) RuleHitTable(ctx context.Context, filters dto.An
 	// sepatate ingestion between decision rules and case events, return the
 	// initial query, which will have a ratio of false positive of 0).
 	{
-		var cteErr error
+		outcomesTarget, cteErr := uc.analyticsFactory.BuildTarget("rule_hit_outcomes",
+			scenario.OrganizationId, scenario.TriggerObjectType)
+		if cteErr != nil {
+			return nil, cteErr
+		}
 
 		cte := repositories.WithCtes("data", func(b squirrel.StatementBuilderType) squirrel.SelectBuilder {
 			q := b.Select("*").
-				From(uc.analyticsFactory.BuildTarget("rule_hit_outcomes",
-					scenario.OrganizationId, scenario.TriggerObjectType)).
+				From(outcomesTarget).
 				Suffix("qualify row_number() over (partition by case_id order by created_at desc) = 1")
 
 			q, cteErr = uc.analyticsFactory.ApplyFilters(q, scenario, filters)
-			if err != nil {
-				return q
-			}
 
 			return q
 		})
@@ -194,15 +209,24 @@ func (uc AnalyticsQueryUsecase) RuleVsDecisionOutcome(ctx context.Context,
 		return nil, err
 	}
 
+	rulesTarget, err := uc.analyticsFactory.BuildTarget("decision_rules", scenario.OrganizationId, scenario.TriggerObjectType, "dr")
+	if err != nil {
+		return nil, err
+	}
+
+	decisionsTarget, err := uc.analyticsFactory.BuildTarget("decisions", scenario.OrganizationId, scenario.TriggerObjectType, "d")
+	if err != nil {
+		return nil, err
+	}
+
 	query := squirrel.
 		Select(
 			"max(rule_name) as rule_name", // Until any_value() is guaranteed to be here
 			"d.outcome",
 			"count() as decisions",
 		).
-		From(uc.analyticsFactory.BuildTarget("decision_rules", scenario.OrganizationId, scenario.TriggerObjectType, "dr")).
-		InnerJoin(uc.analyticsFactory.BuildTarget("decisions", scenario.OrganizationId,
-			scenario.TriggerObjectType, "d")+" on d.id = dr.decision_id").
+		From(rulesTarget).
+		InnerJoin(decisionsTarget+" on d.id = dr.decision_id").
 		Where("dr.created_at between ? and ?", filters.Start, filters.End).
 		Where("rule_name is not null and dr.outcome = 'hit'").
 		GroupBy("stable_rule_id", "d.outcome")
@@ -230,6 +254,16 @@ func (uc AnalyticsQueryUsecase) RuleCoOccurenceMatrix(ctx context.Context,
 		return nil, err
 	}
 
+	leftTarget, err := uc.analyticsFactory.BuildTarget("decision_rules", scenario.OrganizationId, scenario.TriggerObjectType, "t1")
+	if err != nil {
+		return nil, err
+	}
+
+	rightTarget, err := uc.analyticsFactory.BuildTarget("decision_rules", scenario.OrganizationId, scenario.TriggerObjectType, "t2")
+	if err != nil {
+		return nil, err
+	}
+
 	query := squirrel.
 		Select(
 			"t1.rule_id as rule_x",
@@ -238,9 +272,8 @@ func (uc AnalyticsQueryUsecase) RuleCoOccurenceMatrix(ctx context.Context,
 			"any_value(t2.rule_name) as rule_y_name",
 			"count() as decisions",
 		).
-		From(uc.analyticsFactory.BuildTarget("decision_rules", scenario.OrganizationId, scenario.TriggerObjectType, "t1")).
-		Join(uc.analyticsFactory.BuildTarget("decision_rules", scenario.OrganizationId,
-			scenario.TriggerObjectType, "t2")+" on t1.decision_id = t2.decision_id").
+		From(leftTarget).
+		Join(rightTarget+" on t1.decision_id = t2.decision_id").
 		Where("t1.created_at between ? and ?", filters.Start, filters.End).
 		Where("t1.rule_id >= t2.rule_id").
 		Where("t1.outcome = 'hit' and t2.outcome = 'hit'").
@@ -271,6 +304,11 @@ func (uc AnalyticsQueryUsecase) ScreeningHits(ctx context.Context,
 		return nil, err
 	}
 
+	target, err := uc.analyticsFactory.BuildTarget("screenings", scenario.OrganizationId, scenario.TriggerObjectType)
+	if err != nil {
+		return nil, err
+	}
+
 	query := squirrel.
 		Select(
 			"screening_config_id",
@@ -280,7 +318,7 @@ func (uc AnalyticsQueryUsecase) ScreeningHits(ctx context.Context,
 			"coalesce((hits / execs) * 100, 0.0) as hit_ratio",
 			"coalesce(avg(matches) filter (matches > 0), 0) as avg_hits",
 		).
-		From(uc.analyticsFactory.BuildTarget("screenings", scenario.OrganizationId, scenario.TriggerObjectType)).
+		From(target).
 		Where("created_at between ? and ?", filters.Start, filters.End).
 		GroupBy("screening_config_id")
 
