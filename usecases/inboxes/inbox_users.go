@@ -42,7 +42,7 @@ type InboxUsers struct {
 	Cache               *repositories.RedisClient
 }
 
-// listActorInboxUsers returns the inbox memberships of the caller.
+// listActorInboxUsers returns the inbox memberships of the caller in their organization.
 func (usecase *InboxUsers) listActorInboxUsers(ctx context.Context, exec repositories.Executor) ([]models.InboxUser, error) {
 	// Only users can be members of inboxes. An empty user ID (API key) would not
 	// filter the inbox users at all.
@@ -52,7 +52,8 @@ func (usecase *InboxUsers) listActorInboxUsers(ctx context.Context, exec reposit
 	}
 
 	return usecase.InboxUserRepository.ListInboxUsers(ctx, exec, models.InboxUserFilterInput{
-		UserId: userId,
+		OrganizationId: usecase.Credentials.OrganizationId,
+		UserId:         userId,
 	})
 }
 
