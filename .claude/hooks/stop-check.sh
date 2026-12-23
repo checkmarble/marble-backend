@@ -14,11 +14,12 @@ cd "$ROOT" || exit 0
 START="$(git rev-parse --path-format=absolute --git-common-dir)/claude-turn-$(field '.session_id // "none"')"
 
 # Prints a tree object of the working tree, untracked files included, without touching the real index.
+# Only the checked paths: git keeps a copy of what it adds, which an untracked dump or secret must not get.
 snapshot() {
   local index
   index=$(mktemp)
   cp "$(git rev-parse --git-path index)" "$index"
-  GIT_INDEX_FILE=$index git add -A 2>/dev/null
+  GIT_INDEX_FILE=$index git add -A -- '*.go' go.mod go.sum repositories/migrations 2>/dev/null
   GIT_INDEX_FILE=$index git write-tree
   rm -f "$index"
 }
@@ -78,13 +79,13 @@ check_go() {
 printf '%s\n' "$CHANGED" | grep -qE '(\.go|^go\.(mod|sum))$' && check_go
 
 DIR=repositories/migrations
-FORK=$(git merge-base origin/main HEAD 2>/dev/null)
 LATEST=$(git ls-tree --name-only origin/main "$DIR/" 2>/dev/null | sed -n 's#.*/\([0-9]*\)_.*\.sql$#\1#p' | sort -n | tail -1)
 for f in $(printf '%s\n' "$CHANGED" | grep "^$DIR/.*\.sql$"); do
   v=$(basename "$f")
   v=${v%%_*}
   if [ ! -f "$f" ]; then
-    [ -n "$FORK" ] && git cat-file -e "$FORK:$f" 2>/dev/null &&
+    # Not in the history of HEAD: the branch is only behind main.
+    git cat-file -e "origin/main:$f" 2>/dev/null && [ -n "$(git rev-list -1 HEAD -- "$f")" ] &&
       fail "merged migration" "$f was removed or renamed, but it is on main and databases already ran it: restore it"
   elif git cat-file -e "origin/main:$f" 2>/dev/null; then
     git diff --quiet origin/main -- "$f" ||
