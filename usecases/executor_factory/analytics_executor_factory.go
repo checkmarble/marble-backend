@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
-	"errors"
 	"fmt"
 	"net/url"
 	"runtime"
@@ -19,6 +18,7 @@ import (
 	"github.com/checkmarble/marble-backend/models/analytics"
 	"github.com/checkmarble/marble-backend/repositories"
 	"github.com/checkmarble/marble-backend/utils"
+	"github.com/cockroachdb/errors"
 	"github.com/duckdb/duckdb-go/v2"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -129,17 +129,21 @@ func (f AnalyticsExecutorFactory) GetExecutorWithSource(ctx context.Context, ali
 	return exportDb, nil
 }
 
-func (f AnalyticsExecutorFactory) BuildTarget(table string, orgId uuid.UUID, triggerObjectType string, aliases ...string) string {
+func (f AnalyticsExecutorFactory) BuildTarget(table string, orgId uuid.UUID, triggerObjectType string, aliases ...string) (string, error) {
 	alias := "main"
 	if len(aliases) > 0 {
 		alias = aliases[0]
+	}
+
+	if !models.IsValidDataModelName(triggerObjectType) {
+		return "", errors.Wrapf(models.BadParameterError, "invalid trigger object type %q", triggerObjectType)
 	}
 
 	return fmt.Sprintf(`read_parquet('%s/org_id=%s/year=*/month=*/trigger_object_type=%s/*.parquet', hive_partitioning = true, union_by_name = true) %s`,
 		f.BuildTablePrefix(table),
 		orgId,
 		triggerObjectType,
-		pgx.Identifier.Sanitize([]string{alias}))
+		pgx.Identifier.Sanitize([]string{alias})), nil
 }
 
 func (f AnalyticsExecutorFactory) BuildTablePrefix(table string) string {

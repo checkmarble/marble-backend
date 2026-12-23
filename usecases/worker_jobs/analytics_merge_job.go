@@ -186,9 +186,14 @@ func (w AnalyticsMergeWorker) merge(
 	// finished in a previous job but could not be committed to the watermark,
 	// we do not run the merge again.
 	if !isMerged {
+		target, err := w.analyticsFactory.BuildTarget(kind, orgId, tableName)
+		if err != nil {
+			return err
+		}
+
 		inner := repositories.NewQueryBuilder().
 			Select("*").
-			From(w.analyticsFactory.BuildTarget(kind, orgId, tableName)).
+			From(target).
 			Where("org_id = ?", orgId).
 			Where("trigger_object_type = ?", tableName).
 			Where("(year, month) = (?, ?)", lhs.Year(), lhs.Month())
@@ -242,9 +247,14 @@ func (w AnalyticsMergeWorker) findFirstMergeablePartition(
 	// From then, we search first the first date with data (minimum of tuple
 	// (year, month) above the watermark), unnesting the row() into two separate
 	// columns.
+	target, err := w.analyticsFactory.BuildTarget(kind, orgId, tableName)
+	if err != nil {
+		return time.Time{}, false, err
+	}
+
 	minQuery := repositories.NewQueryBuilder().
 		Select("unnest(coalesce(min((year, month)), (0, 0)))").
-		From(w.analyticsFactory.BuildTarget(kind, orgId, tableName)).
+		From(target).
 		Where("org_id = ?", orgId).
 		Where("trigger_object_type = ?", tableName)
 

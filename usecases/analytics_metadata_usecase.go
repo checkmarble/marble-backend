@@ -40,8 +40,12 @@ func (uc AnalyticsMetadataUsecase) GetAvailableFilters(ctx context.Context,
 		return nil, err
 	}
 
-	inner := squirrel.Select("*").From(uc.analyticsFactory.BuildTarget("decisions",
-		scenario.OrganizationId, scenario.TriggerObjectType))
+	target, err := uc.analyticsFactory.BuildTarget("decisions", scenario.OrganizationId, scenario.TriggerObjectType)
+	if err != nil {
+		return nil, err
+	}
+
+	inner := squirrel.Select("*").From(target)
 	inner = uc.analyticsFactory.BuildPushdownFilter(inner, uc.enforceSecurity.OrgId(),
 		req.Start, req.End, scenario.TriggerObjectType)
 
@@ -72,7 +76,7 @@ func (uc AnalyticsMetadataUsecase) GetAvailableFilters(ctx context.Context,
 			) i
 			on i.name = o.column_name;
 		`,
-		uc.analyticsFactory.BuildTarget("decisions", scenario.OrganizationId, scenario.TriggerObjectType),
+		target,
 		innerSql,
 	), innerArgs...)
 	if err != nil {

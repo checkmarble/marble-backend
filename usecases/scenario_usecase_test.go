@@ -23,6 +23,7 @@ type ScenarioUsecaseTestSuite struct {
 	enforceSecurity    *mocks.EnforceSecurity
 	scenarioRepository *mocks.ScenarioRepository
 	orgRepository      *mocks.OrganizationRepository
+	dataModelRepo      *mocks.DataModelRepository
 
 	organizationId uuid.UUID
 	scenarioId     string
@@ -39,6 +40,7 @@ func (suite *ScenarioUsecaseTestSuite) SetupTest() {
 	suite.executorFactory = new(mocks.ExecutorFactory)
 	suite.scenarioRepository = new(mocks.ScenarioRepository)
 	suite.orgRepository = new(mocks.OrganizationRepository)
+	suite.dataModelRepo = new(mocks.DataModelRepository)
 
 	suite.securityError = errors.New("some security error")
 	suite.organizationId = uuid.MustParse("25ab6323-1657-4a52-923a-ef6983fe4532")
@@ -52,11 +54,12 @@ func (suite *ScenarioUsecaseTestSuite) SetupTest() {
 
 func (suite *ScenarioUsecaseTestSuite) makeUsecase() *ScenarioUsecase {
 	return &ScenarioUsecase{
-		transactionFactory: suite.transactionFactory,
-		executorFactory:    suite.executorFactory,
-		enforceSecurity:    suite.enforceSecurity,
-		repository:         suite.scenarioRepository,
-		orgRepository:      suite.orgRepository,
+		transactionFactory:  suite.transactionFactory,
+		executorFactory:     suite.executorFactory,
+		enforceSecurity:     suite.enforceSecurity,
+		repository:          suite.scenarioRepository,
+		orgRepository:       suite.orgRepository,
+		dataModelRepository: suite.dataModelRepo,
 	}
 }
 
@@ -67,6 +70,7 @@ func (suite *ScenarioUsecaseTestSuite) AssertExpectations() {
 	suite.transactionFactory.AssertExpectations(t)
 	suite.scenarioRepository.AssertExpectations(t)
 	suite.orgRepository.AssertExpectations(t)
+	suite.dataModelRepo.AssertExpectations(t)
 }
 
 func (suite *ScenarioUsecaseTestSuite) TestListScenarios() {
@@ -183,8 +187,9 @@ func (suite *ScenarioUsecaseTestSuite) TestUpdateScenario_security() {
 
 func (suite *ScenarioUsecaseTestSuite) TestCreateScenario() {
 	createScenarioInput := models.CreateScenarioInput{
-		Name:           "new scenario",
-		OrganizationId: suite.organizationId,
+		Name:              "new scenario",
+		OrganizationId:    suite.organizationId,
+		TriggerObjectType: "transactions",
 	}
 
 	suite.enforceSecurity.On("CreateScenario", suite.organizationId).Return(nil)
@@ -192,6 +197,8 @@ func (suite *ScenarioUsecaseTestSuite) TestCreateScenario() {
 	suite.enforceSecurity.On("OrgId").Return(suite.organizationId)
 	suite.orgRepository.On("GetOrganizationById", suite.ctx, suite.transaction, mock.Anything).
 		Return(models.Organization{Id: suite.organizationId}, nil)
+	suite.dataModelRepo.On("DataModelTableExistsByName", suite.ctx, suite.transaction, suite.organizationId, "transactions").
+		Return(true, nil)
 	suite.scenarioRepository.On("CreateScenario", suite.transaction, suite.organizationId,
 		createScenarioInput, mock.Anything).Return(nil)
 	suite.scenarioRepository.On("GetScenarioById", suite.ctx, suite.transaction, mock.Anything, mock.Anything).Return(suite.scenario, nil).Once()
@@ -202,6 +209,29 @@ func (suite *ScenarioUsecaseTestSuite) TestCreateScenario() {
 	assert.NoError(t, err)
 	assert.Equal(t, suite.scenario, result)
 
+	suite.AssertExpectations()
+}
+
+func (suite *ScenarioUsecaseTestSuite) TestCreateScenario_unknownTriggerObjectType() {
+	createScenarioInput := models.CreateScenarioInput{
+		Name:              "new scenario",
+		OrganizationId:    suite.organizationId,
+		TriggerObjectType: "unknown_table",
+	}
+
+	suite.enforceSecurity.On("CreateScenario", suite.organizationId).Return(nil)
+	suite.enforceSecurity.On("OrgId").Return(suite.organizationId)
+	suite.orgRepository.On("GetOrganizationById", suite.ctx, suite.transaction, mock.Anything).
+		Return(models.Organization{Id: suite.organizationId}, nil)
+	suite.dataModelRepo.On("DataModelTableExistsByName", suite.ctx, suite.transaction, suite.organizationId, "unknown_table").
+		Return(false, nil)
+	suite.transactionFactory.On("Transaction", suite.ctx, mock.Anything).Return(nil)
+
+	_, err := suite.makeUsecase().CreateScenario(suite.ctx, createScenarioInput)
+
+	assert.ErrorIs(suite.T(), err, models.BadParameterError)
+	suite.scenarioRepository.AssertNotCalled(suite.T(), "CreateScenario",
+		mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 	suite.AssertExpectations()
 }
 

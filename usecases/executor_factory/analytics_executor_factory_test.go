@@ -6,6 +6,7 @@ import (
 
 	"github.com/Masterminds/squirrel"
 	"github.com/checkmarble/marble-backend/infra"
+	"github.com/checkmarble/marble-backend/models"
 	"github.com/google/uuid"
 	"gotest.tools/v3/assert"
 )
@@ -24,6 +25,34 @@ func TestBuildUpstreamAttachStatementWithImpersonateRole(t *testing.T) {
 		"attach or replace 'postgres://iam:secret@localhost/marble?options=-cenable_seqscan%3D0%20-c%20role%3Dmarble%5C%20app%5C%5Creader&sslmode=require' as pg (type postgres, read_only)",
 		statement,
 	)
+}
+
+func TestBuildTarget(t *testing.T) {
+	f := AnalyticsExecutorFactory{config: infra.AnalyticsConfig{Bucket: "gs://bucket"}}
+	orgId := uuid.MustParse("12345678-1234-5678-9012-345678901234")
+
+	target, err := f.BuildTarget("decisions", orgId, "transactions", "d")
+
+	assert.NilError(t, err)
+	assert.Equal(t, target, `read_parquet('gs://bucket/decisions/org_id=12345678-1234-5678-9012-345678901234/year=*/month=*/trigger_object_type=transactions/*.parquet', hive_partitioning = true, union_by_name = true) "d"`)
+}
+
+func TestBuildTargetRejectsInvalidTriggerObjectType(t *testing.T) {
+	f := AnalyticsExecutorFactory{config: infra.AnalyticsConfig{Bucket: "gs://bucket"}}
+	orgId := uuid.MustParse("12345678-1234-5678-9012-345678901234")
+
+	for _, triggerObjectType := range []string{
+		"",
+		"Transactions",
+		"1transactions",
+		"transactions-2",
+		"transactions/*",
+		"transactions'",
+	} {
+		_, err := f.BuildTarget("decisions", orgId, triggerObjectType)
+
+		assert.ErrorIs(t, err, models.BadParameterError, triggerObjectType)
+	}
 }
 
 func TestDifferentSeparateYears(t *testing.T) {
