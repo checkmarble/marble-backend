@@ -37,13 +37,22 @@ func TestBuildTarget(t *testing.T) {
 	assert.Equal(t, target, `read_parquet('gs://bucket/decisions/org_id=12345678-1234-5678-9012-345678901234/year=*/month=*/trigger_object_type=transactions/*.parquet', hive_partitioning = true, union_by_name = true) "d"`)
 }
 
+func TestBuildTargetAcceptsLegacyUppercaseTriggerObjectType(t *testing.T) {
+	f := AnalyticsExecutorFactory{config: infra.AnalyticsConfig{Bucket: "gs://bucket"}}
+	orgId := uuid.MustParse("12345678-1234-5678-9012-345678901234")
+
+	target, err := f.BuildTarget("decisions", orgId, "Transactions")
+
+	assert.NilError(t, err)
+	assert.Equal(t, target, `read_parquet('gs://bucket/decisions/org_id=12345678-1234-5678-9012-345678901234/year=*/month=*/trigger_object_type=Transactions/*.parquet', hive_partitioning = true, union_by_name = true) "main"`)
+}
+
 func TestBuildTargetRejectsInvalidTriggerObjectType(t *testing.T) {
 	f := AnalyticsExecutorFactory{config: infra.AnalyticsConfig{Bucket: "gs://bucket"}}
 	orgId := uuid.MustParse("12345678-1234-5678-9012-345678901234")
 
 	for _, triggerObjectType := range []string{
 		"",
-		"Transactions",
 		"1transactions",
 		"transactions-2",
 		"transactions/*",

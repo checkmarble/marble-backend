@@ -14,10 +14,19 @@ import (
 	"github.com/sosodev/duration"
 )
 
-var validDataModelNameRegex = regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`)
+var (
+	validDataModelNameRegex         = regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`)
+	validExistingDataModelNameRegex = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_]{0,62}$`)
+)
 
 func IsValidDataModelName(name string) bool {
 	return validDataModelNameRegex.MatchString(name)
+}
+
+// Older data models were created before uppercase characters were rejected, so names
+// that already exist must still be usable even though they cannot be created anymore.
+func IsValidExistingDataModelName(name string) bool {
+	return validExistingDataModelNameRegex.MatchString(name)
 }
 
 // Reserved field names in client data model

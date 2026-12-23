@@ -135,7 +135,7 @@ func (f AnalyticsExecutorFactory) BuildTarget(table string, orgId uuid.UUID, tri
 		alias = aliases[0]
 	}
 
-	if !models.IsValidDataModelName(triggerObjectType) {
+	if !models.IsValidExistingDataModelName(triggerObjectType) {
 		return "", errors.Wrapf(models.BadParameterError, "invalid trigger object type %q", triggerObjectType)
 	}
 
