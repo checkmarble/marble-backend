@@ -82,8 +82,9 @@ const (
 	SarQuestionStatusResolved  SarQuestionStatus = "resolved"
 	SarQuestionStatusDismissed SarQuestionStatus = "dismissed"
 	// SarQuestionStatusReplaced is a question another item stands for: the finding
-	// of the final review that contests it, or the question on what is left to
-	// answer after an edit. Closed, never shown as open.
+	// of the final review that contests it, the question on what is left to answer
+	// after an edit, or the backend question that offers a choice where the model
+	// had none. Closed, never shown as open.
 	SarQuestionStatusReplaced SarQuestionStatus = "replaced"
 )
 

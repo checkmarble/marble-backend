@@ -198,6 +198,23 @@ func TestEdit_ReplacesAnOptionThatNoLongerMatches(t *testing.T) {
 	assert.Equal(t, iban, doc.Values[core.Path(doc.Values[txs[0].Child("refEmission")].Value).Child("iban")].Value)
 }
 
+// The question an edit raises takes the place of the one of the model that offers
+// no choice on the same fields.
+func TestEdit_ReplacesTheModelQuestionWithoutChoice(t *testing.T) {
+	uc, f, d, txs := generatedWith(t, map[string]string{"montant": "100", "sens": "credit", "emetteurLibre": "", "refEmission": "", "paysOrigine": ""})
+	task := uuid.New()
+	model := models.SarQuestion{
+		Id: uuid.New(), DeclarationId: d.Id, TaskId: &task, Kind: models.SarQuestionKindQuestion,
+		Status: models.SarQuestionStatusOpen, Paths: []string{string(txs[0].Child("refEmission"))}, Text: "Quel est l'IBAN ?",
+	}
+	f.Gen.Questions[model.Id] = model
+
+	editFields(t, uc, f, d, map[core.Path]string{"context.general.serviceEmetteur": "x"})
+
+	assert.Equal(t, models.SarQuestionStatusReplaced, f.Gen.Questions[model.Id].Status)
+	assert.Len(t, openOn(f, txs[0].Child("refEmission")), 1)
+}
+
 // The review replaced the question about the issuers with a finding (case D of
 // the demo). What the analyst does with the finding does not settle the names
 // the finding left aside: the question about them is asked again, and its

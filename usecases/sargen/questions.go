@@ -733,10 +733,14 @@ func (uc *Usecase) refreshFormatQuestions(ctx context.Context, tx repositories.T
 	rest := slices.DeleteFunc(all, func(q models.SarQuestion) bool {
 		return slices.Contains(moot, q.Id) || slices.Contains(outdated, q.Id)
 	})
-	if qs := engine.FormatQuestions(format, doc, declarationId, rest); len(qs) > 0 {
-		return uc.generation.CreateSarQuestions(ctx, tx, qs)
+	qs := engine.FormatQuestions(format, doc, declarationId, rest)
+	if len(qs) > 0 {
+		if err := uc.generation.CreateSarQuestions(ctx, tx, qs); err != nil {
+			return err
+		}
 	}
-	return nil
+	return uc.generation.CloseSarQuestions(ctx, tx, engine.ReplacedByBackend(slices.Concat(rest, qs)),
+		models.SarQuestionStatusReplaced, actorId(ctx))
 }
 
 // mootQuestions returns the open questions of the format that an edit left
