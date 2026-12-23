@@ -58,4 +58,4 @@ Rules, screening configs, workflows, inboxes, continuous screening configs and o
 
 ## Webhook event
 
-The constant, `validWebhookEventTypes` and the constructor in `models/webhook.go`; the data field in both `WebhookEventData` structs (`models/`, `pubapi/v1/dto/webhooks.go`), `AdaptWebhookEventData`, and its branch in `ApiVersion()`, or a beta payload is announced as `v1`.
+The constant, `validWebhookEventTypes` and the constructor in `models/webhook.go`; the data field in both `WebhookEventData` structs (`models/`, `pubapi/v1/dto/webhooks.go`), `AdaptWebhookEventData`, and its branch in `ApiVersion()`, or a beta payload is announced as `v1`. The web app has its own list: `packages/app-builder/src/models/webhook.ts` in `marble-frontend`.

@@ -1,13 +1,14 @@
 # Marble Backend
 
-Go monolith: one binary whose components (`--server`, `--worker`, `--analytics`, `--migrations`) share the Marble Postgres. The checks are the spec: on stop, a hook formats the Go files you changed, then runs golangci-lint, `go mod tidy -diff` and a migration-order check; CI adds `go test ./...` and a licence allowlist. Fix what they report; don't work around them.
+Go monolith: one binary whose components (`--server`, `--worker`, `--analytics`, `--migrations`) share the Marble Postgres. The checks are the spec: on stop, a hook (it needs `jq`) formats the Go files changed during the turn, then runs golangci-lint, `go mod tidy -diff` and checks the migrations; CI adds `go test ./...` and a licence allowlist. Fix what your changes broke, without working around the check; report the rest.
 
 - `api/` serves our web app and `pubapi/` customers; both call `usecases/`, which call `repositories/`.
 - Much of the code predates the rules below. Where a rule and the neighbouring code disagree, follow the rule, and leave the old code alone unless asked.
 - `mocks/` is hand-written: there is no generator to run. Compile with `go vet ./...`, which includes the tests; `go build .` leaves a binary git does not ignore.
 - `integration_test` and `pubapi/tests` need Docker. Without it: `go test $(go list ./... | grep -vE '/integration_test$|/pubapi/tests$')`.
 - Run `mise exec -- go run . --migrations --server` and, for anything asynchronous, `mise exec -- go run . --worker` in a second process. mise loads `.env`; the binary does not.
-- What no check catches lives in path-scoped `.claude/rules/*.md`, which Claude loads automatically. Other agents read the matching file before editing, and the matching `.claude/skills/*/SKILL.md` before a change that spans files.
+- Never edit, rename or delete a migration that is on `main`: databases that ran it never run it again, and CI stays green. Write a new one.
+- What no check catches lives in path-scoped `.claude/rules/*.md`. Claude loads them when it opens a matching file with its tools, not when a shell command writes one: then, like other agents, read the matching file first, and the matching `.claude/skills/*/SKILL.md` before a change that spans files.
 
 ## Tenant isolation
 
