@@ -411,7 +411,7 @@ func TestAgent_UnverifiableQuestionHasTheAnalystReason(t *testing.T) {
 	assert.Contains(t, last.Text, "raw_value does not match", "the correction for the model stays English")
 
 	require.Len(t, out.Questions, 1)
-	assert.Equal(t, "unverifiable value: "+agNomPath+" — the cited raw value does not match the one of the source object", out.Questions[0].Text)
+	assert.Equal(t, "Valeur non vérifiable : "+agNomPath+" — la valeur citée ne correspond pas à celle de l'objet source", out.Questions[0].Text)
 }
 
 func TestAnalystReason_EveryCheckerErrorKindIsMapped(t *testing.T) {
@@ -430,7 +430,7 @@ func TestAnalystReason_EveryCheckerErrorKindIsMapped(t *testing.T) {
 		"The estimated birth date is filled only when the precise one is absent":                                       "value refused by the format",
 		"write the code FR, not its label or another spelling of it":                                                   "the list code must be written as is, not its label",
 	} {
-		assert.Equal(t, want, analystReason(correction), correction)
+		assert.Equal(t, want, analystTexts{}.reason(correction), correction)
 	}
 }
 
@@ -449,12 +449,12 @@ func TestAgent_AnalystTextNeverShowsModelWordingOrStepKind(t *testing.T) {
 
 	qs := run.unverifiableFromErrors([]string{"fills[3] without separator in English"})
 	require.Len(t, qs, 1)
-	assert.Equal(t, "unverifiable value: the model's answer could not be used", qs[0].Text)
+	assert.Equal(t, "Valeur non vérifiable : la réponse du modèle n'a pas pu être utilisée", qs[0].Text)
 
-	out := run.limitOutput("maximum duration reached")
+	out := run.limitOutput(limitDuration)
 	require.Len(t, out.Questions, 1)
 	assert.NotContains(t, out.Questions[0].Text, "understanding")
-	assert.Equal(t, "Automatic generation did not complete (maximum duration reached): to check and complete manually.", out.Questions[0].Text)
+	assert.Equal(t, "La génération automatique n'est pas allée au bout (durée maximale atteinte) : à vérifier et compléter à la main.", out.Questions[0].Text)
 }
 
 // A copied code other than the unknown code still needs a source: "Non" with

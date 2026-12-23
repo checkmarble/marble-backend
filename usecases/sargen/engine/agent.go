@@ -565,14 +565,14 @@ func (a *agentRun) loop(parent context.Context) (core.TaskOutput, error) {
 		outOfTime := turns > 0 && time.Until(deadline) < lastCall
 		outOfTokens := inputTokens >= lim.MaxInputTokens
 		if outOfTime || outOfTokens || turns >= lim.MaxTurns || budgetHit {
-			reason := "maximum number of turns reached"
+			reason := limitTurns
 			switch {
 			case budgetHit:
-				reason = "maximum number of tool calls reached"
+				reason = limitToolCalls
 			case outOfTokens:
-				reason = "maximum number of input tokens reached"
+				reason = limitInputTokens
 			case outOfTime && turns < lim.MaxTurns:
-				reason = "maximum duration reached"
+				reason = limitDuration
 			}
 			if a.spec.FailJobOnLimit && turns > 0 && time.Until(deadline) < lastCall {
 				// A task clamped to end before the job does: a grace call that is
@@ -670,7 +670,7 @@ func (a *agentRun) loop(parent context.Context) (core.TaskOutput, error) {
 			a.tr.add(TraceEntry{Type: TraceOutput, Text: clean(string(step.Final)),
 				InputTokens: usage.InputTokens, OutputTokens: usage.OutputTokens,
 				CachedInputTokens: usage.CachedInputTokens, DurationMs: usage.DurationMs})
-			return a.limitOutput("answer cut by the model's output limit"), nil
+			return a.limitOutput(limitOutputTokens), nil
 		case len(step.Final) > 0:
 			final := cleanJSON(step.Final)
 			a.tr.add(TraceEntry{Type: TraceOutput, Text: string(final),
@@ -721,7 +721,7 @@ func (a *agentRun) loop(parent context.Context) (core.TaskOutput, error) {
 				CachedInputTokens: usage.CachedInputTokens, DurationMs: usage.DurationMs})
 			empties++
 			if empties >= maxEmptyAnswers {
-				return a.limitOutput("empty answer from the model"), nil
+				return a.limitOutput(limitEmptyAnswer), nil
 			}
 			a.req.History = append(a.req.History, AgentMessage{Role: RoleUser, Text: correctionText([]string{msg})})
 		}
@@ -835,11 +835,11 @@ func (a *agentRun) finish(out core.TaskOutput, remaining []string) core.TaskOutp
 	if len(remaining) > 0 {
 		switch a.mode {
 		case modeStructured:
-			return a.limitOutput("invalid structured output after corrections")
+			return a.limitOutput(limitStructured)
 		case modeFills:
 			for _, e := range remaining {
 				if !strings.HasPrefix(e, "fills[") {
-					return a.limitOutput("answer does not match the schema after corrections")
+					return a.limitOutput(limitSchema)
 				}
 			}
 			unverifiable := a.unverifiableFromErrors(a.hardErrors(remaining))
@@ -867,26 +867,27 @@ func (a *agentRun) hardErrors(errs []string) []string {
 // unverifiableFromErrors turns the form errors left after the last correction
 // into questions on the fill's path ("unverifiable value").
 func (a *agentRun) unverifiableFromErrors(errs []string) []core.QuestionDraft {
+	texts := analystTextsOf(a.tc.Format)
 	var qs []core.QuestionDraft
 	for _, e := range errs {
 		path, reason, ok := splitFillError(e)
 		if !ok {
 			// An error that cannot be parsed is the model's wording: the analyst
 			// gets a generic reason.
-			qs = append(qs, core.QuestionDraft{Text: "unverifiable value: the model's answer could not be used"})
+			qs = append(qs, core.QuestionDraft{Text: texts.text(textUnverifiableAnswer)})
 			continue
 		}
 		p := core.Path(path)
 		if !a.chk.pathAllowed(p) {
 			continue // cannot be asked about a path outside the task's part
 		}
-		fr, known := a.reasons[e]
+		phrase, known := a.reasons[e]
 		if !known {
-			fr = analystReason(reason)
+			phrase = texts.reason(reason)
 		}
 		qs = append(qs, core.QuestionDraft{
 			Paths: []core.Path{p},
-			Text:  fmt.Sprintf("unverifiable value: %s — %s", path, fr),
+			Text:  texts.text(textUnverifiable, path, phrase),
 		})
 	}
 	return qs
@@ -952,14 +953,14 @@ func (a *agentRun) limitOutputFrom(reason string, out core.TaskOutput) core.Task
 		if pending > 0 && len(paths) == 0 {
 			return a.render(out) // every unfilled required path already has its question
 		}
-		text := "Automatic generation did not complete for this part (" + reason + "): to fill in manually."
+		texts := analystTextsOf(a.tc.Format)
+		text := texts.text(textIncompletePart, texts.text(reason))
 		if len(paths) == 0 {
 			// The step kind is an internal name: only a target path is shown.
-			subject := ""
+			text = texts.text(textIncomplete, texts.text(reason))
 			if target := string(a.spec.TargetPath); target != "" {
-				subject = " for " + target
+				text = texts.text(textIncompleteTarget, target, texts.text(reason))
 			}
-			text = "Automatic generation did not complete" + subject + " (" + reason + "): to check and complete manually."
 		}
 		out.Questions = append(slices.Clone(out.Questions), core.QuestionDraft{Paths: paths, Text: text})
 	}

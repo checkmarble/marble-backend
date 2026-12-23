@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -29,7 +28,7 @@ import (
 // in one click. The severity follows the field, as for any other question: blocking when the
 // field is mandatory in the format, else a warning (see buildTodo).
 func missingCodeQuestions(format core.Format, doc *core.Document, declarationId uuid.UUID, skip map[string]bool) []models.SarQuestion {
-	spec := format.Spec()
+	spec, texts := format.Spec(), analystTextsOf(format)
 	// skip holds the paths that already have a question (open or closed, a
 	// replaced one included) or an open finding: never asked twice.
 	asked := maps.Clone(skip)
@@ -77,8 +76,7 @@ func missingCodeQuestions(format core.Format, doc *core.Document, declarationId 
 			continue
 		}
 		q.Options = rawOpts
-		q.Text = fmt.Sprintf("missing value: %s — the generation did not establish it; enter the value, or \"%s\" if it is really unknown",
-			name, label)
+		q.Text = texts.text(textMissingCode, name, label)
 		asked[string(issue.Path)] = true
 		out = append(out, q)
 	}

@@ -182,7 +182,7 @@ func TestAgent_InvalidAfterMaxCorrectionsBecomesQuestion(t *testing.T) {
 	var found bool
 	for _, q := range out.Questions {
 		for _, p := range q.Paths {
-			if p == core.Path(agNomPath) && strings.Contains(q.Text, "unverifiable value") {
+			if p == core.Path(agNomPath) && strings.Contains(q.Text, "Valeur non vérifiable") {
 				found = true
 			}
 		}
@@ -475,7 +475,7 @@ func TestAgent_ValueNotDerivedFromSourceIsCorrectedThenQuestion(t *testing.T) {
 	assert.NotContains(t, correction, "Dupont", "client data is never echoed outside a <data> block")
 	assert.Empty(t, out.Fills, "an invented value must never land as sourced")
 	require.NotEmpty(t, out.Questions)
-	assert.Contains(t, out.Questions[0].Text, "unverifiable value")
+	assert.Contains(t, out.Questions[0].Text, "Valeur non vérifiable")
 	assert.Contains(t, out.Questions[0].Paths, core.Path(agNomPath))
 }
 

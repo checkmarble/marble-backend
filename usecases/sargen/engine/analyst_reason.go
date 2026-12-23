@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/checkmarble/marble-backend/usecases/sargen/core"
@@ -11,9 +10,9 @@ import (
 // are written for the model; the question shown to the analyst when the
 // correction budget is spent carries a short plain reason instead. Two entry
 // points:
-//   - analystIssueReason maps a core issue by its stable code (and params), the
+//   - issueReason maps a core issue by its stable code (and params), the
 //     path to use whenever the issue itself is at hand;
-//   - analystReason maps a correction string (checker errors and the English
+//   - reason maps a correction string (checker errors and the English
 //     messages of the core) by its fixed opening. A text that matches nothing
 //     gets a generic phrase: the analyst never reads a correction meant for the
 //     model.
@@ -75,7 +74,7 @@ const genericAnalystReason = "value refused by the format"
 
 // analystIssueCodes gives the short analyst phrase of each issue code of the
 // core (core/ISSUE_CODES.md); the ones with params are built by
-// analystIssueReason.
+// issueReason.
 var analystIssueCodes = map[string]string{
 	core.CodeUnknownPath:          "invalid path",
 	core.CodeUnknownItem:          "the item does not exist",
@@ -113,41 +112,50 @@ var analystIssueCodes = map[string]string{
 	core.CodeOriginNotAllowed:     "this origin cannot write this field (organization setting)",
 }
 
-// analystIssueReason is the analyst reason of a core issue, from its code and
+// Reasons with params.
+const (
+	textMaxLength   = "value too long (%s %s at most)"
+	textMinLength   = "value too short (%s %s at least)"
+	textMaxDecimals = "too many decimals (%s at most)"
+	textMaxItems    = "maximum number of items reached (%s)"
+	textMinItems    = "minimum number of items not reached (%s)"
+)
+
+// issueReason is the analyst reason of a core issue, from its code and
 // params, never from its message. A rule issue (rule:<id>) is generic,
 // the rule id is not shown; an unknown code gets the generic phrase.
-func analystIssueReason(is core.Issue) string {
+func (t analystTexts) issueReason(is core.Issue) string {
 	if strings.HasPrefix(is.Code, "rule:") {
-		return "format rule not satisfied"
+		return t.text("format rule not satisfied")
 	}
-	fr, ok := analystIssueCodes[is.Code]
+	phrase, ok := analystIssueCodes[is.Code]
 	if !ok {
-		return genericAnalystReason
+		return t.text(genericAnalystReason)
 	}
 	p := is.Params
 	switch is.Code {
 	case core.CodeMaxLength:
 		if p["max"] != "" {
-			return fmt.Sprintf("value too long (%s %s at most)", p["max"], unitName(p["unit"]))
+			return t.text(textMaxLength, p["max"], t.text(unitName(p["unit"])))
 		}
 	case core.CodeMinLength:
 		if p["min"] != "" {
-			return fmt.Sprintf("value too short (%s %s at least)", p["min"], unitName(p["unit"]))
+			return t.text(textMinLength, p["min"], t.text(unitName(p["unit"])))
 		}
 	case core.CodeBadDecimal:
 		if p["max_fraction_digits"] != "" {
-			return fmt.Sprintf("too many decimals (%s at most)", p["max_fraction_digits"])
+			return t.text(textMaxDecimals, p["max_fraction_digits"])
 		}
 	case core.CodeTooManyItems:
 		if p["max"] != "" {
-			return fmt.Sprintf("maximum number of items reached (%s)", p["max"])
+			return t.text(textMaxItems, p["max"])
 		}
 	case core.CodeTooFewItems:
 		if p["min"] != "" {
-			return fmt.Sprintf("minimum number of items not reached (%s)", p["min"])
+			return t.text(textMinItems, p["min"])
 		}
 	}
-	return fr
+	return t.text(phrase)
 }
 
 func unitName(unit string) string {
@@ -160,14 +168,14 @@ func unitName(unit string) string {
 // refHint is appended to the correction of a reference error for the model.
 const refHint = " (values that reference an element"
 
-func analystReason(reason string) string {
+func (t analystTexts) reason(reason string) string {
 	if i := strings.Index(reason, refHint); i >= 0 {
 		reason = reason[:i]
 	}
 	for _, r := range analystReasons {
 		if strings.HasPrefix(reason, r.prefix) {
-			return r.text
+			return t.text(r.text)
 		}
 	}
-	return genericAnalystReason
+	return t.text(genericAnalystReason)
 }
