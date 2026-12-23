@@ -42,6 +42,20 @@ type InboxUsers struct {
 	Cache               *repositories.RedisClient
 }
 
+// listActorInboxUsers returns the inbox memberships of the caller.
+func (usecase *InboxUsers) listActorInboxUsers(ctx context.Context, exec repositories.Executor) ([]models.InboxUser, error) {
+	// Only users can be members of inboxes. An empty user ID (API key) would not
+	// filter the inbox users at all.
+	userId := usecase.Credentials.ActorIdentity.UserId
+	if userId == "" {
+		return nil, nil
+	}
+
+	return usecase.InboxUserRepository.ListInboxUsers(ctx, exec, models.InboxUserFilterInput{
+		UserId: userId,
+	})
+}
+
 func (usecase *InboxUsers) GetInboxUserById(ctx context.Context, inboxUserId uuid.UUID) (models.InboxUser, error) {
 	exec := usecase.ExecutorFactory.NewExecutor()
 	inboxUser, err := usecase.InboxUserRepository.GetInboxUserById(ctx, exec, inboxUserId)
@@ -49,10 +63,7 @@ func (usecase *InboxUsers) GetInboxUserById(ctx context.Context, inboxUserId uui
 		return models.InboxUser{}, err
 	}
 
-	actorUserId := usecase.Credentials.ActorIdentity.UserId
-	thisUsersInboxes, err := usecase.InboxUserRepository.ListInboxUsers(ctx, exec, models.InboxUserFilterInput{
-		UserId: actorUserId,
-	})
+	thisUsersInboxes, err := usecase.listActorInboxUsers(ctx, exec)
 	if err != nil {
 		return models.InboxUser{}, err
 	}
@@ -67,10 +78,7 @@ func (usecase *InboxUsers) GetInboxUserById(ctx context.Context, inboxUserId uui
 
 func (usecase *InboxUsers) ListInboxUsers(ctx context.Context, inboxId uuid.UUID) ([]models.InboxUser, error) {
 	exec := usecase.ExecutorFactory.NewExecutor()
-	actorUserId := usecase.Credentials.ActorIdentity.UserId
-	thisUsersInboxes, err := usecase.InboxUserRepository.ListInboxUsers(ctx, exec, models.InboxUserFilterInput{
-		UserId: actorUserId,
-	})
+	thisUsersInboxes, err := usecase.listActorInboxUsers(ctx, exec)
 	if err != nil {
 		return []models.InboxUser{}, err
 	}
@@ -111,10 +119,7 @@ func (usecase *InboxUsers) CreateInboxUser(ctx context.Context, input models.Cre
 		ctx,
 		usecase.TransactionFactory,
 		func(tx repositories.Transaction) (models.InboxUser, error) {
-			actorUserId := usecase.Credentials.ActorIdentity.UserId
-			thisUsersInboxes, err := usecase.InboxUserRepository.ListInboxUsers(ctx, tx, models.InboxUserFilterInput{
-				UserId: actorUserId,
-			})
+			thisUsersInboxes, err := usecase.listActorInboxUsers(ctx, tx)
 			if err != nil {
 				return models.InboxUser{}, err
 			}
@@ -167,10 +172,7 @@ func (usecase *InboxUsers) UpdateInboxUser(ctx context.Context, inboxUserId uuid
 		ctx,
 		usecase.TransactionFactory,
 		func(tx repositories.Transaction) (models.InboxUser, error) {
-			actorUserId := usecase.Credentials.ActorIdentity.UserId
-			thisUsersInboxes, err := usecase.InboxUserRepository.ListInboxUsers(ctx, tx, models.InboxUserFilterInput{
-				UserId: actorUserId,
-			})
+			thisUsersInboxes, err := usecase.listActorInboxUsers(ctx, tx)
 			if err != nil {
 				return models.InboxUser{}, err
 			}
@@ -210,10 +212,7 @@ func (usecase *InboxUsers) DeleteInboxUser(ctx context.Context, inboxUserId uuid
 				return err
 			}
 
-			actorUserId := usecase.Credentials.ActorIdentity.UserId
-			thisUsersInboxes, err := usecase.InboxUserRepository.ListInboxUsers(ctx, tx, models.InboxUserFilterInput{
-				UserId: actorUserId,
-			})
+			thisUsersInboxes, err := usecase.listActorInboxUsers(ctx, tx)
 			if err != nil {
 				return err
 			}
