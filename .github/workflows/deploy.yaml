@@ -11,6 +11,10 @@ on:
         type: string
         description: "version to deploy"
         required: true
+      rollout:
+        type: boolean
+        description: "deploy the published image to Cloud Run"
+        default: true
     secrets:
       README_API_KEY:
         description: API key used to publish the OpenAPI specifications to readme.io
@@ -20,8 +24,8 @@ permissions:
   contents: read
 
 jobs:
-  deploy:
-    name: Deploy
+  publish:
+    name: Publish image
     environment: ${{ inputs.environment }}
     runs-on: ubuntu-26.04
     permissions:
@@ -81,6 +85,27 @@ jobs:
             --multi-arch all --preserve-digests \
             "docker://$COMMIT_IMAGE" "docker://$VERSION_IMAGE"
 
+  rollout:
+    name: Roll out
+    needs: publish
+    if: inputs.rollout
+    environment: ${{ inputs.environment }}
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      id-token: write # needed for using open id token to authenticate with GCP services
+    env:
+      VERSION_IMAGE: europe-west1-docker.pkg.dev/marble-infra/marble/marble-backend:${{ inputs.version }}
+    steps:
+      - name: Authentication to GCP
+        uses: google-github-actions/auth@v3
+        env:
+          FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+        with:
+          project_id: ${{ vars.GCP_PROJECT_ID }}
+          workload_identity_provider: ${{ vars.WORKLOAD_IDENTITY_PROVIDER_ID }}
+          service_account: ${{ vars.SERVICE_ACCOUNT_EMAIL }}
+
       - name: Set up Cloud SDK
         uses: google-github-actions/setup-gcloud@v3
         env:
@@ -119,7 +144,7 @@ jobs:
 
   docs:
     name: Publish API documentation
-    needs: deploy
+    needs: rollout
     if: inputs.environment == 'production'
     runs-on: ubuntu-26.04
     permissions:
