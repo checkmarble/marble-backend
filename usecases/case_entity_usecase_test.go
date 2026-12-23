@@ -307,6 +307,19 @@ func (s *CaseEntityMutationSuite) TestScoresRefreshWhenOutcomeProvided() {
 	}
 }
 
+func (s *CaseEntityMutationSuite) TestUpdateWithoutChangesChecksAccessBeforeLoadingDetails() {
+	c := models.Case{Id: uuid.NewString(), OrganizationId: s.orgId, InboxId: s.inboxId}
+	s.factory.On("Transaction", s.ctx, mock.Anything).Return(nil).Once()
+	s.repo.On("GetCaseById", s.ctx, s.tx, c.Id).Return(c, nil).Once()
+	s.inboxRepo.On("ListInboxes", s.ctx, s.tx, s.orgId, []uuid.UUID(nil), false).Return([]models.Inbox{}, nil).Once()
+	s.security.On("ReadOrUpdateCase", c.GetMetadata(), []uuid.UUID{}).Return(models.ForbiddenError).Once()
+	uc := s.makeUsecase()
+
+	_, err := uc.UpdateCase(s.ctx, "", models.UpdateCaseAttributes{Id: c.Id})
+
+	s.ErrorIs(err, models.ForbiddenError)
+}
+
 func (s *CaseEntityMutationSuite) TestMutationRestrictions() {
 	tests := []struct {
 		name     string
