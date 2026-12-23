@@ -69,13 +69,13 @@ func TestContextPerson_HolderOfADeclaredTransactionIsKeptAndAsked(t *testing.T) 
 	q := qs[0]
 	assert.True(t, q.Blocking, "export refused until answered")
 	assert.Equal(t, []core.Path{person}, q.Paths)
-	assert.Contains(t, q.Text, "persons/p-A was added automatically as a holder or manager linked to the declared operations")
-	assert.Contains(t, q.Text, "TRACFIN expects every directly involved person to be declared.")
+	assert.Contains(t, q.Text, "persons/p-A a été ajouté automatiquement, comme titulaire ou dirigeant lié aux opérations déclarées")
+	assert.Contains(t, q.Text, "TRACFIN attend que toute personne directement impliquée soit déclarée.")
 	require.Len(t, q.Options, 2)
-	assert.Equal(t, "Declare persons/p-A as an involved person", q.Options[0].Label)
+	assert.Equal(t, "Déclarer persons/p-A comme personne impliquée", q.Options[0].Label)
 	assert.Empty(t, q.Options[0].Fills)
 	assert.Empty(t, q.Options[0].RemoveItem, "accepting writes nothing")
-	assert.Equal(t, "Do not declare", q.Options[1].Label)
+	assert.Equal(t, "Ne pas déclarer", q.Options[1].Label)
 	assert.Equal(t, person, q.Options[1].RemoveItem)
 }
 
@@ -113,7 +113,7 @@ func TestContextPerson_NotLinkedToAnyDeclaredItemKeepsThePlainQuestion(t *testin
 
 	assert.Empty(t, doc.ItemKeys("personnes.pp"))
 	require.Len(t, qs, 1)
-	assert.Contains(t, qs[0].Text, "undeclared person: persons/p-Z")
+	assert.Contains(t, qs[0].Text, "Personne non déclarée : persons/p-Z")
 	assert.False(t, qs[0].Blocking)
 	assert.Empty(t, qs[0].Options)
 
@@ -122,7 +122,7 @@ func TestContextPerson_NotLinkedToAnyDeclaredItemKeepsThePlainQuestion(t *testin
 	doc, qs = placeAndAsk(t, raw, sc)
 	assert.Empty(t, doc.ItemKeys("personnes.pp"))
 	require.Len(t, qs, 1)
-	assert.Contains(t, qs[0].Text, "undeclared person")
+	assert.Contains(t, qs[0].Text, "Personne non déclarée")
 }
 
 // An object that cannot carry an entity (an account, by its semantic) is not
@@ -161,7 +161,7 @@ func TestContextPerson_AtMostFivePersonsAreKeptTheOthersKeepThePlainQuestion(t *
 	for _, q := range qs {
 		if q.Blocking {
 			blocking++
-		} else if strings.Contains(q.Text, "undeclared person") {
+		} else if strings.Contains(q.Text, "Personne non déclarée") {
 			plain++
 		}
 	}
@@ -300,7 +300,7 @@ func TestContextPerson_ParentOfAnAutoAddedObjectIsNotKept(t *testing.T) {
 
 	assert.Empty(t, doc.ItemKeys("personnes.pp"), "a parent of a parent is background")
 	require.Len(t, qs, 1)
-	assert.Contains(t, qs[0].Text, "undeclared person")
+	assert.Contains(t, qs[0].Text, "Personne non déclarée")
 	assert.False(t, qs[0].Blocking)
 }
 

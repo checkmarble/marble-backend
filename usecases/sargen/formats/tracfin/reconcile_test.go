@@ -55,7 +55,7 @@ func snapshot(t *testing.T, doc *core.Document) string {
 func reconciliationOnly(qs []core.QuestionDraft) []core.QuestionDraft {
 	var out []core.QuestionDraft
 	for _, q := range qs {
-		if slices.ContainsFunc(q.Options, func(o core.QuestionOption) bool { return o.Label == "Leave as free text" }) {
+		if slices.ContainsFunc(q.Options, func(o core.QuestionOption) bool { return o.Label == "Laisser en texte libre" }) {
 			out = append(out, q)
 		}
 	}
@@ -80,12 +80,12 @@ func TestReconcile_AFreeIssuerOnADeclaredIBANGetsOneGroupedQuestionAndNothingIsW
 	assert.Contains(t, q.Text, "transactions/t1, transactions/t2")
 	assert.Contains(t, q.Text, frIBAN)
 	assert.Contains(t, q.Text, "Dupont")
-	assert.Contains(t, q.Text, "Link the issuer to Dupont?")
+	assert.Contains(t, q.Text, "Relier l'émetteur à Dupont ?")
 
 	require.Len(t, q.Options, 2)
 	link, free := q.Options[0], q.Options[1]
-	assert.Equal(t, "Link to Dupont", link.Label)
-	assert.Equal(t, "Leave as free text", free.Label)
+	assert.Equal(t, "Relier à Dupont", link.Label)
+	assert.Equal(t, "Laisser en texte libre", free.Label)
 	assert.Empty(t, free.Fills)
 	assert.Empty(t, free.Clear)
 	values := map[core.Path]string{}
@@ -171,7 +171,7 @@ func TestReconcile_SidesAndIBANsFormTheirOwnGroups(t *testing.T) {
 	for _, q := range qs {
 		if len(q.Paths) > 0 && q.Paths[0] == tx.Child("beneficiairePersonne") {
 			beneficiary++
-			assert.Contains(t, q.Text, "Link the beneficiary to Dupont?")
+			assert.Contains(t, q.Text, "Relier le bénéficiaire à Dupont ?")
 		}
 	}
 	assert.Equal(t, 1, beneficiary)

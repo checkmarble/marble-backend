@@ -55,7 +55,7 @@ func TestMissingCounterparty_OneQuestionPerSideForAllTheTransactions(t *testing.
 		tx2.Child("beneficiaireLibre"): "Inconnu", tx2.Child("refReception"): "Inconnue",
 	}, fillsOf(qs[0].Options[0]), "only what is empty")
 	assert.ElementsMatch(t, slices.Collect(maps.Keys(fillsOf(qs[0].Options[0]))), qs[0].Paths)
-	assert.Contains(t, qs[0].Text, "beneficiary")
+	assert.Contains(t, qs[0].Text, "bénéficiaire")
 	assert.Contains(t, qs[0].Text, "transaction/T-1, transaction/T-2")
 	assert.False(t, qs[0].Blocking)
 
@@ -75,7 +75,7 @@ func TestMissingCounterparty_NeitherSideKnownIsOneQuestion(t *testing.T) {
 	qs := counterpartyQuestions(t, doc)
 	require.Len(t, qs, 1)
 	assert.Len(t, qs[0].Options[0].Fills, 6)
-	assert.Contains(t, qs[0].Text, "neither the issuer nor the beneficiary")
+	assert.Contains(t, qs[0].Text, "ni l'émetteur ni le bénéficiaire")
 
 	// The declared person is put on its side: what is left to know is asked.
 	person := doc.AddItem("personnes.pp", "pp")

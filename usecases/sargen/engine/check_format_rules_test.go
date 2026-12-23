@@ -120,7 +120,7 @@ func TestAgent_WarningRuleAfterTheCorrectionBudgetDropsTheFillSilently(t *testin
 	assert.Equal(t, 2, llm.Calls(), "one correction turn")
 	assert.Empty(t, out.Fills)
 	for _, q := range out.Questions {
-		assert.NotContains(t, q.Text, "unverifiable value")
+		assert.NotContains(t, q.Text, "Valeur non vérifiable")
 	}
 }
 

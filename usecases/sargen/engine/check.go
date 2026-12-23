@@ -166,7 +166,7 @@ func (c *checker) checkFills(final json.RawMessage) checkResult {
 			if node.Min >= 1 && c.pathAllowed(path) {
 				res.Questions = append(res.Questions, core.QuestionDraft{
 					Paths: []core.Path{path},
-					Text:  fmt.Sprintf("missing value: field %s is required and could not be filled automatically", path),
+					Text:  analystTextsOf(c.tc.Format).text(textMissingField, path),
 				})
 			}
 			res.Notes = append(res.Notes, fmt.Sprintf("fills[%d] %s : empty value ignored", i, path))
@@ -223,7 +223,7 @@ func (c *checker) checkFills(final json.RawMessage) checkResult {
 			if rule, hit := ruleIssues[g.fill.Path]; hit {
 				msg := fmt.Sprintf("fills[%d] %s : %s", g.idx, g.fill.Path, rule.Message)
 				res.Corrections = append(res.Corrections, msg)
-				res.addReason(msg, rule)
+				c.addReason(&res, msg, rule)
 				if rule.Severity != core.SeverityBlocking {
 					if res.Soft == nil {
 						res.Soft = map[string]bool{}
@@ -236,7 +236,7 @@ func (c *checker) checkFills(final json.RawMessage) checkResult {
 			continue
 		}
 		if neverSendBack(issue.Code) {
-			res.Questions = append(res.Questions, unverifiable(g.fill, analystIssueReason(issue)))
+			res.Questions = append(res.Questions, c.unverifiable(g.fill, issue))
 			continue
 		}
 		msg := issue.Message
@@ -245,7 +245,7 @@ func (c *checker) checkFills(final json.RawMessage) checkResult {
 		}
 		corr := fmt.Sprintf("fills[%d] %s : %s", g.idx, g.fill.Path, msg)
 		res.Corrections = append(res.Corrections, corr)
-		res.addReason(corr, issue)
+		c.addReason(&res, corr, issue)
 	}
 
 	c.checkQuestions(&res, out.Questions, clone)
@@ -253,11 +253,11 @@ func (c *checker) checkFills(final json.RawMessage) checkResult {
 }
 
 // addReason records the analyst reason of a correction built from a core issue.
-func (r *checkResult) addReason(correction string, issue core.Issue) {
+func (c *checker) addReason(r *checkResult, correction string, issue core.Issue) {
 	if r.Reasons == nil {
 		r.Reasons = map[string]string{}
 	}
-	r.Reasons[correction] = analystIssueReason(issue)
+	r.Reasons[correction] = analystTextsOf(c.tc.Format).issueReason(issue)
 }
 
 // ruleKey identifies a validation issue of the document before the fills.
@@ -516,10 +516,11 @@ func (c *checker) optionFills(ws []wireFill, questionPaths []core.Path, doc *cor
 	return fills, ""
 }
 
-func unverifiable(f core.Fill, reason string) core.QuestionDraft {
+func (c *checker) unverifiable(f core.Fill, issue core.Issue) core.QuestionDraft {
+	texts := analystTextsOf(c.tc.Format)
 	return core.QuestionDraft{
 		Paths: []core.Path{f.Path},
-		Text:  fmt.Sprintf("unverifiable value: %s (proposed value \"%s\") — %s", f.Path, shorten(f.Value, 200), reason),
+		Text:  texts.text(textUnverifiableValue, f.Path, shorten(f.Value, 200), texts.issueReason(issue)),
 	}
 }
 
