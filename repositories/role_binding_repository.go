@@ -370,14 +370,20 @@ func (repo *MarbleDbRepository) replaceRoleBindings(
 	}
 
 	for _, binding := range toInsert {
-		var organizationId any
+		var organizationId, tenantId any
 
-		// MARBLE_ADMIN is a platform role and is never bound to an organization.
-		if orgId != uuid.Nil && binding.Role != models.MARBLE_ADMIN {
+		// OIDC_CONFIG_EDITOR is bound to the tenant of the organization.
+		if binding.Role == models.OIDC_CONFIG_EDITOR {
+			if binding.TenantId == uuid.Nil {
+				return errors.Errorf("role %s needs a tenant: %w", binding.Role, models.BadParameterError)
+			}
+			tenantId = binding.TenantId
+		} else if orgId != uuid.Nil && binding.Role != models.MARBLE_ADMIN {
+			// MARBLE_ADMIN is a platform role and is never bound to an organization.
 			organizationId = orgId
 		}
 
-		if organizationId == nil && binding.Role != models.MARBLE_ADMIN {
+		if organizationId == nil && tenantId == nil && binding.Role != models.MARBLE_ADMIN {
 			return errors.Errorf("cannot bind an organization role to a principal without an organization: %w",
 				models.BadParameterError)
 		}
@@ -395,6 +401,7 @@ func (repo *MarbleDbRepository) replaceRoleBindings(
 				"principal_id",
 				"principal_authority",
 				"organization_id",
+				"tenant_id",
 				"role",
 				"custom_role_id",
 				"conditions",
@@ -405,6 +412,7 @@ func (repo *MarbleDbRepository) replaceRoleBindings(
 				principalId,
 				dbmodels.GrantAuthorityMarble,
 				organizationId,
+				tenantId,
 				binding.Role.String(),
 				binding.CustomRoleId,
 				squirrel.Expr("?::jsonb", conditions),

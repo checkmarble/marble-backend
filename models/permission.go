@@ -68,6 +68,7 @@ const (
 	TENANTS_UPDATE                    Permission = "TENANTS_UPDATE"
 	FEATURE_FLAGS_READ                Permission = "FEATURE_FLAGS_READ"
 	FEATURE_FLAGS_WRITE               Permission = "FEATURE_FLAGS_WRITE"
+	TENANT_OIDC_CONFIG_UPDATE         Permission = "TENANT_OIDC_CONFIG_UPDATE"
 )
 
 // ValidPermissions are the permissions that can be granted through custom
@@ -140,6 +141,7 @@ var PLATFORM_PERMISSIONS = []Permission{
 	TENANTS_MERGE,
 	TENANTS_LIST,
 	TENANTS_UPDATE,
+	TENANT_OIDC_CONFIG_UPDATE,
 }
 
 func (p Permission) IsPlatform() bool {

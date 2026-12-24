@@ -28,14 +28,25 @@ type EnforceSecurityApiKey interface {
 	CreateApiKey(organizationId uuid.UUID) error
 	GrantRoleBindings(bindings []models.RoleBinding) error
 	DeleteApiKey(apiKey models.ApiKey) error
+	CheckApiKeyTenant(tenantID uuid.UUID) error
+}
+
+type apiKeyGrantRepository interface {
+	RevokeApiKeyGrants(context.Context, repositories.Transaction, string) error
+}
+
+type apiKeyOrganizationRepository interface {
+	LockOrganizationTenant(context.Context, repositories.Transaction, uuid.UUID) (uuid.UUID, error)
 }
 
 type ApiKeyUseCase struct {
-	executorFactory     executor_factory.ExecutorFactory
-	transactionFactory  executor_factory.TransactionFactory
-	enforceSecurity     EnforceSecurityApiKey
-	apiKeyRepository    ApiKeyRepository
-	featureAccessReader OrganizationUsecaseFeatureAccessReader
+	executorFactory        executor_factory.ExecutorFactory
+	transactionFactory     executor_factory.TransactionFactory
+	enforceSecurity        EnforceSecurityApiKey
+	apiKeyRepository       ApiKeyRepository
+	grantRepository        apiKeyGrantRepository
+	organizationRepository apiKeyOrganizationRepository
+	featureAccessReader    OrganizationUsecaseFeatureAccessReader
 }
 
 func (usecase *ApiKeyUseCase) ListApiKeys(ctx context.Context, organizationId uuid.UUID) ([]models.ApiKey, error) {
@@ -88,8 +99,13 @@ func (usecase *ApiKeyUseCase) CreateApiKey(ctx context.Context, input models.Cre
 		if err := binding.Conditions.Validate(); err != nil {
 			return models.CreatedApiKey{}, err
 		}
-		if !binding.Role.IsCustom() && binding.Role != models.API_CLIENT {
-			return models.CreatedApiKey{}, errors.Wrap(models.BadParameterError, "only API_CLIENT is supported as a native API key role")
+		if !binding.Role.IsCustom() && binding.Role != models.API_CLIENT && binding.Role != models.OIDC_CONFIG_EDITOR {
+			return models.CreatedApiKey{}, errors.Wrap(models.BadParameterError,
+				"only API_CLIENT and OIDC_CONFIG_EDITOR are supported as native API key roles")
+		}
+		if binding.Role == models.OIDC_CONFIG_EDITOR && len(input.RoleBindings) != 1 {
+			return models.CreatedApiKey{}, errors.Wrap(models.BadParameterError,
+				"OIDC_CONFIG_EDITOR cannot be combined with other roles")
 		}
 		if binding.Role.IsCustom() {
 			if !binding.Role.IsValidCustom() {
@@ -128,6 +144,16 @@ func (usecase *ApiKeyUseCase) CreateApiKey(ctx context.Context, input models.Cre
 	}
 
 	err := usecase.transactionFactory.Transaction(ctx, func(tx repositories.Transaction) error {
+		if apiKey.RoleBindings[0].Role == models.OIDC_CONFIG_EDITOR {
+			tenantID, err := usecase.organizationRepository.LockOrganizationTenant(ctx, tx, input.OrganizationId)
+			if err != nil {
+				return err
+			}
+			if err := usecase.enforceSecurity.CheckApiKeyTenant(tenantID); err != nil {
+				return err
+			}
+			apiKey.RoleBindings[0].TenantId = tenantID
+		}
 		return usecase.apiKeyRepository.CreateApiKey(ctx, tx, apiKey)
 	})
 	if err != nil {
@@ -164,7 +190,12 @@ func (usecase *ApiKeyUseCase) DeleteApiKey(ctx context.Context, apiKeyId string)
 		return err
 	}
 
-	err = usecase.apiKeyRepository.SoftDeleteApiKey(ctx, exec, apiKey.Id)
+	err = usecase.transactionFactory.Transaction(ctx, func(tx repositories.Transaction) error {
+		if err := usecase.apiKeyRepository.SoftDeleteApiKey(ctx, tx, apiKey.Id); err != nil {
+			return err
+		}
+		return usecase.grantRepository.RevokeApiKeyGrants(ctx, tx, apiKey.Id)
+	})
 	if err != nil {
 		return err
 	}
