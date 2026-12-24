@@ -15,6 +15,7 @@ import (
 	"github.com/checkmarble/marble-backend/mocks"
 	"github.com/checkmarble/marble-backend/models"
 	"github.com/checkmarble/marble-backend/repositories"
+	"github.com/checkmarble/marble-backend/usecases/executor_factory"
 	"github.com/checkmarble/marble-backend/usecases/sargen/core"
 	"github.com/checkmarble/marble-backend/utils"
 )
@@ -68,6 +69,14 @@ type fakes struct {
 	CaseEntities *fakeCaseEntities
 	Selection    *fakeSelectionRepo
 	DataModel    *fakeDataModel
+
+	// Generation jobs, tasks, questions; the enqueuer and the AI access check
+	// (allowed by default: f.AI.Deny()); the usecase clock (starts at a fixed
+	// instant, f.Clock.Advance(d)).
+	Gen      *fakeGenRepo
+	Enqueuer *fakeEnqueuer
+	AI       *fakeAiAccess
+	Clock    *fakeClock
 }
 
 // newTestUsecase wires a Usecase on in-memory fakes. The case (fakes.CaseId,
@@ -99,6 +108,10 @@ func newTestUsecase(t *testing.T) (*Usecase, *fakes) {
 	f.Ingested.model = f.DataModel
 	f.CaseEntities = &fakeCaseEntities{CaseId: f.CaseId.String(), ingested: f.Ingested}
 	f.Selection = &fakeSelectionRepo{}
+	f.Clock = &fakeClock{t: time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)}
+	f.Gen = newFakeGenRepo(f.Clock.Now)
+	f.Enqueuer = &fakeEnqueuer{}
+	f.AI = &fakeAiAccess{allowed: true}
 	f.Ctx = context.WithValue(context.Background(), utils.ContextKeyCredentials,
 		models.Credentials{OrganizationId: f.OrgId})
 	uc := NewUsecase(Deps{
@@ -116,11 +129,19 @@ func newTestUsecase(t *testing.T) (*Usecase, *fakes) {
 		CaseEntityObjects:   f.CaseEntities,
 		IngestedReader:      f.Ingested,
 		DataModelReader:     f.DataModel,
+		Generation:          f.Gen,
+		Enqueuer:            f.Enqueuer,
+		AiAccess:            f.AI,
+		JobTimeout:          30 * time.Minute,
+		Now:                 f.Clock.Now,
 	})
 	return uc, f
 }
 
-type fakeExecFactory struct{}
+// fakeExecFactory embeds the interface: only NewExecutor is used.
+type fakeExecFactory struct {
+	executor_factory.ExecutorFactory
+}
 
 func (fakeExecFactory) NewExecutor() repositories.Executor { return &mocks.Executor{} }
 
@@ -130,8 +151,10 @@ var errFakeRetriable = errors.New("fake serialization failure")
 
 // fakeTxFactory runs fn on a placeholder transaction (the fakes ignore it; there
 // is no rollback). Like the real one, it retries fn once on a retriable error
-// and wraps the error it returns ("Error executing transaction").
+// and wraps the error it returns ("Error executing transaction"). It embeds
+// the interface: only Transaction is used.
 type fakeTxFactory struct {
+	executor_factory.TransactionFactory
 	// FailAfterCommit is returned once fn succeeded: the outcome of the commit
 	// is unknown to the caller (connection lost during COMMIT). The fakes keep
 	// what fn wrote, as if the commit had happened.
