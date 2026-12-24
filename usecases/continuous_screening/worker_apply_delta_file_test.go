@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net/http"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -11,6 +12,8 @@ import (
 	"github.com/checkmarble/marble-backend/mocks"
 	"github.com/checkmarble/marble-backend/models"
 	"github.com/checkmarble/marble-backend/repositories/httpmodels"
+	"github.com/checkmarble/marble-backend/repositories/screening"
+	"github.com/cockroachdb/errors"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
@@ -295,4 +298,13 @@ func TestBuildOpenSanctionQuery(t *testing.T) {
 	entityPayload, err := json.Marshal(record.Entity)
 	assert.NoError(t, err)
 	assert.JSONEq(t, string(originalPayload), string(entityPayload))
+}
+
+// isMissingScopeError must see through wrapping, since the search error is wrapped before it reaches the switch.
+func TestIsMissingScopeError(t *testing.T) {
+	scoped404 := &screening.HTTPError{StatusCode: http.StatusNotFound, Scope: "marble_org_abc"}
+	assert.True(t, isMissingScopeError(errors.Wrap(scoped404, "could not search")))
+
+	scoped503 := &screening.HTTPError{StatusCode: http.StatusServiceUnavailable, Scope: "marble_org_abc"}
+	assert.False(t, isMissingScopeError(errors.Wrap(scoped503, "could not search")))
 }

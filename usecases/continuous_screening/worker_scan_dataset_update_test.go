@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/h2non/gock"
 	"github.com/riverqueue/river"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/suite"
 )
@@ -258,6 +259,7 @@ func (suite *ScanDatasetUpdatesWorkerTestSuite) TestWork_NewDataset_OnlyProcesse
 	configs := []models.ContinuousScreeningConfig{
 		{Id: configId, OrgId: orgId, Enabled: true, Provider: models.ScreeningProviderOpenSanctions},
 	}
+	catalog = withOrgIndexes(catalog, orgId)
 
 	blobKey := fmt.Sprintf("%s/%s/%s.ndjson", ProviderUpdatesFolderName, datasetName, latestDeltaVersion)
 	expectedDatasetUpdate := models.ContinuousScreeningDatasetUpdate{
@@ -499,6 +501,13 @@ func (suite *ScanDatasetUpdatesWorkerTestSuite) runHappyPathProcessDatasetUpdate
 		{Id: matchingConfigId, OrgId: matchingOrgId, Enabled: true, Provider: tc.provider},
 		{Id: otherProviderConfigId, OrgId: otherProviderOrgId, Enabled: true, Provider: tc.otherProvider},
 	}
+	// Organization indexes live in the OpenSanctions catalog whatever the config's provider:
+	// for the LexisNexis case, the index is only present in the other (OpenSanctions) catalog.
+	if tc.provider == models.ScreeningProviderOpenSanctions {
+		catalog = withOrgIndexes(catalog, matchingOrgId)
+	} else {
+		emptyCatalog = withOrgIndexes(emptyCatalog, matchingOrgId)
+	}
 
 	expectedDatasetUpdates := make([]models.ContinuousScreeningDatasetUpdate, len(versionsToProcess))
 	expectedUpdateJobs := make([]models.ContinuousScreeningUpdateJob, len(versionsToProcess))
@@ -657,7 +666,10 @@ func (suite *ScanDatasetUpdatesWorkerTestSuite) TestWork_OrgMissingFeature_Skips
 	configs := []models.ContinuousScreeningConfig{
 		{Id: config1Id, OrgId: org1Id, Enabled: true, Provider: models.ScreeningProviderOpenSanctions},
 		{Id: config2Id, OrgId: org2Id, Enabled: true, Provider: models.ScreeningProviderOpenSanctions},
+		// This org has no index: it is skipped before any feature check, so no mock is set for it.
+		{Id: pure_utils.NewId(), OrgId: pure_utils.NewId(), Enabled: true, Provider: models.ScreeningProviderOpenSanctions},
 	}
+	catalog = withOrgIndexes(catalog, org1Id, org2Id)
 
 	// Expected dataset update
 	blobKey := fmt.Sprintf("%s/%s/%s.ndjson", ProviderUpdatesFolderName, datasetName, newVersion)
@@ -763,6 +775,50 @@ func (suite *ScanDatasetUpdatesWorkerTestSuite) TestWork_OrgMissingFeature_Skips
 	suite.AssertExpectations()
 	creds, _ := utils.CredentialsFromCtx(suite.ctx)
 	suite.Equal(uuid.Nil, creds.OrganizationId)
+}
+
+// withOrgIndexes returns a copy of the catalog where the given organizations have a loaded index.
+func withOrgIndexes(catalog models.OpenSanctionsRawCatalog, orgIds ...uuid.UUID) models.OpenSanctionsRawCatalog {
+	datasets := make(map[string]models.OpenSanctionsRawDataset, len(catalog.Datasets)+len(orgIds))
+	for name, dataset := range catalog.Datasets {
+		datasets[name] = dataset
+	}
+	indexVersion := "20260101000000-001"
+	for _, orgId := range orgIds {
+		name := orgCustomDatasetName(orgId)
+		datasets[name] = models.OpenSanctionsRawDataset{
+			Name:         name,
+			Version:      indexVersion,
+			IndexVersion: &indexVersion,
+			Tags:         []string{MarbleContinuousScreeningTag},
+		}
+	}
+	catalog.Datasets = datasets
+	return catalog
+}
+
+func TestOrgsWithoutScreeningIndex(t *testing.T) {
+	indexedOrgId := pure_utils.NewId()
+	absentOrgId := pure_utils.NewId()
+	notIndexedOrgId := pure_utils.NewId()
+
+	catalog := withOrgIndexes(models.OpenSanctionsRawCatalog{
+		Datasets: map[string]models.OpenSanctionsRawDataset{
+			// Listed in the catalog but not indexed yet.
+			orgCustomDatasetName(notIndexedOrgId): {Name: orgCustomDatasetName(notIndexedOrgId)},
+		},
+	}, indexedOrgId)
+
+	configs := []models.ContinuousScreeningConfig{
+		{OrgId: indexedOrgId, Provider: models.ScreeningProviderOpenSanctions},
+		{OrgId: absentOrgId, Provider: models.ScreeningProviderOpenSanctions},
+		{OrgId: absentOrgId, Provider: models.ScreeningProviderLexisNexis},
+		{OrgId: notIndexedOrgId, Provider: models.ScreeningProviderLexisNexis},
+	}
+
+	got := orgsWithoutScreeningIndex(context.Background(), catalog, configs)
+
+	assert.Equal(t, map[uuid.UUID]struct{}{absentOrgId: {}, notIndexedOrgId: {}}, got)
 }
 
 // mockBlobWriter implements io.WriteCloser for testing

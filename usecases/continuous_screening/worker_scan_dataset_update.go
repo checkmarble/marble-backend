@@ -150,11 +150,22 @@ func (w *ScanDatasetUpdatesWorker) Work(
 		return nil
 	}
 
+	// Organization indexes always live in the OpenSanctions (Motiva) provider: the delta jobs search them with
+	// ScreeningProviderOpenSanctions whatever the config's provider.
+	openSanctionsCatalog, err := w.screeningProvider.GetRawCatalog(ctx, models.ScreeningProviderOpenSanctions)
+	if err != nil {
+		return err
+	}
+	orgsWithoutIndex := orgsWithoutScreeningIndex(ctx, openSanctionsCatalog, activeConfigs)
+
 	for _, provider := range models.ValidScreeningProviders {
 		// Get datasets from screening provider and get only outdated datasets
-		catalogs, err := w.screeningProvider.GetRawCatalog(ctx, provider)
-		if err != nil {
-			return err
+		catalogs := openSanctionsCatalog
+		if provider != models.ScreeningProviderOpenSanctions {
+			catalogs, err = w.screeningProvider.GetRawCatalog(ctx, provider)
+			if err != nil {
+				return err
+			}
 		}
 		loadedDatasets := getLoadedDataset(ctx, catalogs, provider)
 		logger.DebugContext(ctx, "loaded dataset result", "provider", provider, "datasets", loadedDatasets)
@@ -197,6 +208,9 @@ func (w *ScanDatasetUpdatesWorker) Work(
 				}
 				for _, config := range activeConfigs {
 					if config.Provider != provider {
+						continue
+					}
+					if _, noIndex := orgsWithoutIndex[config.OrgId]; noIndex {
 						continue
 					}
 					ctx := utils.WithOrganizationInContext(ctx, config.OrgId)
@@ -309,6 +323,34 @@ func (w *ScanDatasetUpdatesWorker) getOutdatedDatasets(
 	}
 
 	return datasetsWithVersionRange, nil
+}
+
+// orgsWithoutScreeningIndex returns the organizations of the configs whose index is not loaded in the
+// screening provider yet: their dataset is missing from the catalog or has no index version. Searching
+// such an index would fail with a 404 for every record of a delta file. This is expected for an
+// organization with nothing to index yet, so it is only logged.
+func orgsWithoutScreeningIndex(
+	ctx context.Context,
+	catalog models.OpenSanctionsRawCatalog,
+	configs []models.ContinuousScreeningConfig,
+) map[uuid.UUID]struct{} {
+	logger := utils.LoggerFromContext(ctx)
+	orgsWithoutIndex := make(map[uuid.UUID]struct{})
+
+	for _, config := range configs {
+		datasetName := orgCustomDatasetName(config.OrgId)
+		if dataset, found := catalog.Datasets[datasetName]; found && dataset.IndexVersion != nil {
+			continue
+		}
+		if _, seen := orgsWithoutIndex[config.OrgId]; seen {
+			continue
+		}
+		orgsWithoutIndex[config.OrgId] = struct{}{}
+		logger.DebugContext(ctx, "Organization has no index in the screening provider yet, skipping its dataset update jobs",
+			"org_id", config.OrgId, "dataset", datasetName)
+	}
+
+	return orgsWithoutIndex
 }
 
 // Helper to get detailed datasets info from catalog

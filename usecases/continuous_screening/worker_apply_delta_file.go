@@ -403,16 +403,18 @@ func (w *ApplyDeltaFileWorker) Work(ctx context.Context, job *river.Job[models.C
 			retry.Delay(100*time.Millisecond),
 			retry.DelayType(retry.BackOffDelay),
 			retry.Context(iterCtx),
+			noRetryOnMissingScope,
 		)
 		if err != nil {
 			switch {
-			// Handle missing scope error.
+			// Handle missing scope error (404 on the organization's /match/{scope} call).
 			// This can happen when the organization's index does not exist, either because its first indexing did not
-			// happen yet, or there are no entities to index.
+			// happen yet, or there are no entities to index. The scan job already skips organizations without an index
+			// in the Motiva catalog, so this is a fallback for an index that disappeared in between.
 			// We immediately mark the job as skipped and kill it, to prevent hundreds of requests to be sent that have
-			// no chance if succeeding.
+			// no chance of succeeding. The error carries Motiva's own reason.
 			case isMissingScopeError(err):
-				iterLogger.WarnContext(iterCtx, "organization index did not exist, motiva returned a missing scope error, skipping",
+				iterLogger.WarnContext(iterCtx, "organization index not found in screening provider, skipping update job",
 					"error", err.Error())
 
 				err = w.repository.UpdateContinuousScreeningUpdateJob(
@@ -686,6 +688,10 @@ func isTransientScreeningError(err error) bool {
 	}
 	return false
 }
+
+// noRetryOnMissingScope stops retrying a search whose index does not exist: it will not appear within the
+// retry window, so retrying only sends more requests bound to fail.
+var noRetryOnMissingScope = retry.RetryIf(func(err error) bool { return !isMissingScopeError(err) })
 
 // isMissingScopeError returns true when motiva returns a specific error on an request targetting
 // an unknown scope. This can happen for continuous screening when the current organization has
