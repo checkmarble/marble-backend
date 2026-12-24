@@ -71,9 +71,9 @@ prompts
 # Air (go live rebuild)
 /.air-build
 
-# LLM agents skills
+# LLM agents skills installed from skills-lock.json. The project's own skills are committed.
 .agents/skills/
-.claude/skills/
+.claude/skills/golang-*
 
 node_modules
 
