@@ -14,10 +14,12 @@ type EnforceSecurityInboxes struct {
 }
 
 func (e EnforceSecurityInboxes) ReadInbox(i models.Inbox) error {
-	// org admins can read all inboxes
-	err := e.Permission(models.INBOX_EDITOR)
-	if err == nil {
-		return errors.Join(err, e.ReadOrganization(i.OrganizationId))
+	if err := e.ReadOrganization(i.OrganizationId); err != nil {
+		return err
+	}
+
+	if err := e.Permission(models.INBOX_EDITOR); err == nil {
+		return nil
 	}
 
 	// any other user can read an inbox if he is a member of the inbox
@@ -54,10 +56,12 @@ func (e EnforceSecurityInboxes) UpdateInbox(inbox models.Inbox) error {
 }
 
 func (e EnforceSecurityInboxes) ReadInboxUser(inboxUser models.InboxUser, actorInboxUsers []models.InboxUser) error {
-	// org admins can read all inbox users
-	err := e.Permission(models.INBOX_EDITOR)
-	if err == nil {
-		return errors.Join(err, e.ReadOrganization(inboxUser.OrganizationId))
+	if err := e.ReadOrganization(inboxUser.OrganizationId); err != nil {
+		return err
+	}
+
+	if err := e.Permission(models.INBOX_EDITOR); err == nil {
+		return nil
 	}
 
 	// any other user can read an inbox user if he is a member of the inbox
@@ -98,10 +102,12 @@ func (e EnforceSecurityInboxes) CreateInboxUser(
 }
 
 func (e EnforceSecurityInboxes) UpdateInboxUser(inboxUser models.InboxUser, actorInboxUsers []models.InboxUser) error {
-	// org admins can update all inbox users
-	err := e.Permission(models.INBOX_EDITOR)
-	if err == nil {
-		return errors.Join(err, e.ReadOrganization(inboxUser.OrganizationId))
+	if err := e.ReadOrganization(inboxUser.OrganizationId); err != nil {
+		return err
+	}
+
+	if err := e.Permission(models.INBOX_EDITOR); err == nil {
+		return nil
 	}
 
 	// any other user can update an inbox user if he is an admin of the inbox
