@@ -17,6 +17,7 @@ import (
 type webhooksRepository interface {
 	CreateWebhook(ctx context.Context, exec repositories.Executor, webhook models.NewWebhook) error
 	GetWebhook(ctx context.Context, exec repositories.Executor, id uuid.UUID) (models.NewWebhook, error)
+	GetWebhookIncludingDeleted(ctx context.Context, exec repositories.Executor, id uuid.UUID) (models.NewWebhook, error)
 	ListWebhooks(ctx context.Context, exec repositories.Executor, orgId uuid.UUID) ([]models.NewWebhook, error)
 	UpdateWebhook(ctx context.Context, exec repositories.Executor, id uuid.UUID, update models.NewWebhookUpdate) error
 	DeleteWebhook(ctx context.Context, exec repositories.Executor, id uuid.UUID) error
@@ -27,12 +28,16 @@ type webhooksRepository interface {
 	RevokeWebhookSecret(ctx context.Context, exec repositories.Executor, secretId uuid.UUID) error
 	ExpireWebhookSecrets(ctx context.Context, exec repositories.Executor, webhookId uuid.UUID, expiresAt time.Time) error
 	CountPermanentWebhookSecrets(ctx context.Context, exec repositories.Executor, webhookId uuid.UUID) (int, error)
+	ListWebhookDeliveries(ctx context.Context, exec repositories.Executor, orgId uuid.UUID,
+		filters models.WebhookDeliveryFilters, offsetId *uuid.UUID, limit int) ([]models.WebhookDelivery, error)
+	GetWebhookDeliveryWithEvent(ctx context.Context, exec repositories.Executor, id uuid.UUID) (models.WebhookDeliveryDetail, error)
 }
 
 type enforceSecurityWebhook interface {
 	CanCreateWebhook(ctx context.Context, organizationId uuid.UUID) error
 	CanReadWebhook(ctx context.Context, webhook models.Webhook) error
 	CanModifyWebhook(ctx context.Context, webhook models.Webhook) error
+	CanReadWebhookDeliveries(ctx context.Context, organizationId uuid.UUID) error
 }
 
 type webhookEndpointValidator interface {
@@ -436,4 +441,109 @@ func (usecase WebhooksUsecase) RevokeWebhookSecret(
 	}
 
 	return nil
+}
+
+const (
+	defaultDeliveriesLimit  = 50
+	maxDeliveriesLimit      = 100
+	defaultDeliveriesWindow = 7 * 24 * time.Hour
+	maxDeliveriesWindow     = 30 * 24 * time.Hour
+	// A client asking for the last 30 days computes "from" before the server picks the default "to": the range
+	// then exceeds 30 days by the request latency and any clock skew, which must not be rejected.
+	deliveriesWindowTolerance = time.Minute
+)
+
+// ListDeliveries returns a page of the organization's webhook deliveries, newest first.
+func (usecase WebhooksUsecase) ListDeliveries(
+	ctx context.Context,
+	organizationId uuid.UUID,
+	filters models.WebhookDeliveryFilters,
+	offsetId *uuid.UUID,
+	limit int,
+) (models.Paginated[models.WebhookDelivery], error) {
+	if err := usecase.enforceSecurity.CanReadWebhookDeliveries(ctx, organizationId); err != nil {
+		return models.Paginated[models.WebhookDelivery]{}, err
+	}
+
+	if filters.To.IsZero() {
+		filters.To = time.Now()
+	}
+	if filters.From.IsZero() {
+		filters.From = filters.To.Add(-defaultDeliveriesWindow)
+	}
+	if !filters.From.Before(filters.To) {
+		return models.Paginated[models.WebhookDelivery]{},
+			errors.Wrap(models.BadParameterError, "\"from\" must be before \"to\"")
+	}
+	if filters.To.Sub(filters.From) > maxDeliveriesWindow+deliveriesWindowTolerance {
+		return models.Paginated[models.WebhookDelivery]{},
+			errors.Wrap(models.BadParameterError, "the date range must not exceed 30 days")
+	}
+
+	switch {
+	case limit < 0:
+		return models.Paginated[models.WebhookDelivery]{},
+			errors.Wrap(models.BadParameterError, "limit must not be negative")
+	case limit == 0:
+		limit = defaultDeliveriesLimit
+	case limit > maxDeliveriesLimit:
+		return models.Paginated[models.WebhookDelivery]{},
+			errors.Wrapf(models.BadParameterError, "limit must not exceed %d", maxDeliveriesLimit)
+	}
+
+	exec := usecase.executorFactory.NewExecutor()
+
+	// A deleted endpoint keeps its deliveries in the log, so filtering on it must keep working.
+	if filters.WebhookId != nil {
+		webhook, err := usecase.webhookRepository.GetWebhookIncludingDeleted(ctx, exec, *filters.WebhookId)
+		if err != nil {
+			if errors.Is(err, models.NotFoundError) {
+				return models.Paginated[models.WebhookDelivery]{},
+					errors.Wrap(models.NotFoundError, "webhook not found")
+			}
+			return models.Paginated[models.WebhookDelivery]{}, errors.Wrap(err, "error getting webhook")
+		}
+		if webhook.OrganizationId != organizationId {
+			return models.Paginated[models.WebhookDelivery]{}, models.ForbiddenError
+		}
+	}
+
+	// Fetch one extra row to know whether there is a next page.
+	deliveries, err := usecase.webhookRepository.ListWebhookDeliveries(ctx, exec, organizationId, filters, offsetId, limit+1)
+	if err != nil {
+		return models.Paginated[models.WebhookDelivery]{}, errors.Wrap(err, "error listing webhook deliveries")
+	}
+
+	hasNextPage := len(deliveries) > limit
+	if hasNextPage {
+		deliveries = deliveries[:limit]
+	}
+	return models.Paginated[models.WebhookDelivery]{Items: deliveries, HasNextPage: hasNextPage}, nil
+}
+
+// GetDelivery returns a delivery with the payload of its event.
+func (usecase WebhooksUsecase) GetDelivery(
+	ctx context.Context,
+	organizationId uuid.UUID,
+	id uuid.UUID,
+) (models.WebhookDeliveryDetail, error) {
+	if err := usecase.enforceSecurity.CanReadWebhookDeliveries(ctx, organizationId); err != nil {
+		return models.WebhookDeliveryDetail{}, err
+	}
+
+	exec := usecase.executorFactory.NewExecutor()
+	detail, err := usecase.webhookRepository.GetWebhookDeliveryWithEvent(ctx, exec, id)
+	if err != nil {
+		return models.WebhookDeliveryDetail{}, errors.Wrap(err, "error getting webhook delivery")
+	}
+
+	// Deliveries created before the log columns existed have no organization and are not exposed.
+	if detail.Delivery.OrganizationId == nil {
+		return models.WebhookDeliveryDetail{}, errors.Wrap(models.NotFoundError, "webhook delivery not found")
+	}
+	if *detail.Delivery.OrganizationId != organizationId {
+		return models.WebhookDeliveryDetail{}, models.ForbiddenError
+	}
+
+	return detail, nil
 }
