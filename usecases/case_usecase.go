@@ -811,10 +811,6 @@ func (usecase *CaseUseCase) UpdateCase(
 			return models.Case{}, err
 		}
 
-		if isIdenticalCaseUpdate(updateCaseAttributes, c) {
-			return usecase.getCaseWithDetails(ctx, tx, updateCaseAttributes.Id)
-		}
-
 		availableInboxIds, err := usecase.getAvailableInboxIds(
 			ctx,
 			tx,
@@ -823,6 +819,14 @@ func (usecase *CaseUseCase) UpdateCase(
 		if err != nil {
 			return models.Case{}, err
 		}
+		if err := usecase.enforceSecurity.ReadOrUpdateCase(c.GetMetadata(), availableInboxIds); err != nil {
+			return models.Case{}, err
+		}
+
+		if isIdenticalCaseUpdate(updateCaseAttributes, c) {
+			return usecase.getCaseWithDetails(ctx, tx, updateCaseAttributes.Id)
+		}
+
 		if updateCaseAttributes.InboxId != nil {
 			// access check on the case's new requested inbox
 			if _, err := usecase.inboxReader.GetInboxById(ctx, tx,
@@ -831,9 +835,6 @@ func (usecase *CaseUseCase) UpdateCase(
 					fmt.Sprintf("User does not have access the new inbox %s", updateCaseAttributes.InboxId)),
 					"assigned user does not have access to the target inbox")
 			}
-		}
-		if err := usecase.enforceSecurity.ReadOrUpdateCase(c.GetMetadata(), availableInboxIds); err != nil {
-			return models.Case{}, err
 		}
 
 		if c.Status == models.CasePending && (updateCaseAttributes.Status == "" ||
@@ -1008,12 +1009,17 @@ func (usecase *CaseUseCase) TrackCaseClosure(ctx context.Context, closure models
 }
 
 func (usecase *CaseUseCase) Snooze(ctx context.Context, req models.CaseSnoozeRequest) error {
-	c, err := usecase.repository.GetCaseById(ctx, usecase.executorFactory.NewExecutor(), req.CaseId)
+	exec := usecase.executorFactory.NewExecutor()
+	c, err := usecase.repository.GetCaseById(ctx, exec, req.CaseId)
 	if err != nil {
 		return err
 	}
 
-	if err := usecase.enforceSecurity.ReadOrUpdateCase(c.GetMetadata(), []uuid.UUID{c.InboxId}); err != nil {
+	availableInboxIds, err := usecase.getAvailableInboxIds(ctx, exec, c.OrganizationId)
+	if err != nil {
+		return err
+	}
+	if err := usecase.enforceSecurity.ReadOrUpdateCase(c.GetMetadata(), availableInboxIds); err != nil {
 		return err
 	}
 
@@ -1054,8 +1060,17 @@ func (usecase *CaseUseCase) Snooze(ctx context.Context, req models.CaseSnoozeReq
 }
 
 func (usecase *CaseUseCase) Unsnooze(ctx context.Context, req models.CaseSnoozeRequest) error {
-	c, err := usecase.repository.GetCaseById(ctx, usecase.executorFactory.NewExecutor(), req.CaseId)
+	exec := usecase.executorFactory.NewExecutor()
+	c, err := usecase.repository.GetCaseById(ctx, exec, req.CaseId)
 	if err != nil {
+		return err
+	}
+
+	availableInboxIds, err := usecase.getAvailableInboxIds(ctx, exec, c.OrganizationId)
+	if err != nil {
+		return err
+	}
+	if err := usecase.enforceSecurity.ReadOrUpdateCase(c.GetMetadata(), availableInboxIds); err != nil {
 		return err
 	}
 
@@ -1064,10 +1079,6 @@ func (usecase *CaseUseCase) Unsnooze(ctx context.Context, req models.CaseSnoozeR
 	}
 
 	return usecase.transactionFactory.Transaction(ctx, func(tx repositories.Transaction) error {
-		if err := usecase.enforceSecurity.ReadOrUpdateCase(c.GetMetadata(), []uuid.UUID{c.InboxId}); err != nil {
-			return err
-		}
-
 		// Case side effects should be called before unsnoozing, since it removes the boost.
 		if err := usecase.PerformCaseActionSideEffects(ctx, tx, c); err != nil {
 			return err
