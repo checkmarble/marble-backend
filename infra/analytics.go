@@ -91,7 +91,7 @@ func (cfg *AnalyticsConfig) buildS3ConnectionString(u *url.URL) error {
 			fmt.Sprintf("secret '%s'", os.Getenv("AWS_SECRET_ACCESS_KEY")),
 		}...)
 	} else {
-		args = append(args, []string{"provider credential_chain", "chain 'env;config'"}...)
+		args = append(args, []string{"provider credential_chain", "refresh 'auto'"}...)
 	}
 
 	if v := u.Query().Get("endpoint"); v != "" {
