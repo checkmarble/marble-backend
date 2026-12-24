@@ -140,7 +140,7 @@ func (uc *Usecase) ChooseQuestionOption(ctx context.Context, questionId uuid.UUI
 					return err
 				}
 				// The other open questions on the paths just written are answered too.
-				return uc.resolveAnsweredQuestions(ctx, tx, q.DeclarationId, e.Doc, written)
+				return uc.resolveAnsweredQuestions(ctx, tx, q.DeclarationId, e.Format.Spec(), e.Doc, written)
 			}
 			spec := e.Format.Spec()
 			// The analyst's click is the proof: the fill takes the analyst
@@ -202,6 +202,82 @@ func (uc *Usecase) ChooseQuestionOption(ctx context.Context, questionId uuid.UUI
 		return uc.declineQuestion(ctx, q, version)
 	}
 	return st, err
+}
+
+// AnswerQuestion answers an open question with a free value, for the questions
+// that have no option (or none that fits). The value is written exactly like a
+// manual edit (origin manual, same validation: a refused value is an
+// sar_invalid_field with its issues), and not marked reviewed: answering is not
+// reviewing. path must be one of the question's
+// paths; it may be empty when the question has a single path. The target must
+// be a plain field the analyst may edit: not a list item or a group, not a
+// setting, not a computed field, not an analyst text. The question is closed
+// (resolved), and so are the other open questions whose paths are now all
+// filled. Checks: question open, declaration version
+// (models.ErrSarVersionConflict), no active job. Blocking questions and review
+// findings can be answered. Returns the new declaration state.
+func (uc *Usecase) AnswerQuestion(ctx context.Context, questionId uuid.UUID, version int, value string, path core.Path) (core.DeclarationState, error) {
+	exec := uc.executorFactory.NewExecutor()
+	row, err := uc.generation.GetSarQuestion(ctx, exec, questionId)
+	if err != nil {
+		return core.DeclarationState{}, err
+	}
+	if _, err := uc.loadDeclaration(ctx, exec, row.DeclarationId); err != nil {
+		return core.DeclarationState{}, err
+	}
+	q, err := questionFromModel(row)
+	if err != nil {
+		return core.DeclarationState{}, err
+	}
+	if q.Status != models.SarQuestionStatusOpen {
+		return core.DeclarationState{}, models.NewSarError(models.ConflictError, models.SarCodeQuestionClosed, "this question is already closed")
+	}
+	target, err := answerTarget(q, path)
+	if err != nil {
+		return core.DeclarationState{}, err
+	}
+	return uc.editDeclaration(ctx, q.DeclarationId, version,
+		func(e *declarationEdit) error {
+			e.AfterSave = func(tx repositories.Transaction) error {
+				if err := uc.resolveOpenQuestion(ctx, tx, questionId); err != nil {
+					return err
+				}
+				return uc.resolveAnsweredQuestions(ctx, tx, q.DeclarationId, e.Format.Spec(), e.Doc, []core.Path{target})
+			}
+			n := e.Format.Spec().NodeAt(target.Template())
+			if n == nil || n.Kind != core.NodeField || n.IsRepeatable() {
+				return models.NewSarError(models.BadParameterError, models.SarCodeInvalidRequest,
+					"this question targets an element, not a field: choose one of its options, edit the element or dismiss the question")
+			}
+			if !core.FieldAnswerable(e.Format, target) {
+				return models.NewSarError(models.BadParameterError, models.SarCodeInvalidRequest,
+					"this field is a setting, a computed field or an analysis text: it is not filled by answering a question")
+			}
+			_, err := uc.applyManualFills(ctx, e.Format, e.Doc, []core.Fill{{Path: target, Value: value}})
+			return err
+		})
+}
+
+// answerTarget picks the field a free answer writes: path when given (it must
+// be one of the question's paths), the only path of the question otherwise.
+func answerTarget(q core.Question, path core.Path) (core.Path, error) {
+	if path == "" {
+		switch len(q.Paths) {
+		case 1:
+			return q.Paths[0], nil
+		case 0:
+			return "", models.NewSarError(models.BadParameterError, models.SarCodeInvalidRequest,
+				"this question targets no field: it cannot take a free answer")
+		default:
+			return "", models.NewSarError(models.BadParameterError, models.SarCodeInvalidRequest,
+				"this question covers several fields: specify the one to answer")
+		}
+	}
+	if !slices.Contains(q.Paths, path) {
+		return "", models.NewSarError(models.BadParameterError, models.SarCodeInvalidRequest,
+			"this field is not one of the question's fields")
+	}
+	return path, nil
 }
 
 // errOptionAlreadyApplied tells that the chosen option would add an item the
@@ -312,10 +388,13 @@ func (uc *Usecase) declineQuestion(ctx context.Context, q core.Question, version
 }
 
 // resolveAnsweredQuestions closes (resolved) the open questions of the
-// declaration whose paths all have a non-empty value in doc, among those
-// touching one of the paths just filled (origin does not matter).
+// declaration (questions and review findings of any severity) whose paths all
+// have a non-empty value in doc, among those touching one of the paths just
+// filled (origin does not matter). Only the field paths of a finding count
+// (an instance of a repeated field included): a group, an item or a list has
+// no value of its own. A finding without field path is never closed here.
 func (uc *Usecase) resolveAnsweredQuestions(ctx context.Context, tx repositories.Transaction,
-	declarationId uuid.UUID, doc *core.Document, filled []core.Path,
+	declarationId uuid.UUID, spec *core.Spec, doc *core.Document, filled []core.Path,
 ) error {
 	open, err := uc.generation.ListSarQuestions(ctx, tx, declarationId, models.SarQuestionStatusOpen)
 	if err != nil {
@@ -323,11 +402,19 @@ func (uc *Usecase) resolveAnsweredQuestions(ctx context.Context, tx repositories
 	}
 	var ids []uuid.UUID
 	for _, q := range open {
-		if q.Kind != models.SarQuestionKindQuestion || len(q.Paths) == 0 {
+		finding := q.Kind == models.SarQuestionKindReviewFinding
+		if (q.Kind != models.SarQuestionKindQuestion && !finding) || len(q.Paths) == 0 {
 			continue
 		}
-		touched, all := false, true
+		touched, all, fields := false, true, 0
 		for _, p := range q.Paths {
+			if finding {
+				// A finding is answered by its fields: a group, an item or a list cannot be filled.
+				if n := spec.NodeAt(core.Path(p).Template()); n == nil || n.Kind != core.NodeField {
+					continue
+				}
+			}
+			fields++
 			if v, ok := doc.Values[core.Path(p)]; !ok || v.Value == "" {
 				all = false
 			}
@@ -335,7 +422,7 @@ func (uc *Usecase) resolveAnsweredQuestions(ctx context.Context, tx repositories
 				touched = true
 			}
 		}
-		if touched && all {
+		if fields > 0 && touched && all {
 			ids = append(ids, q.Id)
 		}
 	}

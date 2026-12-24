@@ -53,13 +53,15 @@ func (f *format) Status() core.VersionStatus               { return f.status }
 func (f *format) Spec() *core.Spec                         { return f.spec }
 func (f *format) Validate(doc *core.Document) []core.Issue { return Validate(f.spec, doc) }
 
-// Plan, ApplyStructured, Compute and Tools are filled in by later tasks.
+// Plan, ApplyStructured, Compute, Tools and InstructionsPromptPath are filled
+// in by later tasks.
 func (f *format) Plan(core.PlanState) []core.TaskSpec { return nil }
 func (f *format) ApplyStructured(core.TaskKind, *core.Document, json.RawMessage) error {
 	return nil
 }
 func (f *format) Compute(*core.Document) core.ComputeResult   { return core.ComputeResult{} }
 func (f *format) Tools(core.ToolContext) map[string]core.Tool { return nil }
+func (f *format) InstructionsPromptPath() string              { return "" }
 
 // RequiredSettings lists the organization settings needed to generate a
 // declaration: the declarant contact is optional in the XSD but always needed
