@@ -1066,3 +1066,87 @@ func (suite *OrgConfigTestSuite) TestUpdateContinuousScreeningConfig_AddInvalidT
 	suite.Contains(err.Error(), "table is not configured for the use case")
 	suite.AssertExpectations()
 }
+
+func (suite *OrgConfigTestSuite) TestUpdateContinuousScreeningConfig_OnlyFilters() {
+	input := models.UpdateContinuousScreeningConfig{
+		Filters: &models.ScreeningConfigFilters{
+			Sanctions: &models.ScreeningConfigFilter{Enabled: true, Datasets: []string{"ds_1", "ds_2"}},
+		},
+	}
+
+	tests := []struct {
+		name             string
+		currentDatasets  []string
+		currentFilters   models.ScreeningConfigFilters
+		createNewVersion bool
+	}{
+		{
+			name: "different filters",
+			currentFilters: models.ScreeningConfigFilters{
+				Sanctions: &models.ScreeningConfigFilter{Enabled: true, Datasets: []string{"ds_1", "ds_2"}},
+				Peps:      &models.ScreeningConfigFilter{Enabled: true, Datasets: []string{"ds_3"}},
+			},
+			createNewVersion: true,
+		},
+		{
+			name: "same filters in another order",
+			currentFilters: models.ScreeningConfigFilters{
+				Sanctions: &models.ScreeningConfigFilter{Enabled: true, Datasets: []string{"ds_2", "ds_1"}},
+			},
+		},
+		{
+			name:            "same filters on a legacy config with only datasets",
+			currentDatasets: []string{"ds_1", "ds_2"},
+		},
+	}
+
+	for _, tt := range tests {
+		suite.Run(tt.name, func() {
+			suite.SetupTest()
+
+			existingConfig := models.ContinuousScreeningConfig{
+				Id:       suite.configId,
+				StableId: suite.stableId,
+				OrgId:    suite.orgId,
+				Provider: models.ScreeningProviderOpenSanctions,
+				Datasets: tt.currentDatasets,
+				Filters:  tt.currentFilters,
+			}
+			newConfig := models.ContinuousScreeningConfig{Id: pure_utils.NewId()}
+
+			suite.enforceSecurity.On("OrgId").Return(suite.orgId)
+			suite.featureAccessReader.On("GetOrganizationFeatureAccess", mock.Anything,
+				suite.orgId, (*models.UserId)(nil)).Return(models.OrganizationFeatureAccess{
+				ContinuousScreening: models.Allowed,
+			}, nil)
+			suite.repository.On("GetContinuousScreeningConfigByStableId", mock.Anything, mock.Anything,
+				suite.stableId).Return(existingConfig, nil)
+			suite.enforceSecurity.On("WriteContinuousScreeningConfig", suite.orgId).Return(nil)
+			suite.screeningProvider.On("GetCatalog", mock.Anything, mock.Anything).Return(models.OpenSanctionsCatalog{
+				Sections: []models.OpenSanctionsCatalogSection{{
+					Datasets: []models.OpenSanctionsCatalogDataset{
+						{Name: "ds_1", Tags: []string{"sanction"}},
+						{Name: "ds_2", Tags: []string{"sanction"}},
+					},
+				}},
+			}, nil).Maybe()
+			suite.repository.On("GetDataModel", mock.Anything, mock.Anything, suite.orgId, false, false).
+				Return(models.DataModel{}, nil).Maybe()
+			suite.repository.On("UpdateContinuousScreeningConfig", mock.Anything, mock.Anything, suite.configId,
+				models.UpdateContinuousScreeningConfig{Enabled: utils.Ptr(false)}).Return(existingConfig, nil).Maybe()
+			suite.repository.On("CreateContinuousScreeningConfig", mock.Anything, mock.Anything,
+				mock.MatchedBy(func(created models.CreateContinuousScreeningConfig) bool {
+					return suite.Equal(*input.Filters, created.Filters)
+				})).Return(newConfig, nil).Maybe()
+
+			result, err := suite.makeUsecase().UpdateContinuousScreeningConfig(suite.ctx, suite.stableId, input)
+
+			suite.NoError(err)
+			if tt.createNewVersion {
+				suite.Equal(newConfig.Id, result.Id)
+			} else {
+				suite.Equal(suite.configId, result.Id)
+			}
+		})
+	}
+}
