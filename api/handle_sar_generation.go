@@ -2,6 +2,7 @@ package api
 
 import (
 	"io"
+	"mime"
 	"net/http"
 	"strconv"
 	"strings"
@@ -43,7 +44,20 @@ func sarUuidParam(c *gin.Context, name string) (uuid.UUID, bool) {
 
 // sarBindJSON binds the body; any failure is a 400.
 func sarBindJSON(c *gin.Context, into any) bool {
+	return sarBindResult(c, c.ShouldBindJSON(into))
+}
+
+// sarBindOptionalJSON is sarBindJSON for an optional body: an empty body,
+// whatever its framing (no Content-Length, chunked), leaves into as it is.
+func sarBindOptionalJSON(c *gin.Context, into any) bool {
 	err := c.ShouldBindJSON(into)
+	if errors.Is(err, io.EOF) {
+		return true
+	}
+	return sarBindResult(c, err)
+}
+
+func sarBindResult(c *gin.Context, err error) bool {
 	if err == nil {
 		return true
 	}
@@ -130,19 +144,22 @@ func handleListSarFormats(_ usecases.Usecases) gin.HandlerFunc {
 	}
 }
 
-func handleGetSarFormatSpec(_ usecases.Usecases) gin.HandlerFunc {
+func sarFormatParam(c *gin.Context) (core.Format, bool) {
+	key, err := core.ParseFormatKey(c.Param("format_key"))
+	if err == nil {
+		if f, ok := formats.Get(key); ok {
+			return f, true
+		}
+	}
+	presentSarError(c, models.NewSarError(models.NotFoundError, models.SarCodeUnknownFormat, "unknown format"))
+	return nil, false
+}
+
+func handleGetSarFormatSchema(_ usecases.Usecases) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		key, err := core.ParseFormatKey(c.Param("format_key"))
-		var f core.Format
-		ok := false
-		if err == nil {
-			f, ok = formats.Get(key)
+		if f, ok := sarFormatParam(c); ok {
+			c.JSON(http.StatusOK, core.BuildSchema(f.Spec()))
 		}
-		if !ok {
-			presentSarError(c, models.NewSarError(models.NotFoundError, models.SarCodeUnknownFormat, "unknown format"))
-			return
-		}
-		c.JSON(http.StatusOK, dto.AdaptSarSpecDto(f))
 	}
 }
 
@@ -188,7 +205,8 @@ func handleCreateSarDeclaration(uc usecases.Usecases) gin.HandlerFunc {
 		if !sarBindJSON(c, &in) {
 			return
 		}
-		st, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().CreateDeclaration(c.Request.Context(), caseId, in.FormatKey)
+		st, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().CreateDeclaration(
+			c.Request.Context(), caseId, in.FormatKey)
 		sarState(c, http.StatusCreated, st, err)
 	}
 }
@@ -435,6 +453,24 @@ func handleGenerateSar(uc usecases.Usecases) gin.HandlerFunc {
 	}
 }
 
+// handleGenerateSarAnalysis starts the job that drafts the Analysis section
+// of the structured context. The body ({"overwrite": bool}) is optional.
+func handleGenerateSarAnalysis(uc usecases.Usecases) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, ok := sarUuidParam(c, "id")
+		if !ok {
+			return
+		}
+		var in dto.SarGenerateAnalysisInput
+		if !sarBindOptionalJSON(c, &in) {
+			return
+		}
+		j, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().StartAnalysis(
+			c.Request.Context(), id, in.Overwrite)
+		sarJob(c, j, err)
+	}
+}
+
 func handleGetSarJob(uc usecases.Usecases) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		id, ok := sarUuidParam(c, "job_id")
@@ -538,5 +574,155 @@ func handleDismissSarQuestion(uc usecases.Usecases) gin.HandlerFunc {
 			return
 		}
 		c.Status(http.StatusNoContent)
+	}
+}
+
+func handleCancelSar(uc usecases.Usecases) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, ok := sarUuidParam(c, "id")
+		if !ok {
+			return
+		}
+		var in dto.SarCancelInput
+		if !sarBindJSON(c, &in) {
+			return
+		}
+		st, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().Cancel(
+			c.Request.Context(), id, in.Version, in.Reason)
+		sarState(c, http.StatusOK, st, err)
+	}
+}
+
+func handleFileSar(uc usecases.Usecases) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, ok := sarUuidParam(c, "id")
+		if !ok {
+			return
+		}
+		var in dto.SarFileInput
+		if !sarBindJSON(c, &in) {
+			return
+		}
+		st, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().File(c.Request.Context(), id,
+			sargen.FileInput{
+				Version:          in.Version,
+				ExportId:         in.ExportId,
+				ReceiptReference: in.ReceiptReference,
+				FiledAt:          in.FiledAt,
+				AcknowledgmentId: in.AcknowledgmentId,
+			})
+		sarState(c, http.StatusOK, st, err)
+	}
+}
+
+// sarAcknowledgmentMaxBody bounds the multipart body of an acknowledgment
+// upload (route middleware): the file and room for the multipart framing.
+const sarAcknowledgmentMaxBody = models.SarAcknowledgmentMaxBytes + 1024*1024
+
+func handleUploadSarAcknowledgment(uc usecases.Usecases) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, ok := sarUuidParam(c, "id")
+		if !ok {
+			return
+		}
+		fh, err := c.FormFile("file")
+		if err != nil {
+			presentSarError(c, models.NewSarErrorf(models.BadParameterError, models.SarCodeInvalidRequest,
+				"an acknowledgment file under %d MB is required", models.SarAcknowledgmentMaxBytes/(1024*1024)))
+			return
+		}
+		f, err := fh.Open()
+		if presentSarError(c, errors.Wrap(err, "cannot open the uploaded acknowledgment")) {
+			return
+		}
+		defer f.Close()
+		a, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().UploadAcknowledgment(
+			c.Request.Context(), id, sargen.AcknowledgmentUpload{
+				FileName:    fh.Filename,
+				ContentType: fh.Header.Get("Content-Type"),
+				Size:        fh.Size,
+				Content:     f,
+			})
+		if presentSarError(c, err) {
+			return
+		}
+		c.JSON(http.StatusCreated, dto.AdaptSarAcknowledgmentDto(a))
+	}
+}
+
+func handleDownloadSarAcknowledgment(uc usecases.Usecases) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, ok := sarUuidParam(c, "id")
+		if !ok {
+			return
+		}
+		ackId, ok := sarUuidParam(c, "acknowledgment_id")
+		if !ok {
+			return
+		}
+		a, blob, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().DownloadAcknowledgment(
+			c.Request.Context(), id, ackId)
+		if presentSarError(c, err) {
+			return
+		}
+		defer blob.ReadCloser.Close()
+		// Read the whole file (at most 20 MB) before answering: a read error is
+		// then an error response, never a 200 with a truncated file.
+		content, err := io.ReadAll(blob.ReadCloser)
+		if presentSarError(c, errors.Wrap(err, "cannot read the acknowledgment file")) {
+			return
+		}
+		// Always a download, never rendered: the uploaded content type is not trusted.
+		c.Header("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": a.FileName}))
+		c.Header("X-Content-Type-Options", "nosniff")
+		c.Data(http.StatusOK, "application/octet-stream", content)
+	}
+}
+
+func handleListSarTransitions(uc usecases.Usecases) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, ok := sarUuidParam(c, "id")
+		if !ok {
+			return
+		}
+		ts, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().ListTransitions(c.Request.Context(), id)
+		if presentSarError(c, err) {
+			return
+		}
+		c.JSON(http.StatusOK, pure_utils.Map(ts, dto.AdaptSarTransitionDto))
+	}
+}
+
+func handleGetSarExportSnapshot(uc usecases.Usecases) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, ok := sarUuidParam(c, "id")
+		if !ok {
+			return
+		}
+		exportId, ok := sarUuidParam(c, "export_id")
+		if !ok {
+			return
+		}
+		s, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().GetExportSnapshot(c.Request.Context(), id, exportId)
+		if presentSarError(c, err) {
+			return
+		}
+		c.JSON(http.StatusOK, dto.AdaptSarExportSnapshotDto(s.Export, s.FormatKey, s.Doc))
+	}
+}
+
+func handleUpdateSarStructuredContext(uc usecases.Usecases) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, ok := sarUuidParam(c, "id")
+		if !ok {
+			return
+		}
+		var in dto.SarUpdateStructuredContextInput
+		if !sarBindJSON(c, &in) {
+			return
+		}
+		st, err := usecasesWithCreds(c.Request.Context(), uc).NewSarGenerationUsecase().UpdateStructuredContext(
+			c.Request.Context(), id, in.Version, models.SarStructuredContextSectionKey(in.Section), in.Text, in.Accept)
+		sarState(c, http.StatusOK, st, err)
 	}
 }

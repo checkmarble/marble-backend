@@ -3,8 +3,13 @@ package tracfin
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
+
+	"github.com/cockroachdb/errors"
+	"github.com/invopop/jsonschema"
 
 	"github.com/checkmarble/marble-backend/models"
 	"github.com/checkmarble/marble-backend/usecases/sargen/core"
@@ -84,6 +89,15 @@ func (f *format) Plan(st core.PlanState) []core.TaskSpec {
 			return nil
 		}
 		return []core.TaskSpec{f.reviewSpec(st)}
+	}
+
+	// An analysis job only drafts the Analysis section; the generation reads it
+	// as the analyst's text and never drafts it itself.
+	if st.JobKind == models.SarJobKindAnalysis {
+		if done.kind(core.TaskKindNarrative) {
+			return nil
+		}
+		return []core.TaskSpec{f.narrativeSpec(st)}
 	}
 
 	// A job that already placed without a note (created before this step
@@ -236,6 +250,159 @@ func selectionRefs(sel []models.SarSelectedObject) []core.ObjectRef {
 		out = append(out, core.ObjectRef{Table: o.TableName, ObjectID: o.ObjectId})
 	}
 	return out
+}
+
+// narrativeSpec drafts the Analysis section of the SAR from the case context
+// and the selected objects (structured output, no fills). The payload carries
+// the characters left for it beside the Actions section ("max_length"; no
+// payload when the format sets no limit).
+func (f *format) narrativeSpec(st core.PlanState) core.TaskSpec {
+	schema := narrativeSchema()
+	var payload map[string]any
+	if maxLen := f.narrativeMaxLength(st.Declaration); maxLen > 0 {
+		payload = map[string]any{"max_length": maxLen}
+	}
+	return core.TaskSpec{
+		Kind:         core.TaskKindNarrative,
+		Inputs:       selectionRefs(st.Selection),
+		PromptPath:   models.SarGenerationTracfinNarrativePromptPath,
+		Tier:         models.AiModelTierHeavy,
+		ToolNames:    slices.Clone(commonReadTools),
+		OutputSchema: &schema,
+		Payload:      payload,
+		// The analysis is the only output of its job.
+		FailJobOnLimit:   true,
+		Limits:           placementLimits(len(st.Selection)),
+		NeedsCaseContext: true,
+	}
+}
+
+// maxNarrativeLen bounds the drafted narrative (characters).
+const maxNarrativeLen = 20000
+
+// narrativeMaxLength is the length the drafted Analysis may take: the
+// composed limit of the analyst field minus the Actions section and the blank
+// line between them (core.ComposeStructuredContext), else maxNarrativeLen.
+func (f *format) narrativeMaxLength(d models.SarDeclaration) int {
+	maxLen := maxNarrativeLen
+	if limit := core.StructuredContextLimits(f.spec); limit != nil {
+		maxLen = min(maxLen, *limit)
+		if d.StructuredContext != nil {
+			if actions := strings.TrimSpace(d.StructuredContext.Actions.Text); actions != "" {
+				maxLen = min(maxLen, *limit-utf8.RuneCountInString(actions)-2)
+			}
+		}
+	}
+	return max(maxLen, 0)
+}
+
+func narrativeSchema() jsonschema.Schema {
+	const raw = `{"type":"object","additionalProperties":false,"required":["narrative"],"properties":{
+ "narrative":{"type":"string","minLength":1,"description":"The analyst's narrative of the suspicion, drafted from the case context and the selected objects"}}}`
+	var s jsonschema.Schema
+	if err := json.Unmarshal([]byte(raw), &s); err != nil {
+		panic("narrative schema: " + err.Error())
+	}
+	return s
+}
+
+// applyNarrative checks the narrative drafted by the Case Agent and writes it
+// in the analyst field of the document.
+func (f *format) applyNarrative(doc *core.Document, raw json.RawMessage) error {
+	narrative, ok := core.NarrativeOf(raw)
+	if !ok {
+		return errors.New("invalid structured output: the narrative is empty")
+	}
+	if utf8.RuneCountInString(narrative) > maxNarrativeLen {
+		return errors.Newf("invalid structured output: the narrative exceeds %d characters", maxNarrativeLen)
+	}
+	if problems := narrativeLayoutProblems(narrative); len(problems) > 0 {
+		return errors.Newf("invalid structured output: the narrative is not laid out for a human reader: %s",
+			strings.Join(problems, "; "))
+	}
+	leaf, err := f.spec.AnalystLeaf()
+	if err != nil {
+		return err
+	}
+	if leaf == "" {
+		return nil
+	}
+	doc.Values[leaf] = core.Value{Value: narrative, Origin: core.OriginLLM}
+	return nil
+}
+
+// narrativeTitles are the titles of the parts of the drafted analysis, in
+// order (see the narrative prompt).
+var narrativeTitles = []string{
+	"Résumé",
+	"Personnes concernées et profil",
+	"Description de l'activité",
+	"Signaux d'alerte et motifs du soupçon",
+}
+
+// maxNarrativeLineLen bounds a paragraph or list line of the drafted analysis
+// (characters): a longer one is a block a human reader skims.
+const maxNarrativeLineLen = 700
+
+var (
+	narrativeOtherBullet = regexp.MustCompile(`^(?:[*•–—+]\s|\d+[.)]\s)`)
+	narrativeMarkdown    = regexp.MustCompile(`^#{1,6}\s|\*\*|__|^>\s|^\|`)
+)
+
+// narrativeLayoutProblems lists what keeps the drafted analysis from being
+// read by a human: the plain-text layout of the prompt (part titles alone on
+// their line, parts separated by a blank line, lists with "- ", no markdown,
+// no wall of text). The model gets them back and lays the text out again.
+func narrativeLayoutProblems(text string) []string {
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	lines := strings.Split(text, "\n")
+	normalize := func(l string) string {
+		l = strings.ReplaceAll(strings.TrimSpace(l), "’", "'")
+		return strings.TrimSpace(strings.TrimSuffix(l, ":"))
+	}
+	var problems []string
+	titleAt := map[string]int{}
+	for i, l := range lines {
+		for _, t := range narrativeTitles {
+			if strings.EqualFold(normalize(l), t) {
+				titleAt[t] = i
+			}
+		}
+	}
+	prev := -1
+	for _, t := range narrativeTitles {
+		i, ok := titleAt[t]
+		switch {
+		case !ok:
+			problems = append(problems, fmt.Sprintf("the title %q must be alone on its own line", t))
+		case i < prev:
+			problems = append(problems, fmt.Sprintf("the title %q is out of order", t))
+		case i > 0 && strings.TrimSpace(lines[i-1]) != "":
+			problems = append(problems, fmt.Sprintf("a blank line must precede the title %q", t))
+		}
+		if ok {
+			prev = i
+		}
+	}
+	var long, bullets, markdown bool
+	for _, l := range lines {
+		l = strings.TrimSpace(l)
+		long = long || utf8.RuneCountInString(l) > maxNarrativeLineLen
+		bullets = bullets || narrativeOtherBullet.MatchString(l)
+		markdown = markdown || narrativeMarkdown.MatchString(l)
+	}
+	if long {
+		problems = append(problems, fmt.Sprintf(
+			"a paragraph or list item exceeds %d characters: split it into short paragraphs separated by a blank line, "+
+				"or into a list with one \"- \" item per line", maxNarrativeLineLen))
+	}
+	if bullets {
+		problems = append(problems, `start every list item with "- " (no "*", "•", "1." or "1)")`)
+	}
+	if markdown {
+		problems = append(problems, `no markdown: no "#" headings, no "**", no "__", no quote or table`)
+	}
+	return problems
 }
 
 // understandingSpec is the first step: it reads the analysis, the case context
@@ -507,8 +674,8 @@ func sharedPayload(st core.PlanState, extra map[string]any) map[string]any {
 	return p
 }
 
-// understandingPayloadOf returns the analyst payload (the analysis)
-// the done understanding task was planned with, JSON-encoded.
+// understandingPayloadOf returns the analyst payload (the analysis) the done
+// understanding task was planned with, JSON-encoded.
 func understandingPayloadOf(t models.SarGenerationTask) string {
 	var in struct {
 		Spec core.TaskSpec `json:"spec"`
@@ -562,16 +729,14 @@ func understandingOf(done []models.SarGenerationTask, st core.PlanState) any {
 	return nil
 }
 
-// analystPayload is what the analyst wrote: the analysis. Absent when empty.
+// analystPayload is the analysis (SarDeclaration.AnalystText). Absent when
+// empty.
 func analystPayload(st core.PlanState) map[string]any {
-	p := map[string]any{}
-	if a := strings.TrimSpace(st.Declaration.Analysis); a != "" {
-		p["analysis"] = a
-	}
-	if len(p) == 0 {
+	a := st.Declaration.AnalystText()
+	if a == "" {
 		return nil
 	}
-	return p
+	return map[string]any{"analysis": a}
 }
 
 // correctionSpecs plans one correction task per root item holding blocking

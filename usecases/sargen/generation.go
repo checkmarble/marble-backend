@@ -20,13 +20,13 @@ import (
 )
 
 // Paths and issue codes of the generation preconditions. The paths are not
-// document paths: the front maps analysis and selection to its own areas; a
-// setting issue carries the settings path itself.
+// document paths: the front maps selection to its own area; a setting issue
+// carries the settings path itself.
 const (
-	PreconditionAnalysisPath       core.Path = "analysis"
 	PreconditionSelectionPath      core.Path = "selection"
-	CodePreconditionAnalysisEmpty            = "analysis_empty"
 	CodePreconditionSelectionEmpty           = "selection_empty"
+	PreconditionAnalysisPath       core.Path = "structured_context.analysis"
+	CodePreconditionAnalysisEmpty            = "analysis_empty"
 	CodePreconditionSettingMissing           = "setting_missing"
 	CodePreconditionSettingInvalid           = "setting_invalid"
 )
@@ -43,6 +43,15 @@ var (
 	// job is already done (no regeneration in V1).
 	ErrAlreadyGenerated = models.NewSarError(models.ConflictError, models.SarCodeAlreadyGenerated,
 		"this declaration was already generated; regeneration is not available")
+	// ErrAnalysisHumanWritten (409) is returned by StartAnalysis when the
+	// analysis holds text the analyst wrote: the Case Agent never replaces it.
+	ErrAnalysisHumanWritten = models.NewSarError(models.ConflictError, models.SarCodeAnalysisHumanWritten,
+		"the analysis was written by an analyst: empty it before generating a new one")
+	// ErrAnalysisOverwriteUnconfirmed (409) is returned by StartAnalysis when the
+	// analysis holds text the Case Agent drafted and the call does not confirm
+	// its replacement.
+	ErrAnalysisOverwriteUnconfirmed = models.NewSarError(models.ConflictError, models.SarCodeAnalysisOverwrite,
+		"the analysis already holds a drafted text: confirm its replacement")
 )
 
 // SarGenerationRepository is the subset of the jobs/tasks/questions repository
@@ -95,8 +104,8 @@ type AiAccessChecker interface {
 // the organization feature access CaseAiAssist (license / entitlement).
 type caseReviewAiAccess interface {
 	HasAiCaseReviewEnabled(ctx context.Context, orgId uuid.UUID) (bool, error)
-	// CheckSarGenerationConfigured refuses (ForbiddenError, code sar_ai_unavailable) when
-	// the server AI configuration (provider, models, prompts) cannot run a generation.
+	// CheckSarGenerationConfigured refuses (SarError, code SarCodeAiNotConfigured) when the
+	// server AI configuration or the prompts cannot run a generation.
 	CheckSarGenerationConfigured() error
 }
 
@@ -116,26 +125,19 @@ func (a aiAccessAdapter) CheckAiAccess(ctx context.Context, orgId uuid.UUID) err
 	return a.r.CheckSarGenerationConfigured()
 }
 
-// StartGeneration starts the `generate` job of a declaration.
+// startJob runs the steps every job start shares, then start, which applies the
+// checks of its own kind and creates (or resumes) the job:
 //
-//   - same AI access check as the case review (AiAccessChecker; ForbiddenError);
-//   - 409 ErrAlreadyGenerated when a `generate` job is already done (no
-//     regeneration in V1); 409 models.ErrSarJobAlreadyActive when one is active;
-//   - 400 when declaration.Analysis is empty or the selection is empty;
-//   - 400 "incomplete organization settings" listing the missing or
-//     invalid paths when requiredSettingPaths(format, stored values) are not all
-//     present and valid (see requiredSettingPaths for the exact rule); no job is
-//     created;
-//   - re-applies the org settings to the document (OriginOrgSetting,
-//     core.OverwriteNonManual) so settings filled after creation are used;
-//     the document is saved with a version bump only if it changed;
-//   - creates the job (status pending, kind generate, created_by) and enqueues
-//     it (GenerationEnqueuer) in the same transaction, under the declaration
-//     row lock (GetSarDeclarationForUpdate); when the last generate job failed,
-//     that job is resumed instead (same id, done tasks kept, enqueued again);
-//   - an active job that is stale (no update for 2 x the job timeout, database
-//     clock) is failed first, so it neither blocks nor survives the call.
-func (uc *Usecase) StartGeneration(ctx context.Context, id uuid.UUID) (models.SarGenerationJob, error) {
+//   - the declaration is loaded and the AI access checked;
+//   - in one transaction, under the declaration row lock: case access, SAR
+//     Pending, stale jobs failed, then 409 models.ErrSarJobAlreadyActive when a
+//     job is still active.
+//
+// A second generation is refused with ErrAlreadyGenerated even while another
+// job (a review) is active: waiting for that job would not make it possible.
+func (uc *Usecase) startJob(ctx context.Context, id uuid.UUID, kind models.SarJobKind,
+	start func(tx repositories.Transaction, locked models.SarDeclaration, jobs []models.SarGenerationJob) (models.SarGenerationJob, error),
+) (models.SarGenerationJob, error) {
 	exec := uc.executorFactory.NewExecutor()
 	d, err := uc.loadDeclaration(ctx, exec, id)
 	if err != nil {
@@ -153,29 +155,66 @@ func (uc *Usecase) StartGeneration(ctx context.Context, id uuid.UUID) (models.Sa
 		if err := uc.checkDeclarationAccess(ctx, tx, locked); err != nil {
 			return err
 		}
+		if err := requirePending(locked, "changed"); err != nil {
+			return err
+		}
 		jobs, err := uc.listJobsFailingStale(ctx, tx, id)
 		if err != nil {
 			return err
 		}
-		if hasDoneGenerate(jobs) {
+		if kind == models.SarJobKindGenerate && hasDoneGenerate(jobs) {
 			return ErrAlreadyGenerated
 		}
 		if hasActiveJob(jobs) {
 			return models.ErrSarJobAlreadyActive
 		}
+		job, err = start(tx, locked, jobs)
+		return err
+	})
+	if err != nil {
+		return models.SarGenerationJob{}, err
+	}
+	return job, nil
+}
+
+// StartGeneration starts the `generate` job of a declaration.
+//
+//   - same AI access check as the case review (AiAccessChecker; ForbiddenError);
+//   - 409 ErrAlreadyGenerated when a `generate` job is already done (no
+//     regeneration in V1); 409 models.ErrSarJobAlreadyActive when one is active;
+//   - 400 when the selection is empty or the analysis is empty (the analysis is
+//     written or drafted on the Inputs step, see StartAnalysis: every step of
+//     the generation reads it);
+//   - 400 "incomplete organization settings" listing the missing or
+//     invalid paths when requiredSettingPaths(format, stored values) are not all
+//     present and valid (see requiredSettingPaths for the exact rule); no job is
+//     created;
+//   - re-applies the org settings to the document (OriginOrgSetting,
+//     core.OverwriteNonManual) so settings filled after creation are used;
+//     the document is saved with a version bump only if it changed;
+//   - creates the job (status pending, kind generate, created_by) and enqueues
+//     it (GenerationEnqueuer) in the same transaction, under the declaration
+//     row lock (GetSarDeclarationForUpdate); when the last generate job failed,
+//     that job is resumed instead (same id, done tasks kept, enqueued again);
+//   - an active job that is stale (no update for 2 x the job timeout, database
+//     clock) is failed first, so it neither blocks nor survives the call.
+func (uc *Usecase) StartGeneration(ctx context.Context, id uuid.UUID) (models.SarGenerationJob, error) {
+	return uc.startJob(ctx, id, models.SarJobKindGenerate, func(tx repositories.Transaction,
+		locked models.SarDeclaration, jobs []models.SarGenerationJob,
+	) (models.SarGenerationJob, error) {
 		_, spec, values, err := uc.checkGenerationPreconditions(ctx, tx, locked)
 		if err != nil {
-			return err
+			return models.SarGenerationJob{}, err
 		}
 
 		// Re-apply the organization settings to the document.
 		doc, err := decodeDocument(locked.Document)
 		if err != nil {
-			return err
+			return models.SarGenerationJob{}, err
 		}
 		before, err := json.Marshal(doc)
 		if err != nil {
-			return errors.Wrap(err, "cannot encode declaration document")
+			return models.SarGenerationJob{}, errors.Wrap(err, "cannot encode declaration document")
 		}
 		paths := make([]string, 0, len(values))
 		for p := range values {
@@ -193,46 +232,33 @@ func (uc *Usecase) StartGeneration(ctx context.Context, id uuid.UUID) (models.Sa
 		}
 		after, err := json.Marshal(doc)
 		if err != nil {
-			return errors.Wrap(err, "cannot encode declaration document")
+			return models.SarGenerationJob{}, errors.Wrap(err, "cannot encode declaration document")
 		}
 		if !bytes.Equal(before, after) {
-			if _, err := uc.repository.UpdateSarDeclarationDocument(ctx, tx, id, locked.Version, after,
-				locked.Analysis); err != nil {
-				return err
+			if _, err := uc.repository.UpdateSarDeclarationDocument(ctx, tx, id, locked.Version, after); err != nil {
+				return models.SarGenerationJob{}, err
 			}
 		}
 
 		// A failed generation is resumed, never replaced: a new job would not
 		// know the tasks already done (placement included) and would replay them.
 		if failed, ok := lastFailedGenerate(jobs); ok {
-			job, err = uc.resumeLocked(ctx, tx, locked, failed.Id)
-			return err
+			return uc.resumeLocked(ctx, tx, locked, failed.Id)
 		}
-		job, err = uc.createAndEnqueue(ctx, tx, locked, models.SarJobKindGenerate)
-		return err
+		return uc.createAndEnqueue(ctx, tx, locked, models.SarJobKindGenerate)
 	})
-	if err != nil {
-		return models.SarGenerationJob{}, err
-	}
-	return job, nil
 }
 
 // checkGenerationPreconditions applies, under the declaration lock, what a
-// generation needs: a non-empty analysis, a non-empty selection and complete,
-// valid organization settings. StartGeneration and ResumeJob (generate jobs)
+// generation needs: a non-empty selection, an analysis and complete, valid
+// organization settings. StartGeneration and ResumeJob (generate jobs)
 // share it. It returns the format, its spec and the settings values.
 func (uc *Usecase) checkGenerationPreconditions(ctx context.Context, tx repositories.Transaction,
 	locked models.SarDeclaration,
 ) (core.Format, *core.Spec, map[string]string, error) {
 	// Every failed precondition is reported at once, as issues the front maps
-	// (analysis, selection, one per missing or invalid setting path).
+	// (selection, one per missing or invalid setting path).
 	var issues []core.Issue
-	if strings.TrimSpace(locked.Analysis) == "" {
-		issues = append(issues, core.Issue{
-			Path: PreconditionAnalysisPath, Code: CodePreconditionAnalysisEmpty, Severity: core.SeverityBlocking,
-			Message: "the analysis is empty: fill it in before generating",
-		})
-	}
 	selection, err := uc.selectionRepo.ListSarSelection(ctx, tx, locked.Id)
 	if err != nil {
 		return nil, nil, nil, err
@@ -241,6 +267,12 @@ func (uc *Usecase) checkGenerationPreconditions(ctx context.Context, tx reposito
 		issues = append(issues, core.Issue{
 			Path: PreconditionSelectionPath, Code: CodePreconditionSelectionEmpty, Severity: core.SeverityBlocking,
 			Message: "the selection is empty: select objects before generating",
+		})
+	}
+	if locked.AnalystText() == "" {
+		issues = append(issues, core.Issue{
+			Path: PreconditionAnalysisPath, Code: CodePreconditionAnalysisEmpty, Severity: core.SeverityBlocking,
+			Message: "the analysis is empty: write or generate it before generating",
 		})
 	}
 	format, err := uc.formatOf(locked)
@@ -479,12 +511,22 @@ func (uc *Usecase) ResumeJob(ctx context.Context, jobId uuid.UUID) (models.SarGe
 		if err := uc.checkDeclarationAccess(ctx, tx, locked); err != nil {
 			return err
 		}
+		if err := requirePending(locked, "changed"); err != nil {
+			return err
+		}
 		cur, err := uc.generation.GetSarGenerationJob(ctx, tx, jobId)
 		if err != nil {
 			return err
 		}
 		if cur.Status != models.SarJobStatusFailed && !uc.isStale(cur) {
 			return models.NewSarError(models.ConflictError, models.SarCodeGenerationNotRelaunchable, "this generation cannot be restarted")
+		}
+		if cur.Kind == models.SarJobKindAnalysis {
+			// Same refusals as StartAnalysis, the replacement of a drafted
+			// analysis included: it was confirmed when the job started.
+			if _, err := uc.checkAnalysisPreconditions(ctx, tx, locked, true); err != nil {
+				return err
+			}
 		}
 		if cur.Kind == models.SarJobKindGenerate {
 			jobs, err := uc.generation.ListSarGenerationJobs(ctx, tx, d.Id)
@@ -533,46 +575,92 @@ func (uc *Usecase) resumeLocked(ctx context.Context, tx repositories.Transaction
 	return uc.generation.GetSarGenerationJob(ctx, tx, jobId)
 }
 
+// StartAnalysis starts an `analysis` job: the Case Agent drafts the Analysis
+// section of the structured context from the case data alone (case context,
+// selected and auto-added objects), and stores it, to review, before the
+// generation reads it.
+//
+//   - same AI access check as StartGeneration;
+//   - the SAR must be Pending; 409 models.ErrSarJobAlreadyActive when a job is
+//     active (a stale one is failed first); 409 ErrSelectionFrozen once the
+//     draft is generated (the analysis then belongs to Draft & edit);
+//   - 400 sar_generation_preconditions when the selection is empty;
+//   - 409 sar_analysis_human_written when the analysis holds text the analyst
+//     wrote: it is never replaced (the analyst empties it first);
+//   - 409 sar_analysis_overwrite_unconfirmed when it holds text the Case Agent
+//     drafted and overwrite is false;
+//   - the job is created and enqueued in the same transaction, under the
+//     declaration row lock. It does not write the document now: the version
+//     changes when the job stores the analysis.
+func (uc *Usecase) StartAnalysis(ctx context.Context, id uuid.UUID, overwrite bool) (models.SarGenerationJob, error) {
+	return uc.startJob(ctx, id, models.SarJobKindAnalysis, func(tx repositories.Transaction,
+		locked models.SarDeclaration, _ []models.SarGenerationJob,
+	) (models.SarGenerationJob, error) {
+		if _, err := uc.checkAnalysisPreconditions(ctx, tx, locked, overwrite); err != nil {
+			return models.SarGenerationJob{}, err
+		}
+		return uc.createAndEnqueue(ctx, tx, locked, models.SarJobKindAnalysis)
+	})
+}
+
+// checkAnalysisPreconditions applies, under the declaration lock, what an
+// analysis job needs (see StartAnalysis); it returns the format.
+func (uc *Usecase) checkAnalysisPreconditions(ctx context.Context, tx repositories.Transaction,
+	locked models.SarDeclaration, overwrite bool,
+) (core.Format, error) {
+	jobs, err := uc.generation.ListSarGenerationJobs(ctx, tx, locked.Id)
+	if err != nil {
+		return nil, err
+	}
+	frozen, err := uc.selectionFrozen(ctx, tx, jobs)
+	if err != nil {
+		return nil, err
+	}
+	if frozen {
+		return nil, ErrSelectionFrozen
+	}
+	selection, err := uc.selectionRepo.ListSarSelection(ctx, tx, locked.Id)
+	if err != nil {
+		return nil, err
+	}
+	if len(selection) == 0 {
+		return nil, &IssuesError{
+			code: models.SarCodeGenerationPrecondition,
+			issues: []core.Issue{{
+				Path: PreconditionSelectionPath, Code: CodePreconditionSelectionEmpty, Severity: core.SeverityBlocking,
+				Message: "the selection is empty: select objects before generating the analysis",
+			}},
+			message: "the selection is empty: select objects before generating the analysis",
+		}
+	}
+	format, err := uc.formatOf(locked)
+	if err != nil {
+		return nil, err
+	}
+	sc := core.EffectiveStructuredContext(locked)
+	switch {
+	case core.AnalysisHumanWritten(sc):
+		return nil, ErrAnalysisHumanWritten
+	case strings.TrimSpace(sc.Analysis.Text) != "" && !overwrite:
+		return nil, ErrAnalysisOverwriteUnconfirmed
+	}
+	return format, nil
+}
+
 // StartReview starts a `review` job (the format plans only the `review` task,
 // PlanState.JobKind == models.SarJobKindReview). Same AI access check; 409
 // sar_not_generated "no finished generation" when the declaration has no done
 // `generate` job; allowed any number of times; never writes the document (the
 // version does not change). Job and enqueue in the same transaction.
 func (uc *Usecase) StartReview(ctx context.Context, id uuid.UUID) (models.SarGenerationJob, error) {
-	exec := uc.executorFactory.NewExecutor()
-	d, err := uc.loadDeclaration(ctx, exec, id)
-	if err != nil {
-		return models.SarGenerationJob{}, err
-	}
-	if err := uc.aiAccess.CheckAiAccess(ctx, d.OrganizationId); err != nil {
-		return models.SarGenerationJob{}, err
-	}
-	var job models.SarGenerationJob
-	err = uc.transactionFactory.Transaction(ctx, func(tx repositories.Transaction) error {
-		locked, err := uc.repository.GetSarDeclarationForUpdate(ctx, tx, id)
-		if err != nil {
-			return err
-		}
-		if err := uc.checkDeclarationAccess(ctx, tx, locked); err != nil {
-			return err
-		}
-		jobs, err := uc.listJobsFailingStale(ctx, tx, id)
-		if err != nil {
-			return err
-		}
-		if hasActiveJob(jobs) {
-			return models.ErrSarJobAlreadyActive
-		}
+	return uc.startJob(ctx, id, models.SarJobKindReview, func(tx repositories.Transaction,
+		locked models.SarDeclaration, jobs []models.SarGenerationJob,
+	) (models.SarGenerationJob, error) {
 		if !hasDoneGenerate(jobs) {
-			return models.NewSarError(models.ConflictError, models.SarCodeNotGenerated, "no finished generation: run the generation first")
+			return models.SarGenerationJob{}, models.NewSarError(models.ConflictError, models.SarCodeNotGenerated, "no finished generation: run the generation first")
 		}
-		job, err = uc.createAndEnqueue(ctx, tx, locked, models.SarJobKindReview)
-		return err
+		return uc.createAndEnqueue(ctx, tx, locked, models.SarJobKindReview)
 	})
-	if err != nil {
-		return models.SarGenerationJob{}, err
-	}
-	return job, nil
 }
 
 // requireNoActiveJob returns ErrGenerationInProgress while a job of the
@@ -651,10 +739,10 @@ func preconditionMessage(issues []core.Issue) string {
 	settings := 0
 	for _, i := range issues {
 		switch i.Code {
-		case CodePreconditionAnalysisEmpty:
-			parts = append(parts, "the analysis is empty")
 		case CodePreconditionSelectionEmpty:
 			parts = append(parts, "the selection is empty")
+		case CodePreconditionAnalysisEmpty:
+			parts = append(parts, "the analysis is empty")
 		default:
 			settings++
 		}

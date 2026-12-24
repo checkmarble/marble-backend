@@ -122,6 +122,13 @@ type IngestedDataReadRepository interface {
 		from uuid.UUID,
 		limit int,
 	) ([]uuid.UUID, []string, error)
+
+	FindMatchingFieldValues(
+		ctx context.Context,
+		exec Executor,
+		table models.Table,
+		probe models.IngestedFieldValuesProbe,
+	) (models.IngestedFieldValuesMatch, error)
 }
 
 // Return active ingested objects by object ids.
@@ -603,6 +610,94 @@ func (repo *IngestedDataReadRepositoryImpl) QueryIngestedObjectsByUniqueFieldVal
 	}
 
 	return ingestedObjects, nil
+}
+
+const fieldValueProbeBatchSize = 1000
+
+// FindMatchingFieldValues returns the subset of probed values that match at least one currently
+// valid row of table whose object_id is not in probe.ExcludeObjectIds.
+// Each value is looked up via a correlated LATERAL ... LIMIT 1 so high-fanout values stop at the
+// first matching index entry rather than scanning all matching rows.
+func (repo *IngestedDataReadRepositoryImpl) FindMatchingFieldValues(
+	ctx context.Context,
+	exec Executor,
+	table models.Table,
+	probe models.IngestedFieldValuesProbe,
+) (models.IngestedFieldValuesMatch, error) {
+	if err := validateClientDbExecutor(exec); err != nil {
+		return models.IngestedFieldValuesMatch{}, err
+	}
+	qualifiedTable := pgIdentifierWithSchema(exec, table.Name)
+	quotedField := pgx.Identifier.Sanitize([]string{probe.FieldName})
+
+	buildSQL := func(pgArrayType string) string {
+		excludeClause := ""
+		if len(probe.ExcludeObjectIds) > 0 {
+			excludeClause = " AND NOT (t.object_id = ANY($2::text[]))"
+		}
+		return fmt.Sprintf(`
+			SELECT v.val
+			FROM unnest($1::%s) AS v(val)
+			CROSS JOIN LATERAL (
+				SELECT 1
+				FROM %s AS t
+				WHERE t.%s = v.val AND t.valid_until = 'Infinity'%s
+				LIMIT 1
+			) AS probe`,
+			pgArrayType, qualifiedTable, quotedField, excludeClause,
+		)
+	}
+
+	var out models.IngestedFieldValuesMatch
+	var err error
+	switch {
+	case len(probe.StringValues) > 0:
+		out.StringValues, err = findMatchingTypedValues(ctx, exec, buildSQL("text[]"), probe.StringValues, probe.ExcludeObjectIds)
+	case len(probe.FloatValues) > 0:
+		out.FloatValues, err = findMatchingTypedValues(ctx, exec, buildSQL("double precision[]"), probe.FloatValues, probe.ExcludeObjectIds)
+	case len(probe.IntValues) > 0:
+		out.IntValues, err = findMatchingTypedValues(ctx, exec, buildSQL("bigint[]"), probe.IntValues, probe.ExcludeObjectIds)
+	}
+	if err != nil {
+		return models.IngestedFieldValuesMatch{}, err
+	}
+	return out, nil
+}
+
+func findMatchingTypedValues[T comparable](
+	ctx context.Context,
+	exec Executor,
+	sql string,
+	values []T,
+	excludeObjectIds []string,
+) (map[T]bool, error) {
+	matched := make(map[T]bool)
+	for batch := range slices.Chunk(values, fieldValueProbeBatchSize) {
+		var rows pgx.Rows
+		var err error
+		if len(excludeObjectIds) > 0 {
+			rows, err = exec.Query(ctx, sql, batch, excludeObjectIds)
+		} else {
+			rows, err = exec.Query(ctx, sql, batch)
+		}
+		if err != nil {
+			return nil, errors.Wrap(err, "error while probing matching field values")
+		}
+		for rows.Next() {
+			var v T
+			if err := rows.Scan(&v); err != nil {
+				rows.Close()
+				return nil, errors.Wrap(err, "error while scanning matched field value")
+			}
+			matched[v] = true
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, errors.Wrap(err, "error while iterating matched field values")
+		}
+		rows.Close()
+	}
+	return matched, nil
 }
 
 func queryWithDynamicColumnList(

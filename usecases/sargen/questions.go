@@ -61,6 +61,9 @@ func (uc *Usecase) DismissQuestion(ctx context.Context, questionId uuid.UUID) er
 		if err := uc.checkDeclarationAccess(ctx, tx, locked); err != nil {
 			return err
 		}
+		if err := requirePending(locked, "changed"); err != nil {
+			return err
+		}
 		if err := uc.requireNoActiveJob(ctx, tx, q.DeclarationId); err != nil {
 			return err
 		}
@@ -170,8 +173,8 @@ func (uc *Usecase) ChooseQuestionOption(ctx context.Context, questionId uuid.UUI
 			// are restricted to the question's own paths, and the choice may
 			// replace a manual value (OverwriteAll). Settings, computed and
 			// analyst fields are never writable through an option (the
-			// analysis has its own write path, which keeps the declaration's
-			// analysis text and the field in step).
+			// analysis is written by UpdateStructuredContext only, which keeps
+			// the structured context and the field in step).
 			for _, p := range opt.Clear {
 				if node := spec.NodeAt(p.Template()); node != nil {
 					switch node.EffectiveNature() {
@@ -389,7 +392,7 @@ func (uc *Usecase) chooseRemoval(ctx context.Context, q core.Question, opt core.
 			if !strings.HasSuffix(string(item), "]") || n == nil || !n.IsRepeatable() {
 				return models.NewSarErrorf(models.BadParameterError, models.SarCodeInvalidRequest, "%s is not a list item", item)
 			}
-			if onlyComputed(n) {
+			if n.OnlyComputed() {
 				return models.NewSarErrorf(models.BadParameterError, models.SarCodeInvalidRequest,
 					"%s is computed: items cannot be removed by hand", item)
 			}
@@ -622,6 +625,9 @@ func (uc *Usecase) declineQuestion(ctx context.Context, q core.Question, version
 			return err
 		}
 		if err := uc.checkDeclarationAccess(ctx, tx, d); err != nil {
+			return err
+		}
+		if err := requirePending(d, "changed"); err != nil {
 			return err
 		}
 		if err := uc.requireNoActiveJob(ctx, tx, q.DeclarationId); err != nil {

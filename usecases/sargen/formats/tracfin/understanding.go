@@ -190,7 +190,7 @@ func cleanUnderstanding(raw json.RawMessage, sc core.StructuredContext) (cleaned
 			v.bounded("quote", s.Quote, maxNoteString)
 			v.enum("status", s.Status, suspicionStatuses)
 			if s.Status == "asserted" && !v.inText(s.Quote) {
-				v.fail("quote: an asserted suspicion needs a phrase of at least " + itoa(minQuoteWords) + " words copied verbatim from the analyst's analysis")
+				v.fail("quote: an asserted suspicion needs a phrase of at least " + itoa(minQuoteWords) + " words copied verbatim from the analysis")
 			}
 		}) {
 			out.Suspicions = append(out.Suspicions, s)
@@ -294,7 +294,7 @@ func (v *noteValidator) basis(owner string, basis []noteBasis) {
 		switch b.Kind {
 		case "analysis":
 			if !v.inText(b.Reference) {
-				v.fail(at + ".reference: an analysis basis must be a phrase of at least " + itoa(minQuoteWords) + " words copied verbatim from the analyst's analysis: " + quote(b.Reference))
+				v.fail(at + ".reference: an analysis basis must be a phrase of at least " + itoa(minQuoteWords) + " words copied verbatim from the analysis: " + quote(b.Reference))
 			}
 		case "data":
 			if !v.dataReference(b.Reference) {

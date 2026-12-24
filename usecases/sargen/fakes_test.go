@@ -20,28 +20,10 @@ import (
 	"github.com/checkmarble/marble-backend/utils"
 )
 
-// writeAnalysis stands in for the analyst writing the analysis, which has no
-// route of its own here: it stores the text and writes it in the format's
-// analyst field as a manual value, under the same version check as any edit.
+// writeAnalysis writes the Analysis section as the analyst does
+// (UpdateStructuredContext).
 func writeAnalysis(ctx context.Context, uc *Usecase, id uuid.UUID, version int, analysis string) (core.DeclarationState, error) {
-	return uc.editDeclaration(ctx, id, version, func(e *declarationEdit) error {
-		e.Analysis = analysis
-		path, err := analystLeaf(e.Format.Spec())
-		if err != nil || path == "" {
-			return err
-		}
-		res := core.ApplyFills(e.Format.Spec(), e.Doc, []core.Fill{{
-			Path: path, Value: analysis, Origin: core.OriginManual,
-		}}, core.ApplyOptions{Overwrite: core.OverwriteAll})
-		issues := make([]core.Issue, 0, len(res.Rejected))
-		for _, r := range res.Rejected {
-			issues = append(issues, r.Issue)
-		}
-		if len(issues) > 0 {
-			return issuesToError(issues)
-		}
-		return nil
-	})
+	return uc.UpdateStructuredContext(ctx, id, version, models.SarContextSectionAnalysis, &analysis, nil)
 }
 
 // fakes groups the in-memory collaborators of a test usecase.
@@ -109,6 +91,7 @@ func newTestUsecase(t *testing.T) (*Usecase, *fakes) {
 	f.CaseEntities = &fakeCaseEntities{CaseId: f.CaseId.String(), ingested: f.Ingested}
 	f.Selection = &fakeSelectionRepo{}
 	f.Clock = &fakeClock{t: time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)}
+	f.Repo.now = f.Clock.Now
 	f.Gen = newFakeGenRepo(f.Clock.Now)
 	f.Enqueuer = &fakeEnqueuer{}
 	f.AI = &fakeAiAccess{allowed: true}
@@ -119,6 +102,7 @@ func newTestUsecase(t *testing.T) (*Usecase, *fakes) {
 		TransactionFactory:  f.Tx,
 		EnforceCaseSecurity: f.Security,
 		Repository:          f.Repo,
+		CaseEvents:          f.Repo,
 		CaseReader:          fakeCaseReader{f},
 		InboxReader:         fakeInboxReader{f},
 		BlobRepository:      f.Blobs,
@@ -235,6 +219,14 @@ type fakeRepo struct {
 	// committed before the lock, or edit the copy to simulate a row that changed
 	// under the lock.
 	OnLock func(r *fakeRepo, d *models.SarDeclaration)
+	// Transitions are the recorded state changes; CaseEvents the case events.
+	Transitions []models.SarDeclarationTransition
+	CaseEvents  []models.CreateCaseEventAttributes
+	// Acknowledgments are the uploaded acknowledgments of receipt; FailAcknowledgmentCreate
+	// makes CreateSarAcknowledgment fail.
+	Acknowledgments          map[uuid.UUID]models.SarAcknowledgment
+	FailAcknowledgmentCreate error
+	now                      func() time.Time
 }
 
 func newFakeRepo() *fakeRepo {
@@ -242,7 +234,29 @@ func newFakeRepo() *fakeRepo {
 		Declarations: map[uuid.UUID]models.SarDeclaration{},
 		Settings:     map[string]models.SarOrgFormatSettings{},
 		Exports:      map[uuid.UUID]models.SarDeclarationExport{},
+
+		Acknowledgments: map[uuid.UUID]models.SarAcknowledgment{},
 	}
+}
+
+func (r *fakeRepo) CreateSarAcknowledgment(_ context.Context, _ repositories.Executor, a models.SarAcknowledgment) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.FailAcknowledgmentCreate != nil {
+		return r.FailAcknowledgmentCreate
+	}
+	r.Acknowledgments[a.Id] = a
+	return nil
+}
+
+func (r *fakeRepo) GetSarAcknowledgment(_ context.Context, _ repositories.Executor, id uuid.UUID) (models.SarAcknowledgment, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	a, ok := r.Acknowledgments[id]
+	if !ok {
+		return models.SarAcknowledgment{}, errors.Wrap(models.NotFoundError, "acknowledgment")
+	}
+	return a, nil
 }
 
 func inTx(exec repositories.Executor) bool {
@@ -257,8 +271,60 @@ func (r *fakeRepo) CreateSarDeclaration(_ context.Context, exec repositories.Exe
 	if d.Version == 0 {
 		d.Version = 1
 	}
+	if d.Status == "" {
+		d.Status = models.SarStatusPending
+	}
+	if d.Status.IsCurrent() {
+		for _, e := range r.Declarations {
+			if e.CaseId == d.CaseId && e.Status.IsCurrent() {
+				return models.ErrSarCurrentExists // the unique index
+			}
+		}
+	}
 	r.Declarations[d.Id] = d
 	return nil
+}
+
+func (r *fakeRepo) UpdateSarDeclarationStatus(_ context.Context, _ repositories.Executor,
+	d models.SarDeclaration, t models.SarDeclarationTransition,
+) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	stored, ok := r.Declarations[d.Id]
+	if !ok {
+		return models.NotFoundError
+	}
+	stored.Status, stored.CancelledAt, stored.CancelReason = d.Status, d.CancelledAt, d.CancelReason
+	if d.Filing != nil {
+		stored.Filing = d.Filing
+	}
+	stored.UpdatedAt = time.Now()
+	r.Declarations[d.Id] = stored
+	r.Transitions = append(r.Transitions, t)
+	return nil
+}
+
+func (r *fakeRepo) ListSarDeclarationTransitions(_ context.Context, _ repositories.Executor,
+	declarationId uuid.UUID,
+) ([]models.SarDeclarationTransition, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := []models.SarDeclarationTransition{}
+	for _, t := range r.Transitions {
+		if t.DeclarationId == declarationId {
+			out = append(out, t)
+		}
+	}
+	return out, nil
+}
+
+func (r *fakeRepo) CreateCaseEvent(_ context.Context, _ repositories.Executor,
+	attrs models.CreateCaseEventAttributes,
+) (models.CaseEvent, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.CaseEvents = append(r.CaseEvents, attrs)
+	return models.CaseEvent{EventType: attrs.EventType}, nil
 }
 
 func (r *fakeRepo) GetSarDeclaration(_ context.Context, _ repositories.Executor, id uuid.UUID) (models.SarDeclaration, error) {
@@ -298,19 +364,49 @@ func (r *fakeRepo) ListSarDeclarationsByCase(_ context.Context, _ repositories.E
 }
 
 func (r *fakeRepo) UpdateSarDeclarationDocument(_ context.Context, _ repositories.Executor, id uuid.UUID,
-	expectedVersion int, document []byte, analysis string,
+	expectedVersion int, document []byte,
 ) (int, error) {
+	return r.updateVersioned(id, expectedVersion, func(d *models.SarDeclaration) {
+		d.Document = document
+	})
+}
+
+func (r *fakeRepo) updateVersioned(id uuid.UUID, expectedVersion int, mutate func(*models.SarDeclaration)) (int, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	d, ok := r.Declarations[id]
 	if !ok || d.Version != expectedVersion {
 		return 0, models.ErrSarVersionConflict
 	}
-	d.Document, d.Analysis = document, analysis
+	if mutate != nil {
+		mutate(&d)
+	}
 	d.Version++
 	d.UpdatedAt = time.Now()
 	r.Declarations[id] = d
 	return d.Version, nil
+}
+
+func (r *fakeRepo) UpdateSarDeclarationStructuredContext(_ context.Context, _ repositories.Executor, id uuid.UUID,
+	expectedVersion int, document []byte, sc *models.SarStructuredContext,
+) (int, error) {
+	return r.updateVersioned(id, expectedVersion, func(d *models.SarDeclaration) {
+		d.Document, d.StructuredContext = document, sc
+	})
+}
+
+func (r *fakeRepo) UpdateSarDeclarationNarrative(_ context.Context, _ repositories.Executor, id uuid.UUID,
+	sc models.SarStructuredContext,
+) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	d, ok := r.Declarations[id]
+	if !ok {
+		return models.NotFoundError
+	}
+	d.StructuredContext = &sc
+	r.Declarations[id] = d
+	return nil
 }
 
 func settingsKey(orgId uuid.UUID, family string) string { return orgId.String() + "/" + family }
@@ -371,6 +467,15 @@ func (r *fakeRepo) ListSarDeclarationExports(_ context.Context, _ repositories.E
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
 	return out, nil
+}
+
+func (r *fakeRepo) GetLatestSarDeclarationExportMeta(ctx context.Context, exec repositories.Executor, declarationId uuid.UUID) (*models.SarDeclarationExport, error) {
+	list, err := r.ListSarDeclarationExports(ctx, exec, declarationId)
+	if err != nil || len(list) == 0 {
+		return nil, err
+	}
+	e := list[0]
+	return &e, nil
 }
 
 func (r *fakeRepo) GetSarDeclarationExportsSummary(ctx context.Context, exec repositories.Executor, declarationId uuid.UUID) (int, *time.Time, error) {

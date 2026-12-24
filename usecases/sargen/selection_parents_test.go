@@ -132,7 +132,8 @@ func TestAutoParents_TableWithoutSemanticsIsAdded(t *testing.T) {
 
 	_, err := uc.UpdateSelection(f.Ctx, declId, 1, []core.SelectionAdd{{Ref: selRef("transactions", "t1")}}, nil)
 	require.NoError(t, err)
-	assert.Equal(t, map[string]bool{"transactions/t1": false, "accounts/a1": true}, selectedTables(f))
+	assert.Equal(t, false, selectedTables(f)["transactions/t1"])
+	assert.Equal(t, true, selectedTables(f)["accounts/a1"])
 }
 
 func TestAutoParents_ToManyLinksNeverFollowed(t *testing.T) {
@@ -187,6 +188,28 @@ func TestAutoParents_CapOfFifty(t *testing.T) {
 	// deterministic: the 50 first accounts by id
 	assert.Contains(t, selectedTables(f), "accounts/a49")
 	assert.NotContains(t, selectedTables(f), "accounts/a50")
+}
+
+// The response says when the cap left objects out.
+func TestContext_TruncationIsReported(t *testing.T) {
+	uc, f, declId := selSetup(t)
+	parentsModel(f)
+	now := time.Now()
+	var adds []core.SelectionAdd
+	for i := 0; i < 60; i++ {
+		acc, id := fmt.Sprintf("a%02d", i), fmt.Sprintf("t%02d", i)
+		f.Ingested.Put("accounts", acc, map[string]any{"object_id": acc}, now)
+		addTrigger(f, id, acc)
+		adds = append(adds, core.SelectionAdd{Ref: selRef("transactions", id)})
+	}
+	st, err := uc.UpdateSelection(f.Ctx, declId, 1, adds[:10], nil)
+	require.NoError(t, err)
+	assert.False(t, st.ContextTruncated, "10 accounts fit")
+
+	st, err = uc.UpdateSelection(f.Ctx, declId, st.Declaration.Version, adds[10:], nil)
+	require.NoError(t, err)
+	assert.True(t, st.ContextTruncated, "60 accounts do not fit in 50")
+	assert.Equal(t, maxAutoAddedPerDeclaration, countAuto(f))
 }
 
 // At the cap, the slot freed by a removal goes to the parent of the analyst row
