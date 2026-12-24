@@ -185,6 +185,26 @@ func (e *EnforceSecurity) DeleteApiKey(apiKey models.ApiKey) error {
 	return args.Error(0)
 }
 
+func (e *EnforceSecurity) ListPersonalAccessTokens(organizationId uuid.UUID) (models.UserId, error) {
+	args := e.Called(organizationId)
+	return args.Get(0).(models.UserId), args.Error(1)
+}
+
+func (e *EnforceSecurity) CreatePersonalAccessToken(organizationId uuid.UUID, permissions []models.Permission) (models.UserId, error) {
+	args := e.Called(organizationId, permissions)
+	return args.Get(0).(models.UserId), args.Error(1)
+}
+
+func (e *EnforceSecurity) UpdatePersonalAccessToken(apiKey models.ApiKey, added []models.Permission) error {
+	args := e.Called(apiKey, added)
+	return args.Error(0)
+}
+
+func (e *EnforceSecurity) DeletePersonalAccessToken(apiKey models.ApiKey) error {
+	args := e.Called(apiKey)
+	return args.Error(0)
+}
+
 func (e *EnforceSecurity) CreateOrganization() error {
 	args := e.Called()
 	return args.Error(0)
