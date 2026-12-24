@@ -325,6 +325,7 @@ func TestAgent_FormatInstructionsMissingIsAnError(t *testing.T) {
 
 func TestAgent_FormatWithoutInstructionsIsUnchanged(t *testing.T) {
 	tc := agentToolContext(t)
+	tc.Format = instructedFormat{Format: tc.Format} // implements the interface, empty path
 	llm := newScriptedLLM(FinalStep(agFinal()))
 	out, err := agRun(t, llm, fakeAgentPrompts{}, AgentLimits{}, tc, agentSpec("fill", agentPersonPath))
 	require.NoError(t, err)
@@ -380,9 +381,13 @@ func TestAgent_UnusableTemplateFailsLikeAMissingPrompt(t *testing.T) {
 		"unknown key":  {models.SarGenerationSystemPromptPath: "{{.no_such_key}}"},
 	} {
 		t.Run(name, func(t *testing.T) {
+			tc := agentToolContext(t)
 			texts["prompts/fill.md"] = "STEP PROMPT"
+			if p := tc.Format.InstructionsPromptPath(); p != "" {
+				texts[p] = "CONVENTIONS"
+			}
 			llm := newScriptedLLM(FinalStep(agFinal()))
-			_, err := agRun(t, llm, mapPrompts{texts: texts}, AgentLimits{}, agentToolContext(t), agentSpec("fill", agentPersonPath))
+			_, err := agRun(t, llm, mapPrompts{texts: texts}, AgentLimits{}, tc, agentSpec("fill", agentPersonPath))
 			require.Error(t, err)
 			assert.True(t, errors.Is(err, ErrPromptMissing), "the job fails without retry")
 			assert.Regexp(t, `^unusable prompt: sar_generation/(task|system)\.md$`, err.Error())
@@ -438,7 +443,7 @@ func TestAgent_AnalystTextNeverShowsModelWordingOrStepKind(t *testing.T) {
 	tc := agentToolContext(t)
 	spec := core.TaskSpec{Kind: "understanding", PromptPath: "prompts/understanding.md"}
 	run := &agentRun{
-		tc: tc, spec: spec, mode: modeStructured, tr: newTrace("", ""),
+		tc: tc, spec: spec, mode: modeFills, tr: newTrace("", ""),
 		chk: newChecker(tc, spec, tc.TaskId, nil),
 	}
 

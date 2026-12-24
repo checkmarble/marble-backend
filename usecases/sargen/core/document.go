@@ -57,6 +57,10 @@ type Computation struct {
 	// same value from the same Inputs keeps the correction; another value or
 	// other inputs replace it.
 	Result string `json:"result,omitempty"`
+	// LeftOut identifies what the computation read but left out of the value (the
+	// transactions without a direction and what they add up to). Opaque: what the
+	// analyst said of the value, confirmed or corrected, holds while it is the same.
+	LeftOut string `json:"left_out,omitempty"`
 }
 
 // Value is the content of one document path, with how it was obtained.
@@ -285,4 +289,14 @@ func (d *Document) UnmarshalJSON(data []byte) error {
 		d.NextKey = map[Path]int{}
 	}
 	return nil
+}
+
+// ValueAt returns the value stored at p, false when there is none (a nil
+// document has none).
+func (d *Document) ValueAt(p Path) (Value, bool) {
+	if d == nil {
+		return Value{}, false
+	}
+	v, ok := d.Values[p]
+	return v, ok
 }

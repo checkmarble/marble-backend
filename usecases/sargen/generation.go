@@ -75,6 +75,7 @@ type SarGenerationRepository interface {
 	ListSarQuestions(ctx context.Context, exec repositories.Executor, declarationId uuid.UUID, status models.SarQuestionStatus) ([]models.SarQuestion, error)
 	GetSarQuestion(ctx context.Context, exec repositories.Executor, id uuid.UUID) (models.SarQuestion, error)
 	CloseSarQuestions(ctx context.Context, exec repositories.Executor, ids []uuid.UUID, status models.SarQuestionStatus, closedBy *uuid.UUID) error
+	CreateSarQuestions(ctx context.Context, exec repositories.Executor, qs []models.SarQuestion) error
 }
 
 // GenerationEnqueuer is satisfied by repositories.TaskQueueRepository: it
@@ -95,7 +96,7 @@ type AiAccessChecker interface {
 type caseReviewAiAccess interface {
 	HasAiCaseReviewEnabled(ctx context.Context, orgId uuid.UUID) (bool, error)
 	// CheckSarGenerationConfigured refuses (ForbiddenError, code sar_ai_unavailable) when
-	// the server AI configuration (provider, models) cannot run a generation.
+	// the server AI configuration (provider, models, prompts) cannot run a generation.
 	CheckSarGenerationConfigured() error
 }
 

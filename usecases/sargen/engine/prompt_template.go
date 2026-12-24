@@ -67,6 +67,9 @@ type taskPromptData struct {
 	ReferencedObjects string
 	ContextOnly       bool
 	ContextOnlyMarker string
+	// CaseContext is the data block of the case (decisions, rules, events),
+	// for the tasks that need it (core.TaskSpec.NeedsCaseContext).
+	CaseContext string
 	// TaskData is the data block of the task payload.
 	TaskData string
 }
@@ -90,6 +93,7 @@ func (d taskPromptData) asMap() map[string]any {
 		"referenced_objects":     d.ReferencedObjects,
 		"context_only":           d.ContextOnly,
 		"context_only_marker":    d.ContextOnlyMarker,
+		"case_context":           d.CaseContext,
 		"task_data":              d.TaskData,
 	}
 }

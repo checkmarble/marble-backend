@@ -29,6 +29,7 @@ const (
 	SarCodeInvalidRequest            SarErrorCode = "sar_invalid_request"
 	SarCodeNotGenerated              SarErrorCode = "sar_not_generated"
 	SarCodeQuestionClosed            SarErrorCode = "sar_question_closed"
+	SarCodeQuestionBlocking          SarErrorCode = "sar_question_not_dismissable"
 	SarCodeAlreadySelected           SarErrorCode = "sar_already_selected"
 	SarCodeGenerationNotRelaunchable SarErrorCode = "sar_generation_not_relaunchable"
 )
