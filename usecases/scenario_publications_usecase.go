@@ -172,24 +172,12 @@ func (usecase *ScenarioPublicationUsecase) ExecuteScenarioPublicationAction(
 				return nil, err
 			}
 			if len(scenarioAndIteration.Iteration.ScreeningConfigs) > 0 {
-				featureAccess, err := usecase.featureAccessReader.GetOrganizationFeatureAccess(ctx, organizationId, nil)
+				blocker, err := usecase.screeningBlocker(ctx, org)
 				if err != nil {
 					return nil, err
 				}
-				if !featureAccess.Sanctions.IsAllowed() {
-					return nil, errors.Wrapf(models.ForbiddenError,
-						"screening feature access is missing: status is %s", featureAccess.Sanctions)
-				}
-
-				screeningProvider := org.GetScreeningProviderFor(models.ScreeningFeatureTransactionMonitoring)
-
-				isConfigured, err := usecase.screeningRequirements.IsConfigured(ctx, screeningProvider)
-				if err != nil {
-					return nil, errors.Wrapf(err,
-						"could not check whether screening was provided configured for %s", screeningProvider)
-				}
-				if !isConfigured {
-					return nil, errors.New("screening is not configured, cannot publish scenario")
+				if blocker != nil {
+					return nil, blocker
 				}
 			}
 
@@ -205,6 +193,41 @@ func (usecase *ScenarioPublicationUsecase) ExecuteScenarioPublicationAction(
 				usecase.enforceSecurity.UserId(),
 			)
 		})
+}
+
+// screeningBlocker returns why scenarios using screening cannot be published in the organization,
+// nil if they can. The second value is a failure of the check itself.
+func (usecase *ScenarioPublicationUsecase) screeningBlocker(
+	ctx context.Context,
+	org models.Organization,
+) (error, error) {
+	featureAccess, err := usecase.featureAccessReader.GetOrganizationFeatureAccess(ctx, org.Id, nil)
+	if err != nil {
+		return nil, err
+	}
+	if !featureAccess.Sanctions.IsAllowed() {
+		return errors.Wrapf(models.ForbiddenError,
+			"screening feature access is missing: status is %s", featureAccess.Sanctions), nil
+	}
+
+	screeningProvider := org.GetScreeningProviderFor(models.ScreeningFeatureTransactionMonitoring)
+
+	isConfigured, err := usecase.screeningRequirements.IsConfigured(ctx, screeningProvider)
+	if err != nil {
+		// a missing configuration is reported as an error, unlike the failure of the healthcheck it
+		// is a definitive answer
+		var missing models.MissingRequirementError
+		if errors.As(err, &missing) && missing.Reason == models.REQUIREMENT_REASON_MISSING_CONFIGURATION {
+			return errors.Wrapf(err, "screening is not configured for provider %s", screeningProvider), nil
+		}
+		return nil, errors.Wrapf(err,
+			"could not check whether screening was provided configured for %s", screeningProvider)
+	}
+	if !isConfigured {
+		return errors.New("screening is not configured, cannot publish scenario"), nil
+	}
+
+	return nil, nil
 }
 
 func (usecase *ScenarioPublicationUsecase) GetPublicationPreparationStatus(

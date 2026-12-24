@@ -56,6 +56,10 @@ type OrgImport struct {
 	Inboxes     []InboxDto         `json:"inboxes"`
 	Workflows   []ImportWorkflow   `json:"workflows"`
 
+	ContinuousScreeningConfigs []ImportContinuousScreeningConfig `json:"continuous_screening_configs,omitempty"`
+	Scoring                    *ImportScoring                    `json:"scoring,omitempty"`
+	AiSettings                 *AiSettingDto                     `json:"ai_settings,omitempty"`
+
 	Seeds ImportSeeds `json:"seeds"`
 }
 
@@ -69,6 +73,13 @@ type ImportDataModel struct {
 	Links             []LinkToSingle                           `json:"links"`
 	Pivots            []PivotMetadata                          `json:"pivots"`
 	NavigationOptions map[string][]CreateNavigationOptionInput `json:"navigation_options"`
+	// Display options, keyed by table ID.
+	Options map[string]ImportDataModelOptions `json:"options,omitempty"`
+}
+
+type ImportDataModelOptions struct {
+	DisplayedFields []string `json:"displayed_fields"`
+	FieldOrder      []string `json:"field_order"`
 }
 
 type ImportTag struct {
@@ -81,11 +92,90 @@ type ImportCustomList struct {
 	CustomList
 
 	Values []string `json:"values"`
+	// The list is soft-deleted, and exported because the configuration still reads it.
+	Deleted bool `json:"deleted,omitempty"`
 }
 
 type ImportScenario struct {
 	Scenario  ScenarioDto              `json:"scenario"`
 	Iteration ScenarioIterationBodyDto `json:"iteration"`
+	// The iteration is imported without being committed nor published.
+	Draft bool `json:"draft,omitempty"`
+	// Keyed by the ID of the screening config. Kept apart from ScreeningConfig, which is also the
+	// DTO of the API.
+	ScreeningConfigExtras map[string]ImportScreeningConfigExtras `json:"screening_config_extras,omitempty"`
+}
+
+type ImportScreeningConfigExtras struct {
+	Weights map[string]float64 `json:"weights,omitzero"`
+	// ScreeningConfig omits an empty list of datasets, which differs from no list at all.
+	EmptyDatasets bool `json:"empty_datasets,omitempty"`
+}
+
+// ImportContinuousScreeningConfig is an enabled continuous screening config. The monitored objects
+// and the results are data, which is not exported.
+type ImportContinuousScreeningConfig struct {
+	Name        string    `json:"name"`
+	Description string    `json:"description"`
+	InboxId     uuid.UUID `json:"inbox_id"`
+	// Datasets and filters only make sense for this provider.
+	Provider       models.ScreeningProvider      `json:"provider"`
+	ObjectTypes    []string                      `json:"object_types"`
+	Algorithm      string                        `json:"algorithm"`
+	Datasets       []string                      `json:"datasets"`
+	Filters        models.ScreeningConfigFilters `json:"filters"`
+	MatchThreshold int                           `json:"match_threshold"`
+	MatchLimit     int                           `json:"match_limit"`
+	Weights        map[string]float64            `json:"weights"`
+}
+
+// The scoring DTOs are defined here because dto/scoring imports this package.
+type ImportScoring struct {
+	Settings *ImportScoringSettings `json:"settings,omitempty"`
+	// At most one per record type: the committed one, else the draft.
+	Rulesets []ImportScoringRuleset `json:"rulesets"`
+}
+
+type ImportScoringSettings struct {
+	MaxRiskLevel int `json:"max_risk_level"`
+}
+
+type ImportScoringRuleset struct {
+	RecordType             string              `json:"record_type"`
+	Name                   string              `json:"name"`
+	Description            string              `json:"description"`
+	Thresholds             []int               `json:"thresholds"`
+	CooldownSeconds        int                 `json:"cooldown_seconds"`
+	ScoringIntervalSeconds int                 `json:"scoring_interval_seconds"`
+	Draft                  bool                `json:"draft,omitempty"`
+	Rules                  []ImportScoringRule `json:"rules"`
+}
+
+type ImportScoringRule struct {
+	StableId    uuid.UUID `json:"stable_id"`
+	Name        string    `json:"name"`
+	Description string    `json:"description"`
+	RiskType    string    `json:"risk_type"`
+	Ast         NodeDto   `json:"ast"`
+}
+
+type OrgImportResultDto struct {
+	OrgId    uuid.UUID             `json:"org_id"`
+	Warnings []OrgImportWarningDto `json:"warnings"`
+}
+
+type OrgImportWarningDto struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+func AdaptOrgImportResultDto(result models.OrgImportResult) OrgImportResultDto {
+	return OrgImportResultDto{
+		OrgId: result.OrgId,
+		Warnings: pure_utils.Map(result.Warnings, func(w models.OrgImportWarning) OrgImportWarningDto {
+			return OrgImportWarningDto{Code: w.Code, Message: w.Message}
+		}),
+	}
 }
 
 type ImportWorkflow struct {
