@@ -58,4 +58,6 @@ type WorkerConfig struct {
 	CreateFullDatasetInterval    time.Duration
 	GraphBuildInterval           time.Duration
 	continuousScreeningBucketUrl string
+	csIndexingMonitorInterval    time.Duration
+	csIndexingAlertThreshold     time.Duration
 }

@@ -344,6 +344,7 @@ type ContinuousScreeningClientDataIndexingSummary struct {
 	JobDate    time.Time // full dataset file creation time
 	TotalItems int
 	Version    string
+	IndexedAt  *time.Time // when Motiva was first seen with this version loaded, nil if not yet
 }
 
 type EnrichedContinuousScreeningUpdateJob struct {
@@ -468,6 +469,9 @@ type ContinuousScreeningDatasetFile struct {
 	FilePath  string
 	CreatedAt time.Time
 	UpdatedAt time.Time
+	// When Motiva was first seen with this version (or a newer one) loaded in its index.
+	// Nil while the file is not indexed yet.
+	IndexedAt *time.Time
 }
 
 type ContinuousScreeningDeltaTrack struct {
