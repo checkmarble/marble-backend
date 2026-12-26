@@ -2,6 +2,8 @@ package repositories
 
 import (
 	"context"
+	"fmt"
+	"math"
 	"regexp"
 	"strings"
 	"testing"
@@ -202,7 +204,7 @@ func TestIngestedDataQueryAggregatedValueWithSimpleFilter(t *testing.T) {
 	SELECT AVG(int_var)::float8
 	FROM "test_schema"."first"
 	WHERE "test_schema"."first".valid_until = $1
-	AND "test_schema"."first"."int_var" = $2
+	AND "test_schema"."first"."int_var" = $2::bigint
 	AND "test_schema"."first"."bool_var" <> $3
 	`
 	assert.Equal(t, stripQuery(expected), stripQuery(sql))
@@ -316,6 +318,78 @@ AND CASE
 `
 
 	assert.Equal(t, stripQuery(expected), stripQuery(sql))
+}
+
+func TestIngestedDataQueryAggregatedValueWithIntOutOfInt4Range(t *testing.T) {
+	value := int64(math.MaxInt32) + 1
+
+	for _, operator := range []ast.FilterOperator{
+		ast.FILTER_EQUAL,
+		ast.FILTER_NOT_EQUAL,
+		ast.FILTER_GREATER,
+		ast.FILTER_GREATER_OR_EQUAL,
+		ast.FILTER_LESSER,
+		ast.FILTER_LESSER_OR_EQUAL,
+	} {
+		t.Run(string(operator), func(t *testing.T) {
+			query, err := createQueryAggregated(
+				TransactionTest{},
+				utils.DummyTableNameFirst,
+				utils.DummyFieldNameForInt,
+				models.Int,
+				ast.AGGREGATOR_COUNT,
+				[]models.FilterWithType{{
+					Filter: ast.Filter{
+						TableName: utils.DummyTableNameFirst,
+						FieldName: utils.DummyFieldNameForInt,
+						Operator:  operator,
+						Value:     value,
+					},
+					FieldType: models.Int,
+				}},
+				map[string]any{},
+			)
+			assert.NoError(t, err)
+
+			sql, args, err := query.ToSql()
+			assert.NoError(t, err)
+			assert.Equal(t, []any{"Infinity", value}, args)
+			expected := fmt.Sprintf(`
+				SELECT COUNT(*)
+				FROM "test_schema"."first"
+				WHERE "test_schema"."first".valid_until = $1
+				AND "test_schema"."first"."int_var" %s $2::bigint
+			`, operator)
+			assert.Equal(t, stripQuery(expected), stripQuery(sql))
+		})
+	}
+}
+
+func TestIngestedDataQueryAggregatedValueWithFloatOnIntField(t *testing.T) {
+	tests := []struct {
+		name  string
+		value float64
+		cast  string
+	}{
+		{"in the int4 range", 1000, "bigint"},
+		{"largest value below 2^63", math.Nextafter(1<<63, 0), "bigint"},
+		{"2^63", 1 << 63, "float8"},
+		{"above 2^63", 1e20, "float8"},
+		{"below -2^63", -1e20, "float8"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			query, err := addConditionForOperator(NewQueryBuilder().Select("*").From("t"),
+				"amount", models.Int, ast.FILTER_GREATER_OR_EQUAL, tt.value)
+			assert.NoError(t, err)
+
+			sql, args, err := query.ToSql()
+			assert.NoError(t, err)
+			assert.Equal(t, []any{tt.value}, args)
+			assert.Equal(t, "SELECT * FROM t WHERE amount >= $1::"+tt.cast, sql)
+		})
+	}
 }
 
 func TestIngestedDataQueryAggregatedValueWithIsMultipleOfFilter(t *testing.T) {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -745,9 +746,30 @@ func (repo *IngestedDataReadRepositoryImpl) QueryAggregatedValue(
 	return result, nil
 }
 
+var comparisonOperators = []ast.FilterOperator{
+	ast.FILTER_EQUAL,
+	ast.FILTER_NOT_EQUAL,
+	ast.FILTER_GREATER,
+	ast.FILTER_GREATER_OR_EQUAL,
+	ast.FILTER_LESSER,
+	ast.FILTER_LESSER_OR_EQUAL,
+}
+
 func addConditionForOperator(query squirrel.SelectBuilder, fieldName string, fieldType models.DataType,
 	operator ast.FilterOperator, value any,
 ) (squirrel.SelectBuilder, error) {
+	if fieldType == models.Int && slices.Contains(comparisonOperators, operator) {
+		// Without the cast, postgres gives the parameter the type of the column (INTEGER) and pgx fails to encode
+		// the values that do not fit in it.
+		cast := "bigint"
+		if f, ok := value.(float64); ok && math.Abs(f) >= 1<<63 {
+			// These values do not fit in a bigint either. The cast to float8 is only for them: it prevents postgres
+			// from using an index on the column.
+			cast = "float8"
+		}
+		return query.Where(fmt.Sprintf("%s %s ?::%s", fieldName, operator, cast), value), nil
+	}
+
 	switch operator {
 	case ast.FILTER_EQUAL, ast.FILTER_IS_IN_LIST:
 		return query.Where(squirrel.Eq{fieldName: value}), nil
