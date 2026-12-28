@@ -31,14 +31,17 @@ func (client *RedisClient) NewExecutor(orgId uuid.UUID, prefixes ...string) *Red
 	}
 }
 
+// WithOrg returns a copy scoped to the organization. The receiver is left untouched, so that scoping one
+// call cannot change the keys of another call made through the same executor.
 func (exec *RedisExecutor) WithOrg(orgId uuid.UUID) *RedisExecutor {
 	if exec == nil {
 		return nil
 	}
 
-	exec.orgId = orgId
+	scoped := *exec
+	scoped.orgId = orgId
 
-	return exec
+	return &scoped
 }
 
 func (exec *RedisExecutor) Key(keys ...string) string {
