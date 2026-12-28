@@ -24,8 +24,8 @@ permissions:
   contents: read
 
 jobs:
-  publish:
-    name: Publish image
+  deploy:
+    name: Deploy
     environment: ${{ inputs.environment }}
     runs-on: ubuntu-26.04
     permissions:
@@ -85,33 +85,14 @@ jobs:
             --multi-arch all --preserve-digests \
             "docker://$COMMIT_IMAGE" "docker://$VERSION_IMAGE"
 
-  rollout:
-    name: Roll out
-    needs: publish
-    if: inputs.rollout
-    environment: ${{ inputs.environment }}
-    runs-on: ubuntu-26.04
-    permissions:
-      contents: read
-      id-token: write # needed for using open id token to authenticate with GCP services
-    env:
-      VERSION_IMAGE: europe-west1-docker.pkg.dev/marble-infra/marble/marble-backend:${{ inputs.version }}
-    steps:
-      - name: Authentication to GCP
-        uses: google-github-actions/auth@v3
-        env:
-          FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-        with:
-          project_id: ${{ vars.GCP_PROJECT_ID }}
-          workload_identity_provider: ${{ vars.WORKLOAD_IDENTITY_PROVIDER_ID }}
-          service_account: ${{ vars.SERVICE_ACCOUNT_EMAIL }}
-
       - name: Set up Cloud SDK
+        if: inputs.rollout
         uses: google-github-actions/setup-gcloud@v3
         env:
           FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
       - name: Deploy migration job
+        if: inputs.rollout
         run: |
           gcloud run jobs deploy migrations \
             --quiet \
@@ -122,6 +103,7 @@ jobs:
             --image="$VERSION_IMAGE"
 
       - name: Deploy server
+        if: inputs.rollout
         run: |
           gcloud run deploy marble-backend \
             --quiet \
@@ -129,6 +111,7 @@ jobs:
             --region="europe-west1"
 
       - name: Deploy analytics server
+        if: inputs.rollout
         run: |
           gcloud run deploy marble-analytics-backend \
             --quiet \
@@ -136,6 +119,7 @@ jobs:
             --region="europe-west1"
 
       - name: Deploy execute async worker service
+        if: inputs.rollout
         run: |
           gcloud run deploy marble-backend-worker \
             --quiet \
@@ -144,8 +128,8 @@ jobs:
 
   docs:
     name: Publish API documentation
-    needs: rollout
-    if: inputs.environment == 'production'
+    needs: deploy
+    if: inputs.environment == 'production' && inputs.rollout
     runs-on: ubuntu-26.04
     permissions:
       contents: read
