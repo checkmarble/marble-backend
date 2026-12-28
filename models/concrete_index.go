@@ -1,8 +1,9 @@
 package models
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"slices"
 	"strings"
 
@@ -11,8 +12,7 @@ import (
 )
 
 const (
-	MAX_POSTGRES_INDEX_NAME_LENGTH      = 63
-	MAX_INDEX_NAME_LENGTH_BEFORE_SUFFIX = 53
+	MAX_POSTGRES_INDEX_NAME_LENGTH = 63
 )
 
 type UnicityIndex struct {
@@ -50,10 +50,8 @@ func (i ConcreteIndex) IsSubset(rhs ConcreteIndex) bool {
 	return true
 }
 
-// Custom marshaller to ensure the name is initialized before marshaling
+// Custom marshaller: stores the resolved name, so that a job carries the exact name it was queued with
 func (i ConcreteIndex) MarshalJSON() ([]byte, error) {
-	// Ensure the name is initialized before marshaling
-	i.setName()
 	type concreteIndexJSON struct {
 		TableName string   `json:"TableName"` //nolint:tagliatelle
 		IndexName string   `json:"IndexName"` //nolint:tagliatelle
@@ -63,7 +61,7 @@ func (i ConcreteIndex) MarshalJSON() ([]byte, error) {
 	}
 	return json.Marshal(concreteIndexJSON{
 		TableName: i.TableName,
-		IndexName: i.name,
+		IndexName: i.Name(),
 		Indexed:   i.Indexed,
 		Included:  i.Included,
 		Type:      int(i.Type),
@@ -91,46 +89,117 @@ func (i *ConcreteIndex) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-func (i *ConcreteIndex) setName() {
-	if i.name != "" {
-		return
-	}
-	// postgresql enforces a 63 character length limit on all identifiers
-	prefix := ""
+func (i ConcreteIndex) kindPrefix() string {
 	switch i.Type {
 	case IndexTypeNavigation:
-		prefix = "nav"
-	case IndexTypeAggregation:
-		prefix = "idx"
+		return "nav"
 	case IndexTypeIngestedObjectsSearch:
-		prefix = "obj"
+		return "obj"
 	case IndexTypeLifecycleActive:
-		prefix = "gca"
+		return "gca"
 	case IndexTypeLifecycleStale:
-		prefix = "gcs"
+		return "gcs"
 	default:
-		prefix = "idx"
+		return "idx"
 	}
-
-	indexedNames := strings.Join(i.Indexed, "-")
-	out := fmt.Sprintf("%s_%s_%s", prefix, i.TableName, indexedNames)
-	randomId := pure_utils.NewId().String()
-	length := min(len(out), MAX_INDEX_NAME_LENGTH_BEFORE_SUFFIX)
-
-	withRandomSuffix := out[:length] + "_" + randomId
-	i.name = withRandomSuffix[:min(len(withRandomSuffix), MAX_POSTGRES_INDEX_NAME_LENGTH)]
 }
 
-// Returns the name of the index. Is generated based on the indexed table name and the indexed columns.
-// Is suffixed with a random id to avoid collisions when creating indexes on postgres (e.g. if a previous version
-// of the index exists but is invalid).
-// Includes logic to truncate the index name length to 63 chars max, so that name truncation by Postgres does not
-// interfere with the index name comparison logic.
-func (i *ConcreteIndex) Name() string {
-	if i.name == "" {
-		i.setName()
+// AccessMethod is the PostgreSQL index access method the index is built with.
+func (i ConcreteIndex) AccessMethod() string {
+	if i.Type == IndexTypeIngestedObjectsSearch {
+		return "gin"
 	}
-	return i.name
+	return "btree"
+}
+
+// KeyOperatorClass is the operator class of every key column, empty for the default one.
+func (i ConcreteIndex) KeyOperatorClass() string {
+	if i.Type == IndexTypeIngestedObjectsSearch {
+		return "gin_trgm_ops"
+	}
+	return ""
+}
+
+// KeyDirection is the sort direction of every key column, empty for the default one.
+func (i ConcreteIndex) KeyDirection() string {
+	if i.Type == IndexTypeIngestedObjectsSearch {
+		return ""
+	}
+	return "DESC"
+}
+
+// Predicate is the WHERE clause the index is restricted to, without the WHERE keyword.
+func (i ConcreteIndex) Predicate() string {
+	if i.Type == IndexTypeLifecycleStale {
+		return "valid_until!='infinity'"
+	}
+	return "valid_until='infinity'"
+}
+
+type canonicalKey struct {
+	Column        string `json:"column"`
+	Direction     string `json:"direction"`
+	OperatorClass string `json:"operator_class"`
+}
+
+type canonicalIndexSpec struct {
+	Kind         string         `json:"kind"`
+	Table        string         `json:"table"`
+	AccessMethod string         `json:"access_method"`
+	Keys         []canonicalKey `json:"keys"`
+	Included     []string       `json:"included"`
+	Predicate    string         `json:"predicate"`
+}
+
+// CanonicalSpec is the serialisation of everything that defines the index in PostgreSQL. Two indexes with the same
+// canonical spec are the same index. Key order is significant, included columns are sorted.
+// Slices are always built non-nil so that nil and empty inputs serialise identically.
+func (i ConcreteIndex) CanonicalSpec() []byte {
+	keys := make([]canonicalKey, 0, len(i.Indexed))
+	for _, col := range i.Indexed {
+		keys = append(keys, canonicalKey{
+			Column:        col,
+			Direction:     i.KeyDirection(),
+			OperatorClass: i.KeyOperatorClass(),
+		})
+	}
+	included := append([]string{}, i.Included...)
+	slices.Sort(included)
+
+	// Marshalling plain strings and slices of strings cannot fail
+	data, _ := json.Marshal(canonicalIndexSpec{
+		Kind:         i.kindPrefix(),
+		Table:        i.TableName,
+		AccessMethod: i.AccessMethod(),
+		Keys:         keys,
+		Included:     included,
+		Predicate:    i.Predicate(),
+	})
+	return data
+}
+
+// Length of the hex digest suffix of index names: 64 bits, enough to tell apart the indexes of one table.
+const INDEX_NAME_HASH_LENGTH = 16
+
+// Returns the name of the index. An explicitly set name (from WithName or from a stored job) is returned as is.
+// Otherwise the name is derived from the canonical spec of the index, so the same index always gets the same
+// name, in any process. It is computed on each call and never cached, so that a copy of an index whose columns
+// are changed cannot keep the name of the original.
+// Truncated to 63 chars, the PostgreSQL identifier limit, so that PostgreSQL does not truncate it on its own.
+func (i ConcreteIndex) Name() string {
+	if i.name != "" {
+		return i.name
+	}
+
+	digest := sha256.Sum256(i.CanonicalSpec())
+	hash := hex.EncodeToString(digest[:])[:INDEX_NAME_HASH_LENGTH]
+
+	// Only the readable head is truncated, so that the hash suffix is always complete and two specs
+	// that differ only in a long table name still get different names.
+	head := i.kindPrefix() + "_" + i.TableName
+	maxHeadLength := MAX_POSTGRES_INDEX_NAME_LENGTH - len("_") - len(hash)
+	head = head[:min(len(head), maxHeadLength)]
+	return head + "_" + hash
 }
 
 func (i ConcreteIndex) WithName(name string) ConcreteIndex {

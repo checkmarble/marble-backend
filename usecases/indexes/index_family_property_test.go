@@ -89,7 +89,7 @@ func TestRefineIdxFamiliesProducesIndexCoveringBothInputs(t *testing.T) {
 // After the indexes of a set of queries have been created, nothing else must be required for those queries.
 func TestIndexesToCreateFromQueryFamiliesCoverAllQueries(t *testing.T) {
 	r := rand.New(rand.NewSource(42))
-	for range 20_000 {
+	for range 100_000 {
 		queries := set.NewHashSet[models.AggregateQueryFamily](0)
 		for range 1 + r.Intn(5) {
 			queries.Insert(randomQueryFamily(r))

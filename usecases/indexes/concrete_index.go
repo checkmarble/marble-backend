@@ -25,10 +25,13 @@ func selectConcreteIndexesToCreate(
 		if family.Last != "" {
 			indexed = append(indexed, family.Last)
 		}
+		// Included columns are not ordered in PostgreSQL, so they are sorted for a deterministic DDL.
+		included := family.Included.Slice()
+		slices.Sort(included)
 		toCreateIdx = append(toCreateIdx, models.ConcreteIndex{
 			TableName: family.TableName,
 			Indexed:   indexed,
-			Included:  family.Included.Slice(),
+			Included:  included,
 			Type:      models.IndexTypeAggregation,
 			Status:    models.IndexStatusUnknown,
 		})

@@ -3,6 +3,8 @@ package indexes
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/checkmarble/marble-backend/models"
 	"github.com/checkmarble/marble-backend/models/ast"
@@ -128,6 +130,12 @@ func aggregationNodeToQueryFamily(node ast.Node) (models.AggregateQueryFamily, e
 
 	family := models.NewAggregateQueryFamily(queryTableName)
 
+	// Filters are collected per category first and classified once all of them are read, so that the result
+	// does not depend on their order: "=" wins over a range, and a range wins over any other operator.
+	eqFields := set.New[string](0)
+	ineqFields := set.New[string](0)
+	otherFields := set.New[string](0)
+
 	filters, ok := node.NamedChildren["filters"]
 	if !ok {
 		return family, nil
@@ -157,19 +165,14 @@ func aggregationNodeToQueryFamily(node ast.Node) (models.AggregateQueryFamily, e
 
 		switch ast.FilterOperator(operatorStr) {
 		case ast.FILTER_EQUAL:
-			family.EqConditions.Insert(fieldName)
+			eqFields.Insert(fieldName)
 		case ast.FILTER_GREATER, ast.FILTER_GREATER_OR_EQUAL, ast.FILTER_LESSER, ast.FILTER_LESSER_OR_EQUAL:
-			if !family.EqConditions.Contains(fieldName) {
-				family.IneqConditions.Insert(fieldName)
-			}
+			ineqFields.Insert(fieldName)
 		case ast.FILTER_IS_IN_LIST, ast.FILTER_IS_NOT_IN_LIST, ast.FILTER_NOT_EQUAL,
 			ast.FILTER_IS_EMPTY, ast.FILTER_IS_NOT_EMPTY, ast.FILTER_ENDS_WITH,
 			ast.FILTER_STARTS_WITH, ast.FILTER_FUZZY_MATCH,
 			ast.FILTER_IS_MULTIPLE_OF, ast.FILTER_TIMESTAMP_EXTRACT:
-			if !family.EqConditions.Contains(fieldName) &&
-				!family.IneqConditions.Contains(fieldName) {
-				family.SelectOrOtherConditions.Insert(fieldName)
-			}
+			otherFields.Insert(fieldName)
 
 		default:
 			return models.AggregateQueryFamily{}, errors.Wrap(models.ErrInvalidAST,
@@ -177,8 +180,29 @@ func aggregationNodeToQueryFamily(node ast.Node) (models.AggregateQueryFamily, e
 		}
 	}
 
-	// Columns that are used in the index but not in = or <,>,>=,<= filters are added as columns to be "included" in the index
-	if !family.EqConditions.Contains(aggregatedFieldName) &&
+	eqFields.ForEach(func(f string) bool {
+		family.EqConditions.Insert(f)
+		return true
+	})
+	ineqFields.ForEach(func(f string) bool {
+		if !eqFields.Contains(f) {
+			family.IneqConditions.Insert(f)
+		}
+		return true
+	})
+	otherFields.ForEach(func(f string) bool {
+		if !eqFields.Contains(f) && !ineqFields.Contains(f) {
+			family.SelectOrOtherConditions.Insert(f)
+		}
+		return true
+	})
+
+	// The aggregated column is read by every aggregator but COUNT, whose SQL is COUNT(*).
+	// A missing or unreadable aggregator is treated as reading the column, which only over-includes it.
+	aggregator, err := node.ReadConstantNamedChildString("aggregator")
+	readsAggregatedField := err != nil || ast.Aggregator(aggregator) != ast.AGGREGATOR_COUNT
+	if readsAggregatedField &&
+		!family.EqConditions.Contains(aggregatedFieldName) &&
 		!family.IneqConditions.Contains(aggregatedFieldName) {
 		family.SelectOrOtherConditions.Insert(aggregatedFieldName)
 	}
@@ -197,5 +221,10 @@ func indexesToCreateFromQueryFamilies(
 		).(*set.HashSet[models.IndexFamily, string])
 	}
 	reducedFamiliesToCreate := extractMinimalSetOfIdxFamilies(familiesToCreate)
-	return selectConcreteIndexesToCreate(reducedFamiliesToCreate, existingIndexes)
+	indexes := selectConcreteIndexesToCreate(reducedFamiliesToCreate, existingIndexes)
+	// The families come out of hash sets, so their order is random: sort them for a deterministic output
+	slices.SortFunc(indexes, func(a, b models.ConcreteIndex) int {
+		return strings.Compare(a.Name(), b.Name())
+	})
+	return indexes
 }
