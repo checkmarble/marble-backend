@@ -134,23 +134,37 @@ func (usecase TenantOIDCUsecase) ListDomains(ctx context.Context, tenantId uuid.
 	return usecase.repository.ListTenantDomains(ctx, usecase.executorFactory.NewExecutor(), tenantId)
 }
 
-func (usecase TenantOIDCUsecase) AddDomain(ctx context.Context, tenantId uuid.UUID, domain string) (models.TenantDomain, error) {
+// AddDomain claims a domain for a tenant. It also returns how many users of other
+// tenants already have an email on it: they are left untouched, but keep their
+// address from being used in the tenant.
+func (usecase TenantOIDCUsecase) AddDomain(ctx context.Context, tenantId uuid.UUID, domain string) (models.TenantDomain, int, error) {
 	if err := usecase.enforceSecurity.UpdateTenant(tenantId); err != nil {
-		return models.TenantDomain{}, err
+		return models.TenantDomain{}, 0, err
 	}
 	domain, err := normalizeTenantDomain(domain)
 	if err != nil {
-		return models.TenantDomain{}, err
+		return models.TenantDomain{}, 0, err
 	}
+
+	conflictingUsers := 0
 	now := time.Now()
 	entry := models.TenantDomain{Id: pure_utils.NewId(), TenantId: tenantId, Domain: domain, VerifiedAt: now, CreatedAt: now}
 	err = usecase.transactionFactory.Transaction(ctx, func(tx repositories.Transaction) error {
 		if err := usecase.tenantRepository.LockAndValidateUpdate(ctx, tx, tenantId); err != nil {
 			return err
 		}
-		return usecase.repository.CreateTenantDomain(ctx, tx, entry)
+		if err := usecase.repository.CreateTenantDomain(ctx, tx, entry); err != nil {
+			return err
+		}
+
+		conflictingUsers, err = usecase.repository.CountUsersOfDomainOutsideTenant(ctx, tx, tenantId, domain)
+		return err
 	})
-	return entry, err
+	if err != nil {
+		return models.TenantDomain{}, 0, err
+	}
+
+	return entry, conflictingUsers, nil
 }
 
 func (usecase TenantOIDCUsecase) DeleteDomain(ctx context.Context, tenantId, domainId uuid.UUID) error {

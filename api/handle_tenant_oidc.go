@@ -34,6 +34,11 @@ type tenantDomainResponse struct {
 	CreatedAt  time.Time `json:"created_at"`
 }
 
+type createdTenantDomainResponse struct {
+	tenantDomainResponse
+	ConflictingUsers int `json:"conflicting_users"`
+}
+
 func tenantIDFromParam(c *gin.Context) (uuid.UUID, error) {
 	tenantId, err := uuid.Parse(c.Param("tenant_id"))
 	if err != nil {
@@ -135,11 +140,14 @@ func handlePostTenantDomain(uc usecases.Usecases) gin.HandlerFunc {
 			presentError(ctx, c, errors.Wrap(models.BadParameterError, err.Error()))
 			return
 		}
-		domain, err := usecasesWithCreds(ctx, uc).NewTenantOIDCUsecase().AddDomain(ctx, tenantId, body.Domain)
+		domain, conflictingUsers, err := usecasesWithCreds(ctx, uc).NewTenantOIDCUsecase().AddDomain(ctx, tenantId, body.Domain)
 		if presentError(ctx, c, err) {
 			return
 		}
-		c.JSON(http.StatusCreated, adaptTenantDomain(domain))
+		c.JSON(http.StatusCreated, createdTenantDomainResponse{
+			tenantDomainResponse: adaptTenantDomain(domain),
+			ConflictingUsers:     conflictingUsers,
+		})
 	}
 }
 

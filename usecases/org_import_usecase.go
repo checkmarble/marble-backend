@@ -29,21 +29,22 @@ type OrgImportUsecase struct {
 	transactionFactory executor_factory.TransactionFactory
 	security           security.EnforceSecurityOrgImportImpl
 
-	orgRepository        repositories.OrganizationRepository
-	userRepository       repositories.UserRepository
-	grantRepository      repositories.GrantRepository
-	firebaseAdminer      idp.Adminer
-	dataModelRepository  repositories.DataModelRepository
-	dataModelUsecase     usecase
-	tagRepository        TagUseCaseRepository
-	customListRepository repositories.CustomListRepository
-	scenarioRepository   repositories.ScenarioUsecaseRepository
-	iterationRepository  IterationUsecaseRepository
-	screeningRepository  ScreeningConfigRepository
-	indexEditor          indexes.ClientDbIndexEditor
-	publicationUsecase   *ScenarioPublicationUsecase
-	inboxRepository      InboxRepository
-	workflowRepository   workflowRepository
+	orgRepository          repositories.OrganizationRepository
+	userRepository         repositories.UserRepository
+	grantRepository        repositories.GrantRepository
+	tenantDomainRepository tenantDomainOwnerRepository
+	firebaseAdminer        idp.Adminer
+	dataModelRepository    repositories.DataModelRepository
+	dataModelUsecase       usecase
+	tagRepository          TagUseCaseRepository
+	customListRepository   repositories.CustomListRepository
+	scenarioRepository     repositories.ScenarioUsecaseRepository
+	iterationRepository    IterationUsecaseRepository
+	screeningRepository    ScreeningConfigRepository
+	indexEditor            indexes.ClientDbIndexEditor
+	publicationUsecase     *ScenarioPublicationUsecase
+	inboxRepository        InboxRepository
+	workflowRepository     workflowRepository
 
 	ingestionUsecase IngestionUseCase
 	decisionUsecase  DecisionUsecase
@@ -56,6 +57,7 @@ func NewOrgImportUsecase(
 	organizationRepository repositories.OrganizationRepository,
 	userRepository repositories.UserRepository,
 	grantRepository repositories.GrantRepository,
+	tenantDomainRepository tenantDomainOwnerRepository,
 	firebaseAdminer idp.Adminer,
 	dataModelRepository repositories.DataModelRepository,
 	dataModelUsecase usecase,
@@ -72,26 +74,27 @@ func NewOrgImportUsecase(
 	decisionUsecase DecisionUsecase,
 ) OrgImportUsecase {
 	return OrgImportUsecase{
-		transactionWrapper:   wrapper,
-		transactionFactory:   transactionFactory,
-		security:             security,
-		orgRepository:        organizationRepository,
-		userRepository:       userRepository,
-		grantRepository:      grantRepository,
-		firebaseAdminer:      firebaseAdminer,
-		dataModelRepository:  dataModelRepository,
-		dataModelUsecase:     dataModelUsecase,
-		tagRepository:        tagRepository,
-		customListRepository: customListRepository,
-		scenarioRepository:   scenarioRepository,
-		iterationRepository:  iterationRepository,
-		screeningRepository:  screeningRepository,
-		indexEditor:          indexEditor,
-		publicationUsecase:   publicationUsecase,
-		inboxRepository:      inboxRepository,
-		workflowRepository:   workflowRepository,
-		ingestionUsecase:     ingestionUsecase,
-		decisionUsecase:      decisionUsecase,
+		transactionWrapper:     wrapper,
+		transactionFactory:     transactionFactory,
+		security:               security,
+		orgRepository:          organizationRepository,
+		userRepository:         userRepository,
+		grantRepository:        grantRepository,
+		tenantDomainRepository: tenantDomainRepository,
+		firebaseAdminer:        firebaseAdminer,
+		dataModelRepository:    dataModelRepository,
+		dataModelUsecase:       dataModelUsecase,
+		tagRepository:          tagRepository,
+		customListRepository:   customListRepository,
+		scenarioRepository:     scenarioRepository,
+		iterationRepository:    iterationRepository,
+		screeningRepository:    screeningRepository,
+		indexEditor:            indexEditor,
+		publicationUsecase:     publicationUsecase,
+		inboxRepository:        inboxRepository,
+		workflowRepository:     workflowRepository,
+		ingestionUsecase:       ingestionUsecase,
+		decisionUsecase:        decisionUsecase,
 	}
 }
 
@@ -294,7 +297,7 @@ func (uc *OrgImportUsecase) createOrganization(ctx context.Context, tx repositor
 		return uuid.Nil, err
 	}
 
-	admins, err := uc.createAdmins(ctx, tx, orgId, spec.Admins)
+	admins, err := uc.createAdmins(ctx, tx, org, spec.Admins)
 	if err != nil {
 		return uuid.Nil, err
 	}
@@ -341,24 +344,33 @@ func (uc *OrgImportUsecase) createOrganization(ctx context.Context, tx repositor
 }
 
 func (uc *OrgImportUsecase) createAdmins(ctx context.Context, tx repositories.Transaction,
-	orgId uuid.UUID, admins []dto.CreateUser,
+	org models.Organization, admins []dto.CreateUser,
 ) ([]string, error) {
 	users := make([]string, len(admins))
 
 	for idx, admin := range admins {
+		email := normalizeEmail(admin.Email)
+
+		if err := ensureEmailDomainUsableByTenant(ctx, tx, uc.tenantDomainRepository, email, org.TenantId); err != nil {
+			return nil, err
+		}
+
 		userId, err := uc.userRepository.CreateUser(ctx, tx, models.CreateUser{
-			OrganizationId: orgId,
-			Email:          admin.Email,
+			OrganizationId: org.Id,
+			Email:          email,
 			FirstName:      admin.FirstName,
 			LastName:       admin.LastName,
 			RoleBindings:   models.NativeRoleBindings([]models.Role{models.ADMIN}),
 		})
+		if repositories.IsUniqueViolationError(err) {
+			return nil, errors.Wrap(models.ConflictError, "an admin's email address is already used")
+		}
 		if err != nil {
 			return nil, err
 		}
 
 		if uc.firebaseAdminer != nil {
-			if err := uc.firebaseAdminer.CreateUser(ctx, admin.Email,
+			if err := uc.firebaseAdminer.CreateUser(ctx, email,
 				fmt.Sprintf("%s %s", admin.FirstName, admin.LastName)); err != nil {
 				return nil, err
 			}

@@ -228,6 +228,7 @@ func TestUserUseCaseAddUser(t *testing.T) {
 				transactionFactory:     transactionFactory,
 				userRepository:         userRepository,
 				organizationRepository: organizationRepository,
+				tenantDomainRepository: tenantDomainOwners{},
 			}
 			got, err := usecase.AddUser(context.Background(), createUser)
 			if tt.wantError != nil {

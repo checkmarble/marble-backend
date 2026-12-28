@@ -518,6 +518,7 @@ func (usecases *UsecasesWithCreds) NewUserUseCase() UserUseCase {
 		userRepository:         usecases.Repositories.MarbleDbRepository,
 		grantRepository:        usecases.Repositories.MarbleDbRepository,
 		organizationRepository: usecases.Repositories.MarbleDbRepository,
+		tenantDomainRepository: usecases.Repositories.MarbleDbRepository,
 		firebaseAdmin:          usecases.firebaseAdmin,
 		featureAccessReader:    usecases.NewFeatureAccessReader(),
 	}
@@ -1291,6 +1292,7 @@ func (usecases *UsecasesWithCreds) NewOrgImportUsecase() OrgImportUsecase {
 			EnforceSecurity: usecases.NewEnforceSecurity(),
 			Credentials:     usecases.Credentials,
 		},
+		usecases.Repositories.MarbleDbRepository,
 		usecases.Repositories.MarbleDbRepository,
 		usecases.Repositories.MarbleDbRepository,
 		usecases.Repositories.MarbleDbRepository,

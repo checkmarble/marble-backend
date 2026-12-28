@@ -21,6 +21,8 @@ type TenantOIDCRepository interface {
 	CreateTenantDomain(ctx context.Context, exec Executor, domain models.TenantDomain) error
 	DeleteTenantDomain(ctx context.Context, exec Executor, tenantId, domainId uuid.UUID) error
 	DiscoverTenantOIDCConfigurationByDomain(ctx context.Context, exec Executor, domain string) (models.TenantOIDCConfiguration, error)
+	GetTenantIdByDomain(ctx context.Context, exec Executor, domain string) (*uuid.UUID, error)
+	CountUsersOfDomainOutsideTenant(ctx context.Context, exec Executor, tenantId uuid.UUID, domain string) (int, error)
 }
 
 func (repo *MarbleDbRepository) GetTenantOIDCConfiguration(ctx context.Context, exec Executor, tenantId uuid.UUID) (models.TenantOIDCConfiguration, error) {
@@ -140,6 +142,38 @@ func (repo *MarbleDbRepository) DeleteTenantDomain(ctx context.Context, exec Exe
 	}
 	return ExecBuilder(ctx, exec, NewQueryBuilder().Delete("tenant_domains").
 		Where(squirrel.Eq{"id": domainId, "tenant_id": tenantId}))
+}
+
+func (repo *MarbleDbRepository) GetTenantIdByDomain(ctx context.Context, exec Executor, domain string) (*uuid.UUID, error) {
+	if err := validateMarbleDbExecutor(exec); err != nil {
+		return nil, err
+	}
+
+	return SqlToOptionalRow(ctx, exec, NewQueryBuilder().
+		Select("d.tenant_id").
+		From("tenant_domains d").
+		Join("tenants t ON t.id = d.tenant_id").
+		Where(squirrel.Eq{"d.domain": domain, "t.deleted_at": nil}), func(row pgx.CollectableRow) (uuid.UUID, error) {
+		var tenantId uuid.UUID
+		return tenantId, row.Scan(&tenantId)
+	})
+}
+
+func (repo *MarbleDbRepository) CountUsersOfDomainOutsideTenant(ctx context.Context, exec Executor, tenantId uuid.UUID, domain string) (int, error) {
+	if err := validateMarbleDbExecutor(exec); err != nil {
+		return 0, err
+	}
+
+	return SqlToRow(ctx, exec, NewQueryBuilder().
+		Select("count(*)").
+		From("users u").
+		Join("organizations o ON o.id = u.organization_id").
+		Where(squirrel.Eq{"u.deleted_at": nil}).
+		Where(squirrel.NotEq{"o.tenant_id": tenantId}).
+		Where("lower(split_part(u.email, '@', 2)) = ?", domain), func(row pgx.CollectableRow) (int, error) {
+		var count int
+		return count, row.Scan(&count)
+	})
 }
 
 func (repo *MarbleDbRepository) HasOIDCConfigurationOrDomains(ctx context.Context, exec Executor, tenantIds []uuid.UUID) (bool, error) {

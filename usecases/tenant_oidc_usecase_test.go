@@ -178,7 +178,7 @@ func TestTenantOIDCWritesRejectUnauthorizedTenant(t *testing.T) {
 	ctx := t.Context()
 	require.ErrorIs(t, uc.SaveConfiguration(ctx, tenant, TenantOIDCConfigurationInput{}), models.ForbiddenError)
 	require.ErrorIs(t, uc.DeleteConfiguration(ctx, tenant), models.ForbiddenError)
-	_, err := uc.AddDomain(ctx, tenant, "example.com")
+	_, _, err := uc.AddDomain(ctx, tenant, "example.com")
 	require.ErrorIs(t, err, models.ForbiddenError)
 	require.ErrorIs(t, uc.DeleteDomain(ctx, tenant, uuid.New()), models.ForbiddenError)
 	require.Equal(t, 4, security.calls)

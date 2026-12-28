@@ -26,6 +26,7 @@ type UserUseCase struct {
 	userRepository         repositories.UserRepository
 	grantRepository        repositories.GrantRepository
 	organizationRepository repositories.OrganizationRepository
+	tenantDomainRepository tenantDomainOwnerRepository
 	firebaseAdmin          idp.Adminer
 	featureAccessReader    OrganizationUsecaseFeatureAccessReader
 }
@@ -70,10 +71,14 @@ func (usecase *UserUseCase) AddUser(ctx context.Context, createUser models.Creat
 		ctx,
 		usecase.transactionFactory,
 		func(tx repositories.Transaction) (models.User, error) {
-			// cleanup spaces
-			createUser.Email = strings.TrimSpace(createUser.Email)
-			// lowercase email to maintain uniqueness
-			createUser.Email = strings.ToLower(createUser.Email)
+			createUser.Email = normalizeEmail(createUser.Email)
+
+			if createUser.OrganizationId != uuid.Nil {
+				if err := ensureEmailDomainUsableByTenant(ctx, tx, usecase.tenantDomainRepository,
+					createUser.Email, org.TenantId); err != nil {
+					return models.User{}, err
+				}
+			}
 
 			createdUserUuid, err := usecase.userRepository.CreateUser(ctx, tx, createUser)
 			if repositories.IsUniqueViolationError(err) {
@@ -146,9 +151,31 @@ func (usecase *UserUseCase) UpdateUser(ctx context.Context, updateUser models.Up
 					return models.User{}, err
 				}
 			}
-			if err := usecase.userRepository.UpdateUser(ctx, tx, updateUser); err != nil {
+
+			if updateUser.Email != nil && *updateUser.Email != user.Email {
+				email := normalizeEmail(*updateUser.Email)
+				updateUser.Email = &email
+
+				if user.OrganizationId != uuid.Nil {
+					org, err := usecase.organizationRepository.GetOrganizationById(ctx, tx, user.OrganizationId)
+					if err != nil {
+						return models.User{}, errors.Wrap(err, "GetOrganizationById error")
+					}
+					if err := ensureEmailDomainUsableByTenant(ctx, tx, usecase.tenantDomainRepository,
+						email, org.TenantId); err != nil {
+						return models.User{}, err
+					}
+				}
+			}
+
+			err = usecase.userRepository.UpdateUser(ctx, tx, updateUser)
+			if repositories.IsUniqueViolationError(err) {
+				return models.User{}, errors.Wrap(models.ConflictError, "this email address is already used")
+			}
+			if err != nil {
 				return models.User{}, err
 			}
+
 			return usecase.userRepository.UserById(ctx, tx, updateUser.UserId)
 		},
 	)
