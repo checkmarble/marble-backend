@@ -1148,6 +1148,7 @@ func (usecases *UsecasesWithCreds) NewContinuousScreeningApplyDeltaFileWorker(ra
 		usecases.NewTransactionFactory(),
 		usecases.Repositories.RedisClient,
 		usecases.Repositories.MarbleDbRepository,
+		&usecases.Repositories.ClientDbRepository,
 		usecases.Repositories.TaskQueueRepository,
 		usecases.Repositories.BlobRepository,
 		usecases.Repositories.OpenSanctionsRepository,

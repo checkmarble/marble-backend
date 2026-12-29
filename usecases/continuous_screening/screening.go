@@ -530,6 +530,7 @@ func (uc *ContinuousScreeningUsecase) DismissContinuousScreening(ctx context.Con
 // matches come from the same search even if the object or the entity changed since
 // 5. Re-runs that search excluding the entities already stored and the whitelisted ones.
 //    The search fails if the screening API cannot take the full exclude list
+//    After a list update, only the customers monitored by the configuration are kept
 // 6. Locks the screening, reads it again and checks it is still in review, then filters out matches
 // that already exist in the screening to avoid duplicates
 // 7. Inserts only the new matches into the database
@@ -537,7 +538,8 @@ func (uc *ContinuousScreeningUsecase) DismissContinuousScreening(ctx context.Con
 //   - IsPartial is set to false if the full result set is now loaded
 //   - NumberOfMatches is incremented with the new matches count
 //
-// 9. Returns the updated ContinuousScreeningWithMatches containing all matches (existing + new)
+// 9. Finishes the screening when all its matches are loaded and already reviewed, as no other review will do it
+// 10. Returns the updated ContinuousScreeningWithMatches containing all matches (existing + new)
 //
 // Returns the updated ContinuousScreeningWithMatches containing all matches (existing + newly loaded)
 //
@@ -545,9 +547,11 @@ func (uc *ContinuousScreeningUsecase) DismissContinuousScreening(ctx context.Con
 func (uc *ContinuousScreeningUsecase) LoadMoreContinuousScreeningMatches(
 	ctx context.Context,
 	continuousScreeningId uuid.UUID,
+	reviewerId *models.UserId,
 ) (models.ContinuousScreeningWithMatches, error) {
 	logger := utils.LoggerFromContext(ctx)
 	var continuousScreening models.ContinuousScreeningWithMatches
+	var closure *models.CaseClosure
 
 	err := uc.transactionFactory.Transaction(ctx, func(tx repositories.Transaction) error {
 		// Fetch the continuous screening with matches
@@ -718,10 +722,34 @@ func (uc *ContinuousScreeningUsecase) LoadMoreContinuousScreeningMatches(
 			return err
 		}
 
+		// A review only finishes the screening on its last pending match, and never while it is partial.
+		hasPendingMatch := slices.ContainsFunc(continuousScreening.Matches, func(m models.ContinuousScreeningMatch) bool {
+			return m.Status == models.ScreeningMatchStatusPending
+		})
+		if continuousScreening.IsPartial || hasPendingMatch || continuousScreening.CaseId == nil {
+			return nil
+		}
+		if err := uc.handleNoHitLastMatch(ctx, tx, continuousScreening, reviewerId); err != nil {
+			return err
+		}
+
+		// Fetch again to have the latest state
+		continuousScreening, err = uc.repository.GetContinuousScreeningWithMatchesById(ctx, tx, continuousScreeningId)
+		if err != nil {
+			return err
+		}
+		if continuousScreening.Status == models.ScreeningStatusNoHit {
+			closure, err = uc.caseEditor.CloseCaseIfScreeningsAllNoHit(
+				ctx, tx, pure_utils.PtrValueOrDefault((*string)(reviewerId), ""), continuousScreening.CaseId.String())
+			return err
+		}
 		return nil
 	})
 	if err != nil {
 		return models.ContinuousScreeningWithMatches{}, err
+	}
+	if closure != nil {
+		uc.caseEditor.TrackCaseClosure(ctx, *closure)
 	}
 
 	if err := uc.hydrateContinuousScreening(ctx, &continuousScreening); err != nil {
@@ -782,7 +810,8 @@ func (uc *ContinuousScreeningUsecase) handleConfirmedHit(
 	return nil
 }
 
-// handleNoHitLastMatch processes the last no_hit match by determining final screening status
+// handleNoHitLastMatch determines the final screening status once all the matches are reviewed: after the last
+// no_hit, or when load more finds nothing else to review
 func (uc *ContinuousScreeningUsecase) handleNoHitLastMatch(
 	ctx context.Context,
 	tx repositories.Transaction,

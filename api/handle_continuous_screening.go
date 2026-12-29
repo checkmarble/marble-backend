@@ -487,8 +487,14 @@ func handleLoadMoreContinuousScreeningMatches(uc usecases.Usecases) func(c *gin.
 			return
 		}
 
+		creds, ok := utils.CredentialsFromCtx(ctx)
+		if !ok {
+			presentError(ctx, c, models.ErrUnknownUser)
+			return
+		}
+
 		uc := usecasesWithCreds(ctx, uc).NewContinuousScreeningUsecase()
-		screening, err := uc.LoadMoreContinuousScreeningMatches(ctx, id)
+		screening, err := uc.LoadMoreContinuousScreeningMatches(ctx, id, &creds.ActorIdentity.UserId)
 		if presentError(ctx, c, err) {
 			return
 		}
