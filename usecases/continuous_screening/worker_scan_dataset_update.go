@@ -195,8 +195,11 @@ func (w *ScanDatasetUpdatesWorker) Work(
 				if err != nil {
 					return err
 				}
+				// Custom lists are shared by all providers, but their version is recorded by the first pass that sees
+				// it and skipped by the next ones: create the jobs of all configs now, whatever their provider.
+				isCustomList := strings.HasPrefix(blobInfo.datasetName, models.CustomCatalogPrefix)
 				for _, config := range activeConfigs {
-					if config.Provider != provider {
+					if !isCustomList && config.Provider != provider {
 						continue
 					}
 					ctx := utils.WithOrganizationInContext(ctx, config.OrgId)
@@ -206,7 +209,7 @@ func (w *ScanDatasetUpdatesWorker) Work(
 					}
 
 					update, err := w.repo.CreateContinuousScreeningUpdateJob(ctx, tx, models.CreateContinuousScreeningUpdateJob{
-						Provider:        provider,
+						Provider:        config.Provider,
 						DatasetUpdateId: datasetUpdate.Id,
 						ConfigId:        config.Id,
 						OrgId:           config.OrgId,
