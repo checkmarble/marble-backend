@@ -7,6 +7,7 @@ import (
 	"unicode"
 
 	"github.com/adrg/strutil/metrics"
+	"github.com/blevesearch/bleve/v2/analysis/char/asciifolding"
 	"golang.org/x/text/runes"
 	"golang.org/x/text/transform"
 	"golang.org/x/text/unicode/norm"
@@ -27,11 +28,11 @@ func normalizeAndRemoveDiacritics(s string) string {
 	return result
 }
 
-// NormalizeKeyword applies the same normalization as Yente does on the keyword properties it indexes: lowercase, then
-// accents removed. Use it to compare a raw value with one read from the index.
+// NormalizeKeyword gives the same result as the normalizer Yente applies to the keyword properties it indexes: the
+// Elasticsearch filters "lowercase", then "asciifolding". Use it to compare a raw value with one read from the index.
 // See https://github.com/opensanctions/yente/blob/v5.3.0/yente/search/mapping.py#L21-L26
 func NormalizeKeyword(s string) string {
-	return normalizeAndRemoveDiacritics(strings.ToLower(s))
+	return string(asciifolding.New().Filter([]byte(strings.ToLower(s))))
 }
 
 func onlyLettersAndNumbers(s string) string {
