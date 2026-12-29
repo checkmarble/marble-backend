@@ -9,6 +9,12 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
+func TestNormalizeKeyword(t *testing.T) {
+	assert.Equal(t, "un-sc-1267", NormalizeKeyword("UN-SC-1267"))
+	assert.Equal(t, "tj - nbt", NormalizeKeyword("TJ - NBT"))
+	assert.Equal(t, "liste elargie", NormalizeKeyword("Liste Élargie"))
+}
+
 func TestBagOfWordsSimilarity(t *testing.T) {
 	examples := []struct {
 		s1       string

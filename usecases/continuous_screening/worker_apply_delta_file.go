@@ -717,6 +717,16 @@ func topicsMatchForSection(sectionTopics map[string][]string, record models.Open
 	return true
 }
 
+// The list ids of a config come from the index, where Yente normalizes them ("ofac"), while delta files hold
+// the raw values ("OFAC").
+func programIdsMatchForSection(sectionDatasets []string, record models.OpenSanctionsDeltaFileRecord) bool {
+	programIds := pure_utils.Map(record.Entity.Properties["programId"], pure_utils.NormalizeKeyword)
+
+	return slices.ContainsFunc(sectionDatasets, func(dataset string) bool {
+		return slices.Contains(programIds, pure_utils.NormalizeKeyword(dataset))
+	})
+}
+
 func matchesFilters(updateJob models.EnrichedContinuousScreeningUpdateJob, record models.OpenSanctionsDeltaFileRecord) bool {
 	filters := updateJob.Config.Filters.Resolve()
 
@@ -760,18 +770,8 @@ func matchesFilters(updateJob models.EnrichedContinuousScreeningUpdateJob, recor
 			sectionMatches := true
 
 			// If we searches for specific datasets (programId for Lexis Nexis), break if not found
-			if len(section.Datasets) > 0 {
-				foundDataset := false
-				for _, recordDataset := range record.Entity.Properties["programId"] {
-					if slices.Contains(section.Datasets, recordDataset) {
-						foundDataset = true
-						break
-					}
-				}
-
-				if !foundDataset {
-					sectionMatches = false
-				}
+			if len(section.Datasets) > 0 && !programIdsMatchForSection(section.Datasets, record) {
+				sectionMatches = false
 			}
 
 			// Check whether the record holds the root topic for the section

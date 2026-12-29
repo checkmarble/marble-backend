@@ -48,6 +48,12 @@ func TestMatchesFilters_LexisNexis(t *testing.T) {
 		}
 	}
 
+	sanctionRecordOnLists := func(programIds ...string) models.OpenSanctionsDeltaFileRecord {
+		record := recordWithTopics("sanctions")
+		record.Entity.Properties["programId"] = programIds
+		return record
+	}
+
 	tests := []struct {
 		name     string
 		record   models.OpenSanctionsDeltaFileRecord
@@ -64,6 +70,17 @@ func TestMatchesFilters_LexisNexis(t *testing.T) {
 			// No section matches and global must not let it through.
 			name:     "matches no enabled section",
 			record:   recordWithTopics("sanctions"),
+			expected: false,
+		},
+		{
+			// Delta files keep the original case, configs hold the lowercase value from the index.
+			name:     "matches a configured list written with another case",
+			record:   sanctionRecordOnLists("SECO", "EUList"),
+			expected: true,
+		},
+		{
+			name:     "does not match a list that is not configured",
+			record:   sanctionRecordOnLists("SECO", "OFAC-SDN"),
 			expected: false,
 		},
 	}

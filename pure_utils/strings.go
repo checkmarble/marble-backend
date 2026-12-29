@@ -27,6 +27,12 @@ func normalizeAndRemoveDiacritics(s string) string {
 	return result
 }
 
+// NormalizeKeyword mirrors the normalizer Yente applies to the keyword properties it indexes
+// (lowercase, then accents removed). Use it to compare a raw value with one read from the index.
+func NormalizeKeyword(s string) string {
+	return normalizeAndRemoveDiacritics(strings.ToLower(s))
+}
+
 func onlyLettersAndNumbers(s string) string {
 	var result strings.Builder
 	for _, r := range s {
