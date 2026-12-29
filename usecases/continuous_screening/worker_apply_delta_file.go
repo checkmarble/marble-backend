@@ -290,7 +290,8 @@ func (w *ApplyDeltaFileWorker) Work(ctx context.Context, job *river.Job[models.C
 	defer blob.ReadCloser.Close()
 	jsonReader := json.NewDecoder(blob.ReadCloser)
 
-	redisExec := w.redisClient.NewExecutor(job.Args.OrgId, "deltas")
+	// Several configs can use the same list, and each one must screen its entries.
+	redisExec := w.redisClient.NewExecutor(job.Args.OrgId, "deltas", updateJob.Config.StableId.String())
 
 	saveOffset := func(itemsProcessed int) error {
 		return w.repository.UpsertContinuousScreeningJobOffset(

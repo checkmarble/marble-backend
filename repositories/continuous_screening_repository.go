@@ -548,14 +548,16 @@ func (repo *MarbleDbRepository) UpdateContinuousScreeningsCaseId(ctx context.Con
 	return ExecBuilder(ctx, exec, query)
 }
 
-// This function is used to check if the screening result is the same as the existing one (if exists)
-// Get the latest screening result in review and attached to a case for a given object id and object type
+// GetContinuousScreeningByObjectId returns the latest screening of an object for one config, or nil if there is none.
+// An object can be monitored by several configs, and a screening done for one says nothing about the others.
+// The config is identified by its stable ID, because each edit of a config creates a new row with a new ID.
 func (repo *MarbleDbRepository) GetContinuousScreeningByObjectId(
 	ctx context.Context,
 	exec Executor,
 	objectId string,
 	objectType string,
 	orgId uuid.UUID,
+	configStableId uuid.UUID,
 	status *models.ScreeningStatus,
 	inCase bool,
 ) (*models.ContinuousScreeningWithMatches, error) {
@@ -563,10 +565,24 @@ func (repo *MarbleDbRepository) GetContinuousScreeningByObjectId(
 		return nil, err
 	}
 
+	query := latestContinuousScreeningByObjectQuery(objectId, objectType, orgId, configStableId, status, inCase)
+
+	return SqlToOptionalModel(ctx, exec, query, dbmodels.AdaptContinuousScreeningWithMatches)
+}
+
+func latestContinuousScreeningByObjectQuery(
+	objectId string,
+	objectType string,
+	orgId uuid.UUID,
+	configStableId uuid.UUID,
+	status *models.ScreeningStatus,
+	inCase bool,
+) squirrel.SelectBuilder {
 	query := selectContinuousScreeningWithMatches().
 		Where(squirrel.Eq{"cs.org_id": orgId}).
 		Where(squirrel.Eq{"cs.object_type": objectType}).
 		Where(squirrel.Eq{"cs.object_id": objectId}).
+		Where(squirrel.Eq{"cs.continuous_screening_config_stable_id": configStableId}).
 		OrderBy("cs.created_at DESC").
 		Limit(1)
 
@@ -577,7 +593,7 @@ func (repo *MarbleDbRepository) GetContinuousScreeningByObjectId(
 		query = query.Where("cs.case_id IS NOT NULL")
 	}
 
-	return SqlToOptionalModel(ctx, exec, query, dbmodels.AdaptContinuousScreeningWithMatches)
+	return query
 }
 
 // LockContinuousScreeningById locks the screening until the transaction ends. Every transaction that

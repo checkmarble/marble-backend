@@ -300,3 +300,15 @@ func TestLockContinuousScreeningByIdQueryLocksTheScreening(t *testing.T) {
 	require.Equal(t, "SELECT id FROM continuous_screenings WHERE id = $1 FOR NO KEY UPDATE", sql)
 	require.Equal(t, []any{id.String()}, args)
 }
+
+func TestLatestContinuousScreeningByObjectQueryIsScopedToTheConfig(t *testing.T) {
+	orgId, configStableId := uuid.New(), uuid.New()
+
+	sql, args, err := latestContinuousScreeningByObjectQuery(
+		"customer-1", "customers", orgId, configStableId, nil, false).ToSql()
+
+	require.NoError(t, err)
+	require.Contains(t, sql, "cs.continuous_screening_config_stable_id = $4")
+	require.Contains(t, sql, "ORDER BY cs.created_at DESC LIMIT 1")
+	require.Equal(t, []any{orgId.String(), "customers", "customer-1", configStableId.String()}, args)
+}

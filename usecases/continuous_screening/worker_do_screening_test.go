@@ -206,11 +206,11 @@ func (suite *DoScreeningWorkerTestSuite) TestWork_ObjectUpdated_ScreeningResultU
 	suite.usecase.On("DoScreening", suite.ctx, mock.Anything, ingestedObject, mapping, config,
 		"transactions", "test-object-id").Return(screeningWithMatches, nil)
 	suite.repository.On("GetContinuousScreeningByObjectId", suite.ctx, mock.Anything,
-		suite.objectId, suite.objectType, suite.orgId, mock.MatchedBy(func(status *models.ScreeningStatus) bool {
+		suite.objectId, suite.objectType, suite.orgId, suite.configStableId, mock.MatchedBy(func(status *models.ScreeningStatus) bool {
 			return status == nil
 		}), false).Return(&existingContinuousScreening, nil)
 	suite.repository.On("GetContinuousScreeningByObjectId", suite.ctx, mock.Anything,
-		suite.objectId, suite.objectType, suite.orgId, mock.MatchedBy(func(status *models.ScreeningStatus) bool {
+		suite.objectId, suite.objectType, suite.orgId, suite.configStableId, mock.MatchedBy(func(status *models.ScreeningStatus) bool {
 			return status != nil && *status == models.ScreeningStatusInReview
 		}), true).Return(&existingContinuousScreening, nil)
 	suite.repository.On("InsertContinuousScreening", suite.ctx, mock.Anything, mock.MatchedBy(func(
@@ -361,11 +361,11 @@ func (suite *DoScreeningWorkerTestSuite) TestWork_ObjectUpdated_ScreeningResultC
 	suite.usecase.On("DoScreening", suite.ctx, mock.Anything, ingestedObject, mapping, config,
 		"transactions", "test-object-id").Return(screeningWithMatches, nil)
 	suite.repository.On("GetContinuousScreeningByObjectId", suite.ctx, mock.Anything,
-		suite.objectId, suite.objectType, suite.orgId, mock.MatchedBy(func(status *models.ScreeningStatus) bool {
+		suite.objectId, suite.objectType, suite.orgId, suite.configStableId, mock.MatchedBy(func(status *models.ScreeningStatus) bool {
 			return status == nil
 		}), false).Return(&existingContinuousScreening, nil)
 	suite.repository.On("GetContinuousScreeningByObjectId", suite.ctx, mock.Anything,
-		suite.objectId, suite.objectType, suite.orgId, mock.MatchedBy(func(status *models.ScreeningStatus) bool {
+		suite.objectId, suite.objectType, suite.orgId, suite.configStableId, mock.MatchedBy(func(status *models.ScreeningStatus) bool {
 			return status != nil && *status == models.ScreeningStatusInReview
 		}), true).Return((*models.ContinuousScreeningWithMatches)(nil), nil)
 	suite.repository.On("InsertContinuousScreening", suite.ctx, mock.Anything, mock.MatchedBy(func(
@@ -489,7 +489,7 @@ func (suite *DoScreeningWorkerTestSuite) TestWork_IngestedObjectBeforeLatestScre
 		previousObjectData, nil)
 	// Existing screening is more recent than ingested object
 	suite.repository.On("GetContinuousScreeningByObjectId", suite.ctx, mock.Anything,
-		suite.objectId, suite.objectType, suite.orgId, mock.MatchedBy(func(status *models.ScreeningStatus) bool {
+		suite.objectId, suite.objectType, suite.orgId, suite.configStableId, mock.MatchedBy(func(status *models.ScreeningStatus) bool {
 			return status == nil
 		}), false).Return(&existingContinuousScreening, nil)
 
