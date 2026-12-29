@@ -27,8 +27,9 @@ func normalizeAndRemoveDiacritics(s string) string {
 	return result
 }
 
-// NormalizeKeyword mirrors the normalizer Yente applies to the keyword properties it indexes
-// (lowercase, then accents removed). Use it to compare a raw value with one read from the index.
+// NormalizeKeyword applies the same normalization as Yente does on the keyword properties it indexes: lowercase, then
+// accents removed. Use it to compare a raw value with one read from the index.
+// See https://github.com/opensanctions/yente/blob/v5.3.0/yente/search/mapping.py#L21-L26
 func NormalizeKeyword(s string) string {
 	return normalizeAndRemoveDiacritics(strings.ToLower(s))
 }
