@@ -16,6 +16,12 @@ type TodoKind string
 const (
 	TodoIssue         TodoKind = "issue"
 	TodoLowConfidence TodoKind = "low_confidence"
+	// TodoQuestion is an open LLM question (RefId = question id); blocking when
+	// one of its paths is required, else warning.
+	TodoQuestion TodoKind = "question"
+	// TodoReviewFinding is an open review finding (RefId = question id),
+	// severity review, never blocking.
+	TodoReviewFinding TodoKind = "review_finding"
 )
 
 type TodoSeverity string
@@ -29,9 +35,24 @@ const (
 type TodoItem struct {
 	Kind     TodoKind
 	Severity TodoSeverity
-	Paths    []Path
-	Message  string
-	RefId    *uuid.UUID
+	// Code is a stable machine-readable identifier for items that need one
+	// (e.g. TodoCodeComputedToConfirm); empty otherwise.
+	Code    string
+	Paths   []Path
+	Message string
+	// Params are the parameters of the core issue the item comes from (the front
+	// end translates from Code and Params); nil otherwise.
+	Params map[string]string
+	RefId  *uuid.UUID
+}
+
+// GenerationState is the state of the last generate job: its status (a stale
+// active job reads failed, as in GetJob), its id and its public error.
+type GenerationState struct {
+	Status models.SarJobStatus `json:"status"`
+	JobId  uuid.UUID           `json:"job_id"`
+	// Error is the public message of the job, empty when none.
+	Error string `json:"error"`
 }
 
 type DeclarationState struct {
@@ -43,6 +64,17 @@ type DeclarationState struct {
 	// ExportsCount and LastExportAt come from GetSarDeclarationExportsSummary.
 	ExportsCount int
 	LastExportAt *time.Time
+	// ActiveJobId is the pending or running generation job, nil when none
+	// (set by buildState; exposed as active_job_id by the API).
+	ActiveJobId *uuid.UUID
+	// SelectionFrozen: the selection can never change again (a generate job is
+	// done, or wrote to the document); changing it needs a new declaration.
+	// While a job is active the selection is only locked for now (ActiveJobId).
+	// Set by buildState.
+	SelectionFrozen bool
+	// Generation is the last generate job of the declaration, nil when it was
+	// never generated (set by buildState).
+	Generation *GenerationState
 	// Resolved maps each provisional item prefix written in the fills of an
 	// UpdateFields call to the real item path it was given (ApplyResult.
 	// Resolved). Set by UpdateFields only. AddItem returns the created item path itself,
