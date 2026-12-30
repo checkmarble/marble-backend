@@ -308,9 +308,11 @@ func TestExport_AllowedWithWarningsAndLowConfidenceValues(t *testing.T) {
 	require.NoError(t, err)
 	d.Document = raw
 	f.Repo.Declarations[d.Id] = d
+	f.SeedQuestion(t, d.Id, []core.Path{"operations.dateFin"}, "Date de fin à établir ?", nil)
+	f.SeedReviewFinding(t, d.Id, []core.Path{"declarant.coordonnees.nom"}, "major", "Nom à relire")
 
 	exp, err := uc.Export(f.Ctx, d.Id, d.Version)
-	require.NoError(t, err, "warnings and unreviewed low-confidence values do not block the export")
+	require.NoError(t, err, "warnings, unreviewed low-confidence values, open questions and findings do not block the export")
 	require.Contains(t, f.Repo.Exports, exp.Id)
 }
 
