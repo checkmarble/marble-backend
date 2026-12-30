@@ -62,6 +62,14 @@ type Format interface {
 	InstructionsPromptPath() string
 }
 
+// AnalystLanguager is an optional capability of a Format: the language its
+// analysts read ("fr"), used for the questions the engine asks itself. English
+// without it. The issue messages stay in English, the front end translates them
+// from their code (ISSUE_CODES.md).
+type AnalystLanguager interface {
+	AnalystLanguage() string
+}
+
 // StructuredContext is what a structured output may need to be applied beyond
 // the document: the data-model links between the selected objects.
 type StructuredContext struct {

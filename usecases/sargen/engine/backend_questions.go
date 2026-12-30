@@ -18,12 +18,9 @@ import (
 // backendQuestions returns the questions the backend raises from the document,
 // before the final review and again at the end of a job (idempotent): the
 // questions of the format (FormatQuestions) and the questions about the required
-// coded fields left empty. Nothing is written.
-func (r *jobRun) backendQuestions(ctx context.Context, tx repositories.Transaction, doc *core.Document) ([]models.SarQuestion, error) {
-	all, err := r.o.generation.ListSarQuestions(ctx, tx, r.declId, "")
-	if err != nil {
-		return nil, errors.Wrap(err, "cannot list questions")
-	}
+// coded fields left empty. all is what the declaration already has. Nothing is
+// written.
+func (r *jobRun) backendQuestions(doc *core.Document, all []models.SarQuestion) []models.SarQuestion {
 	out := FormatQuestions(r.format, doc, r.declId, all)
 	// skip: every path that already has a question (any status, a replaced one
 	// included) or an open finding, for the questions about single fields.
@@ -36,7 +33,7 @@ func (r *jobRun) backendQuestions(ctx context.Context, tx repositories.Transacti
 			skip[p] = true
 		}
 	}
-	return append(out, missingCodeQuestions(r.format, doc, r.declId, skip)...), nil
+	return append(out, missingCodeQuestions(r.format, doc, r.declId, skip)...)
 }
 
 // FormatQuestions returns, ready to store, what the format asks about the
@@ -71,8 +68,9 @@ func FormatQuestions(format core.Format, doc *core.Document, declarationId uuid.
 // fewer fields are left. Exceptions:
 //   - a question or finding of the model without any option does not stand for a
 //     draft that has some: the analyst who does not know has nothing to choose
-//     there (open, only a question: a finding without option is what the review
-//     put in the place of the question it contests);
+//     there, and the draft takes the place of the question (ReplacedByBackend).
+//     Open, only a question: a finding without option is what the review put in
+//     the place of the question it contests;
 //   - a settled one stands only when it offered to leave the fields as they are
 //     (an option that writes nothing): one settled by a value (an option, a free
 //     answer) says nothing about the fields that are empty now, which the chosen
@@ -106,6 +104,30 @@ func alreadyAsked(d core.QuestionDraft, paths []string, existing []models.SarQue
 			return false
 		}
 	})
+}
+
+// ReplacedByBackend returns the open questions of the model an open question of
+// the backend stands for: same fields (or some of them), without any option while
+// the backend one has some. The analyst answers the backend one, which offers
+// what to choose when nothing is known; both open would ask the same thing twice.
+// A blocking question is replaced only by a blocking one.
+func ReplacedByBackend(questions []models.SarQuestion) []uuid.UUID {
+	var out []uuid.UUID
+	for _, q := range questions {
+		if q.Kind != models.SarQuestionKindQuestion || q.Status != models.SarQuestionStatusOpen ||
+			q.TaskId == nil || len(q.Options) > 0 || len(q.Paths) == 0 {
+			continue
+		}
+		if slices.ContainsFunc(questions, func(b models.SarQuestion) bool {
+			return b.Kind == models.SarQuestionKindQuestion && b.Status == models.SarQuestionStatusOpen &&
+				b.TaskId == nil && len(b.Options) > 0 &&
+				(q.Severity != models.SarQuestionSeverityBlocking || b.Severity == models.SarQuestionSeverityBlocking) &&
+				!slices.ContainsFunc(q.Paths, func(p string) bool { return !slices.Contains(b.Paths, p) })
+		}) {
+			out = append(out, q.Id)
+		}
+	}
+	return out
 }
 
 // offersToLeave reports whether q has an option that writes nothing (leave as it
@@ -239,14 +261,19 @@ func (r *jobRun) askBackendQuestions(ctx context.Context) error {
 					"first_rejected", firstRejected(res))
 			}
 		}
-		qs, err := r.backendQuestions(ctx, tx, doc)
+		all, err := o.generation.ListSarQuestions(ctx, tx, r.declId, "")
 		if err != nil {
-			return err
+			return errors.Wrap(err, "cannot list questions")
 		}
+		qs := r.backendQuestions(doc, all)
 		if len(qs) > 0 {
 			if err := o.generation.CreateSarQuestions(ctx, tx, qs); err != nil {
 				return errors.Wrap(err, "cannot create questions")
 			}
+		}
+		if err := o.generation.CloseSarQuestions(ctx, tx, ReplacedByBackend(slices.Concat(all, qs)),
+			models.SarQuestionStatusReplaced, nil); err != nil {
+			return errors.Wrap(err, "cannot close replaced questions")
 		}
 		if changed {
 			return r.saveDocument(ctx, tx, decl, doc)

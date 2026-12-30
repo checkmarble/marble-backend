@@ -35,7 +35,7 @@ func TestAgent_GraceTurnKeepsToolsAndRefusesTheirCalls(t *testing.T) {
 	last := llm.Requests[1].History
 	assert.Equal(t, budgetMessage, last[len(last)-1].Text)
 	require.NotEmpty(t, out.Questions)
-	assert.Contains(t, out.Questions[0].Text, "to fill in manually", "the refused call falls to the limit output")
+	assert.Contains(t, out.Questions[0].Text, "à remplir à la main", "the refused call falls to the limit output")
 }
 
 func TestAgent_ProviderErrorOnTheGraceTurnEndsWithTheLimitOutput(t *testing.T) {
@@ -46,7 +46,7 @@ func TestAgent_ProviderErrorOnTheGraceTurnEndsWithTheLimitOutput(t *testing.T) {
 	out, err := agRun(t, llm, fakeAgentPrompts{}, AgentLimits{MaxTurns: 1}, agentToolContext(t), agentSpec("fill", agentPersonPath))
 	require.NoError(t, err, "never a technical failure once only the answer was asked")
 	require.NotEmpty(t, out.Questions)
-	assert.Contains(t, out.Questions[0].Text, "to fill in manually")
+	assert.Contains(t, out.Questions[0].Text, "à remplir à la main")
 }
 
 func TestAgent_ProviderErrorBeforeTheBudgetIsStillTechnical(t *testing.T) {
@@ -71,7 +71,7 @@ func TestAgent_ValidateWithFillsOnTheLastStepKeepsItsProof(t *testing.T) {
 	// The required paths it does not cover get the limit question, like with no answer.
 	var manual bool
 	for _, q := range out.Questions {
-		manual = manual || strings.Contains(q.Text, "to fill in manually")
+		manual = manual || strings.Contains(q.Text, "à remplir à la main")
 	}
 	assert.True(t, manual, "%v", out.Questions)
 }
@@ -121,7 +121,7 @@ func TestAgent_NothingPreparedKeepsTheLimitQuestion(t *testing.T) {
 
 	assert.Empty(t, out.Fills)
 	require.NotEmpty(t, out.Questions)
-	assert.Contains(t, out.Questions[0].Text, "to fill in manually")
+	assert.Contains(t, out.Questions[0].Text, "à remplir à la main")
 }
 
 func TestAgent_TimeLeftUnderOneCallGrantsTheGraceTurn(t *testing.T) {
@@ -402,7 +402,7 @@ func TestAgent_RecoveryAsksOnceAboutAPath(t *testing.T) {
 	for _, q := range out.Questions {
 		for _, p := range q.Paths {
 			if p == "personnes.pp[pp-1].implication" {
-				unverifiable = strings.Contains(q.Text, "unverifiable value")
+				unverifiable = strings.Contains(q.Text, "Valeur non vérifiable")
 			}
 		}
 	}

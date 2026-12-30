@@ -53,9 +53,9 @@ func TestPlacement_AutoAddedPersonIsNotDeclared(t *testing.T) {
 		texts = append(texts, q.Text)
 	}
 	require.Len(t, texts, 2, "%v", texts)
-	assert.Contains(t, texts[0], "undeclared person: companies/c-1")
-	assert.Contains(t, texts[0], "added automatically")
-	assert.Contains(t, texts[1], "financial reference without a declared holder: accounts/a-2")
+	assert.Contains(t, texts[0], "Personne non déclarée : companies/c-1")
+	assert.Contains(t, texts[0], "ajouté automatiquement")
+	assert.Contains(t, texts[1], "Référence financière sans titulaire déclaré : accounts/a-2")
 }
 
 // A person that also has an analyst-chosen object is declared, the auto-added
@@ -155,7 +155,7 @@ func TestPlacement_TransactionOfAContextObjectIsNotCreated(t *testing.T) {
 	require.Len(t, doc.ItemKeys("work.transactions"), 1)
 	qs := f.(core.StructuredQuestioner).StructuredQuestions(stepPlacement, raw, doc, sc)
 	require.Len(t, qs, 1)
-	assert.Contains(t, qs[0].Text, "operation line not created: transactions/t-ctx")
+	assert.Contains(t, qs[0].Text, "Ligne d'opération non créée : transactions/t-ctx")
 }
 
 // A context-only account is a reference of a declared person only when the data
@@ -175,7 +175,7 @@ func TestPlacement_ContextAccountReferenceNeedsALinkToItsOwner(t *testing.T) {
 	assert.Empty(t, doc.ItemKeys("personnes.pp[pp-1].referencesFinancieres.referenceFinanciereIban"))
 	qs := f.(core.StructuredQuestioner).StructuredQuestions(stepPlacement, raw, doc, unlinked)
 	require.Len(t, qs, 1)
-	assert.Contains(t, qs[0].Text, "undeclared financial reference: accounts/a-ctx")
+	assert.Contains(t, qs[0].Text, "Référence financière non déclarée : accounts/a-ctx")
 
 	linked := core.StructuredContext{AutoAdded: map[core.ObjectRef]bool{account: true},
 		LinkedObjects: func(ref core.ObjectRef) []core.ObjectRef {
@@ -273,5 +273,5 @@ func TestPlacement_MixedPersonOnAReferenceObjectIsRefused(t *testing.T) {
 		texts = append(texts, q.Text)
 	}
 	require.NotEmpty(t, texts)
-	assert.Contains(t, texts[0], "undeclared person: companies/c-1")
+	assert.Contains(t, texts[0], "Personne non déclarée : companies/c-1")
 }

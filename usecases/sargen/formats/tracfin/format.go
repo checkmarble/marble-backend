@@ -53,6 +53,10 @@ func (f *format) Key() core.FormatKey        { return f.key }
 func (f *format) Status() core.VersionStatus { return f.status }
 func (f *format) Spec() *core.Spec           { return f.spec }
 
+// AnalystLanguage implements core.AnalystLanguager: a declaration to TRACFIN is
+// written by a French-speaking analyst, like the questions of the model.
+func (f *format) AnalystLanguage() string { return "fr" }
+
 // InstructionsPromptPath is the prompt of the TRACFIN conventions shared by every
 // step (the task template writes it before each step prompt).
 func (f *format) InstructionsPromptPath() string {

@@ -249,7 +249,7 @@ func TestApplyPlacement_ReferenceWithoutValidOwnerIsDroppedAndReported(t *testin
 			require.True(t, ok)
 			qs := sq.StructuredQuestions(stepPlacement, raw, doc, core.StructuredContext{})
 			require.Len(t, qs, 1)
-			assert.Equal(t, "financial reference without a declared holder: accounts/a-9", qs[0].Text)
+			assert.Equal(t, "Référence financière sans titulaire déclaré : accounts/a-9.", qs[0].Text)
 		})
 	}
 }
@@ -299,7 +299,7 @@ func TestApplyPlacement_TransactionObjectAlsoDeclaredIsAcceptedWithAQuestion(t *
 
 			qs := f.(core.StructuredQuestioner).StructuredQuestions(stepPlacement, raw, doc, core.StructuredContext{})
 			require.Len(t, qs, 1)
-			assert.Contains(t, qs[0].Text, "both as a transaction and as a person or financial reference")
+			assert.Contains(t, qs[0].Text, "à la fois comme opération et comme personne ou référence financière")
 			require.Len(t, qs[0].Paths, 1)
 			assert.Equal(t, core.Path("work.transactions["+doc.ItemKeys("work.transactions")[2]+"]"), qs[0].Paths[0])
 		})
@@ -498,7 +498,7 @@ func TestApplyPlacement_PartialOwnerLossIsReportedAndTransactionsMerge(t *testin
 
 	qs := f.(core.StructuredQuestioner).StructuredQuestions(stepPlacement, raw, doc, core.StructuredContext{})
 	require.Len(t, qs, 1)
-	assert.Contains(t, qs[0].Text, "1 undeclared holder(s)")
+	assert.Contains(t, qs[0].Text, "1 titulaire non déclaré ignoré")
 	assert.Contains(t, qs[0].Text, "accounts/a-1")
 }
 

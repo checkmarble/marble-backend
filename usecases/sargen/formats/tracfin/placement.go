@@ -380,22 +380,22 @@ func (f *format) StructuredQuestions(kind core.TaskKind, raw json.RawMessage, ap
 		return strings.Join(n, ", ")
 	}
 	for _, objs := range left.persons {
-		out = append(out, core.QuestionDraft{Text: "undeclared person: " + names(objs) +
-			" is carried by no object chosen by the analyst (context object added automatically, or already used as a financial reference); to declare manually if needed"})
+		out = append(out, core.QuestionDraft{Text: "Personne non déclarée : " + names(objs) +
+			". Aucun objet choisi par l'analyste ne la porte (objet de contexte ajouté automatiquement, ou déjà utilisé comme référence financière) ; à déclarer à la main si besoin."})
 	}
 	for _, o := range left.transactions {
-		out = append(out, core.QuestionDraft{Text: "operation line not created: " + names([]core.ObjectRef{o}) +
-			" is a context object added automatically; to add manually if needed"})
+		out = append(out, core.QuestionDraft{Text: "Ligne d'opération non créée : " + names([]core.ObjectRef{o}) +
+			" est un objet de contexte ajouté automatiquement ; à ajouter à la main si besoin."})
 	}
 	for _, d := range dropped {
 		list := names(d.objects)
 		if d.unlinked {
-			out = append(out, core.QuestionDraft{Text: "undeclared financial reference: " + list +
-				" is a context object that the data link to none of its holders; to declare manually if needed"})
+			out = append(out, core.QuestionDraft{Text: "Référence financière non déclarée : " + list +
+				" est un objet de contexte que les données ne relient à aucun de ses titulaires ; à déclarer à la main si besoin."})
 		} else if d.wholly {
-			out = append(out, core.QuestionDraft{Text: "financial reference without a declared holder: " + list})
+			out = append(out, core.QuestionDraft{Text: "Référence financière sans titulaire déclaré : " + list + "."})
 		} else {
-			out = append(out, core.QuestionDraft{Text: fmt.Sprintf("financial reference: %d undeclared holder(s) ignored: %s", d.lostOwners, list)})
+			out = append(out, core.QuestionDraft{Text: fmt.Sprintf("Référence financière %s : %d %s.", list, d.lostOwners, plural(d.lostOwners, "titulaire non déclaré ignoré", "titulaires non déclarés ignorés"))})
 		}
 	}
 	out = append(out, holderQuestions(placed, applied, sc, names)...)
@@ -450,11 +450,11 @@ func holderQuestions(placed placementOutput, applied *core.Document, sc core.Str
 			who, ref := names(p.Objects), names(r.Objects)
 			out = append(out, core.QuestionDraft{
 				Paths: []core.Path{item},
-				Text: fmt.Sprintf("The data link the financial reference %s to %s, not to %s, declared as a holder too. Is %s a holder of it?",
+				Text: fmt.Sprintf("Les données relient la référence financière %s à %s, pas à %s, aussi déclaré comme titulaire. %s en est-il titulaire ?",
 					ref, names(placed.Persons[linked[0]].Objects), who, who),
 				Options: []core.QuestionOption{
-					{Label: "Keep " + who + " as a holder"},
-					{Label: "Remove it from " + who, RemoveItem: item},
+					{Label: "Garder " + who + " comme titulaire"},
+					{Label: "La retirer de " + who, RemoveItem: item},
 				},
 			})
 		}
@@ -490,11 +490,11 @@ func (f *format) contextPersonQuestions(persons []contextPerson, applied *core.D
 		out = append(out, core.QuestionDraft{
 			Paths:    []core.Path{item},
 			Blocking: true,
-			Text: who + " was added automatically as a holder or manager linked to the declared operations. " +
-				"TRACFIN expects every directly involved person to be declared.",
+			Text: who + " a été ajouté automatiquement, comme titulaire ou dirigeant lié aux opérations déclarées. " +
+				"TRACFIN attend que toute personne directement impliquée soit déclarée.",
 			Options: []core.QuestionOption{
-				{Label: "Declare " + who + " as an involved person"},
-				{Label: "Do not declare", RemoveItem: item},
+				{Label: "Déclarer " + who + " comme personne impliquée"},
+				{Label: "Ne pas déclarer", RemoveItem: item},
 			},
 		})
 	}
@@ -544,7 +544,7 @@ func (f *format) mixedUseQuestions(raw json.RawMessage, applied *core.Document) 
 		}
 		out = append(out, core.QuestionDraft{
 			Paths: []core.Path{path},
-			Text: fmt.Sprintf("Object %s/%s is used both as a transaction and as a person or financial reference: to check.",
+			Text: fmt.Sprintf("L'objet %s/%s est utilisé à la fois comme opération et comme personne ou référence financière : à vérifier.",
 				t.Object.Table, t.Object.ObjectID),
 		})
 	}

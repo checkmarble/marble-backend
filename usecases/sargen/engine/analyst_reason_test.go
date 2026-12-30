@@ -40,7 +40,7 @@ func TestAnalystIssueReason_EveryCoreCodeIsMapped(t *testing.T) {
 	}
 	require.NotEmpty(t, codes)
 	for _, code := range codes {
-		phrase := analystIssueReason(core.Issue{Code: code})
+		phrase := analystTexts{}.issueReason(core.Issue{Code: code})
 		assert.NotEmpty(t, phrase, code)
 		assert.NotEqual(t, genericAnalystReason, phrase, "code %s has no analyst phrase", code)
 	}
@@ -59,7 +59,7 @@ func TestAnalystIssueReason_ParamsRuleAndUnknown(t *testing.T) {
 		{core.Issue{Code: "something_new"}, "value refused by the format"},
 	}
 	for _, c := range cases {
-		assert.Equal(t, c.want, analystIssueReason(c.is), c.is.Code)
+		assert.Equal(t, c.want, analystTexts{}.issueReason(c.is), c.is.Code)
 	}
 }
 
@@ -73,9 +73,9 @@ func TestUnverifiable_UsesTheAnalystReasonOfTheIssue(t *testing.T) {
 		chk: newChecker(tc, spec, tc.TaskId, []core.Path{agentPersonPath}),
 	}
 	corr := "fills[0] " + agNomPath + " : The estimated birth date is filled only when the precise birth date is absent."
-	run.reasons = map[string]string{corr: analystIssueReason(core.Issue{Code: "rule:x", RuleID: "x"})}
+	run.reasons = map[string]string{corr: analystTextsOf(tc.Format).issueReason(core.Issue{Code: "rule:x", RuleID: "x"})}
 
 	qs := run.unverifiableFromErrors([]string{corr})
 	require.Len(t, qs, 1)
-	assert.Equal(t, "unverifiable value: "+agNomPath+" — format rule not satisfied", qs[0].Text)
+	assert.Equal(t, "Valeur non vérifiable : "+agNomPath+" — règle du format non respectée", qs[0].Text)
 }
