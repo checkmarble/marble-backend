@@ -46,13 +46,14 @@ func rowRef(o models.SarSelectedObject) core.ObjectRef {
 // turns it into an analyst choice.
 //
 // The direct parents of the analyst's objects (one to-single link away) are
-// added automatically (see recomputeAutoParents); going further is the
-// analyst's choice, by navigating and selecting. Removing an auto-added object
-// records an exclusion so that it does not come back; adding it explicitly
-// clears the exclusion. Removing an analyst choice records an exclusion too, so
-// that it does not come back as an auto-added parent of another selected
-// object. Auto-added objects no analyst object leads to any more are removed
-// with their last child.
+// added automatically (auto-added objects), at most 50 per declaration
+// (see recomputeAutoParents); DeclarationState.ContextTruncated tells when the cap
+// left some out. Removing an auto-added object records an exclusion so that it
+// does not come back; adding it explicitly (moving it into the report) turns it
+// into an analyst choice and clears the exclusion. Removing an analyst choice
+// records an exclusion too, so that it does not come back as context of another
+// selected object. Auto-added objects no analyst object leads to any more are
+// removed with their last analyst object.
 func (uc *Usecase) UpdateSelection(ctx context.Context, id uuid.UUID, version int,
 	add []core.SelectionAdd, remove []core.ObjectRef,
 ) (core.DeclarationState, error) {
@@ -178,7 +179,9 @@ func (uc *Usecase) UpdateSelection(ctx context.Context, id uuid.UUID, version in
 	newRows = append(newRows, parents.added...)
 
 	if len(newRows) == 0 && len(removeRefs) == 0 && len(clearAuto) == 0 {
-		return uc.buildState(ctx, exec, d) // everything already selected: no version bump
+		st, err := uc.buildState(ctx, exec, d) // everything already selected: no version bump
+		st.ContextTruncated = parents.truncated
+		return st, err
 	}
 
 	var state core.DeclarationState
@@ -188,6 +191,9 @@ func (uc *Usecase) UpdateSelection(ctx context.Context, id uuid.UUID, version in
 			return err
 		}
 		if err := uc.checkDeclarationAccess(ctx, tx, locked); err != nil {
+			return err
+		}
+		if err := requirePending(locked, "changed"); err != nil {
 			return err
 		}
 		jobs, err := uc.listJobsFailingStale(ctx, tx, id)
@@ -242,8 +248,7 @@ func (uc *Usecase) UpdateSelection(ctx context.Context, id uuid.UUID, version in
 				return err
 			}
 		}
-		newVersion, err := uc.repository.UpdateSarDeclarationDocument(ctx, tx, id, version,
-			locked.Document, locked.Analysis)
+		newVersion, err := uc.repository.UpdateSarDeclarationDocument(ctx, tx, id, version, locked.Document)
 		if err != nil {
 			return err
 		}
@@ -255,6 +260,7 @@ func (uc *Usecase) UpdateSelection(ctx context.Context, id uuid.UUID, version in
 	if err != nil {
 		return core.DeclarationState{}, err
 	}
+	state.ContextTruncated = parents.truncated
 	return state, nil
 }
 

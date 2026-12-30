@@ -189,6 +189,18 @@ func TestStartGeneration_RefusedWhenAlreadyGenerated(t *testing.T) {
 	assert.Empty(t, f.Enqueuer.Calls)
 }
 
+// Waiting for the review to end would not make a second generation possible.
+func TestStartGeneration_AlreadyGeneratedWinsOverAnActiveReview(t *testing.T) {
+	uc, f, declId := genReady(t, false)
+	f.SeedDoneGeneration(t, declId)
+	f.SeedJob(t, declId, models.SarJobKindReview, models.SarJobStatusRunning)
+
+	_, err := uc.StartGeneration(f.Ctx, declId)
+	require.ErrorIs(t, err, ErrAlreadyGenerated)
+	_, err = uc.StartReview(f.Ctx, declId)
+	require.ErrorIs(t, err, models.ErrSarJobAlreadyActive)
+}
+
 func TestStartGeneration_RefusedWithoutAiAccess(t *testing.T) {
 	uc, f, declId := genReady(t, false)
 	f.AI.Deny()
@@ -199,30 +211,31 @@ func TestStartGeneration_RefusedWithoutAiAccess(t *testing.T) {
 	assert.Empty(t, f.Enqueuer.Calls)
 }
 
-func TestStartGeneration_RefusedWithoutAnalysisOrSelection(t *testing.T) {
-	t.Run("empty analysis", func(t *testing.T) {
-		uc, f := newTestUsecase(t)
-		genSetSettings(f, genCompleteSettings())
-		declId := createFresh(t, uc, f).Declaration.Id
-		genSelect(t, uc, f, declId, "t1")
+// The analysis is a precondition: every step of the generation reads it, and
+// it is written or drafted on the Inputs step (StartAnalysis).
+func TestStartGeneration_RefusedWithoutAnalysis(t *testing.T) {
+	uc, f := newTestUsecase(t)
+	genSetSettings(f, genCompleteSettings())
+	declId := createFresh(t, uc, f).Declaration.Id
+	genSelect(t, uc, f, declId, "t1")
 
-		_, err := uc.StartGeneration(f.Ctx, declId)
-		require.ErrorIs(t, err, models.BadParameterError)
-		assert.Zero(t, f.Gen.JobCreates)
-		assert.Empty(t, f.Enqueuer.Calls)
-	})
+	_, err := uc.StartGeneration(f.Ctx, declId)
+	requireSarCode(t, err, models.SarCodeGenerationPrecondition)
+	assert.Contains(t, errorAndIssuePaths(err), string(PreconditionAnalysisPath))
+	assert.Zero(t, f.Gen.JobCreates)
+	assert.Empty(t, f.Enqueuer.Calls)
+}
 
-	t.Run("empty selection", func(t *testing.T) {
-		uc, f := newTestUsecase(t)
-		genSetSettings(f, genCompleteSettings())
-		declId := createFresh(t, uc, f).Declaration.Id
-		genAnalyse(t, uc, f, declId)
+func TestStartGeneration_RefusedWithoutSelection(t *testing.T) {
+	uc, f := newTestUsecase(t)
+	genSetSettings(f, genCompleteSettings())
+	declId := createFresh(t, uc, f).Declaration.Id
+	genAnalyse(t, uc, f, declId)
 
-		_, err := uc.StartGeneration(f.Ctx, declId)
-		require.ErrorIs(t, err, models.BadParameterError)
-		assert.Zero(t, f.Gen.JobCreates)
-		assert.Empty(t, f.Enqueuer.Calls)
-	})
+	_, err := uc.StartGeneration(f.Ctx, declId)
+	require.ErrorIs(t, err, models.BadParameterError)
+	assert.Zero(t, f.Gen.JobCreates)
+	assert.Empty(t, f.Enqueuer.Calls)
 }
 
 func TestStartGeneration_RefusedWhenOrgSettingsIncomplete(t *testing.T) {
@@ -448,6 +461,10 @@ func TestLockDuringJob_AllWriters(t *testing.T) {
 		}},
 		{"UpdateSelection", func(uc *Usecase, f *fakes, id uuid.UUID, v int) error {
 			_, err := uc.UpdateSelection(f.Ctx, id, v, []core.SelectionAdd{{Ref: selRef("transactions", "t2")}}, nil)
+			return err
+		}},
+		{"UpdateStructuredContext", func(uc *Usecase, f *fakes, id uuid.UUID, v int) error {
+			_, err := writeAnalysis(f.Ctx, uc, id, v, "autre analyse")
 			return err
 		}},
 		{"Export", func(uc *Usecase, f *fakes, id uuid.UUID, v int) error {

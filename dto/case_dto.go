@@ -28,6 +28,7 @@ type APICase struct {
 	Type           string               `json:"type"`
 	ReviewLevel    *string              `json:"review_level"`
 	DueAt          *time.Time           `json:"due_at,omitempty"`
+	SarStatus      *string              `json:"sar_status,omitempty"`
 }
 
 type APICaseWithDetails struct {
@@ -54,6 +55,9 @@ func AdaptCaseDto(c models.Case) APICase {
 		Type:           c.Type.String(),
 		ReviewLevel:    c.ReviewLevel,
 		DueAt:          c.DueAt,
+	}
+	if c.SarStatus != nil {
+		dto.SarStatus = utils.Ptr(string(*c.SarStatus))
 	}
 
 	if c.SnoozedUntil != nil && c.SnoozedUntil.After(time.Now()) {

@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	// maxAutoAddedPerDeclaration caps the objects added automatically to one
+	// maxAutoAddedPerDeclaration caps the auto-added objects of one
 	// declaration, whatever the number of explicit additions.
 	maxAutoAddedPerDeclaration = 50
 	// maxParentReads bounds the object reads of one selection change (the cache
@@ -26,6 +26,15 @@ const (
 type readBudget struct {
 	used      int
 	exhausted bool
+}
+
+func (b *readBudget) consume() bool {
+	if b.used >= maxParentReads {
+		b.exhausted = true
+		return false
+	}
+	b.used++
+	return true
 }
 
 type parentRead struct {
@@ -40,6 +49,9 @@ type autoParents struct {
 	added []models.SarSelectedObject
 	// dead: existing auto-added rows no analyst row leads to any more.
 	dead []models.SarSelectedObject
+	// truncated: the cap or the read budget was reached; some direct parents
+	// were left out.
+	truncated bool
 }
 
 // recomputeAutoParents recomputes the auto-added set of a declaration from its
@@ -47,8 +59,9 @@ type autoParents struct {
 // direct parent of an analyst row: the object one to-single link of the data
 // model leads to from the analyst row's frozen snapshot. Only direct parents are
 // added, whatever their table (no semantic filter): going further is the
-// analyst's choice, by navigating from the auto-added parent and selecting what
-// they want. Auto-added rows never bring their own parents.
+// analyst's choice, by navigating from the parent (/candidates, /navigate) and
+// selecting what they want. Auto-added rows never bring their own parents,
+// and to-many links are never followed.
 //
 // An auto-added row is context for the generation, never declared on its own,
 // even when it is also a candidate of the declaration: only what the analyst
@@ -59,13 +72,13 @@ type autoParents struct {
 // analyst row leads to it).
 //
 // A parent already selected is found in the selection (by the parent field of
-// the link, on the stored snapshots): it is never read again, so the
-// auto-added set does not depend on later changes of the ingested data. A
-// parent that is not selected yet is read once, through the organization of
-// the declaration; one that does not exist is skipped. Objects the analyst
-// excluded are never added. New analyst rows are walked first, so that a read
-// budget or a cap reached affects the parents of the older rows, which are
-// already in the selection, rather than those of the new ones.
+// the link, on the stored snapshots): it is never read again, so the set does
+// not depend on later changes of the ingested data. A parent that is not
+// selected yet is read once, through the organization of the declaration; one
+// that does not exist is skipped. Objects the analyst excluded are never added.
+// New analyst rows are walked first, so that a read budget or a cap reached
+// affects the parents of the older rows, which are already in the selection,
+// rather than those of the new ones.
 //
 // A parent that is a decision trigger object gets the same snapshot as an
 // analyst choice (taken from its decision); any other parent is the data just
@@ -74,8 +87,9 @@ type autoParents struct {
 // At most maxAutoAddedPerDeclaration rows are auto-added in the declaration:
 // the existing ones still alive count first, new ones fill what is left, in a
 // deterministic order (new analyst rows first, then by table and object id,
-// then by link name). When the read budget is spent, the existing auto-added
-// rows that were not found are kept: absence of proof is not a removal.
+// then by link name); truncated tells that something was left out. When the
+// read budget is spent, the existing auto-added rows that were not found are
+// kept: absence of proof is not a removal.
 //
 // selected holds the selection after the current change, analyst rows
 // included; c.selected is the selection before it (to tell new analyst rows).
@@ -155,14 +169,13 @@ func (uc *Usecase) recomputeAutoParents(ctx context.Context, orgId uuid.UUID, c 
 	}
 
 	var out autoParents
-	complete := !budget.exhausted
 	existing := 0
 	for r, o := range selected {
 		if !o.AutoAdded {
 			continue
 		}
 		existing++
-		if complete && !reached[r] {
+		if !budget.exhausted && !reached[r] {
 			out.dead = append(out.dead, o)
 		}
 	}
@@ -171,6 +184,7 @@ func (uc *Usecase) recomputeAutoParents(ctx context.Context, orgId uuid.UUID, c 
 	room := max(maxAutoAddedPerDeclaration-(existing-len(out.dead)), 0)
 	for _, r := range order {
 		if len(out.added) >= room {
+			out.truncated = true
 			break
 		}
 		p := pending[r]
@@ -193,6 +207,7 @@ func (uc *Usecase) recomputeAutoParents(ctx context.Context, orgId uuid.UUID, c 
 		}
 		out.added = append(out.added, row)
 	}
+	out.truncated = out.truncated || budget.exhausted
 	return out, nil
 }
 
@@ -243,11 +258,9 @@ func (uc *Usecase) readParent(ctx context.Context, orgId uuid.UUID, dm models.Da
 	if r, hit := cache[key]; hit {
 		return r, nil
 	}
-	if budget.used >= maxParentReads {
-		budget.exhausted = true
+	if !budget.consume() {
 		return parentRead{}, nil // read budget spent: nothing more is read
 	}
-	budget.used++
 	objs, err := uc.ingestedReader.GetIngestedObject(ctx, orgId, &dm,
 		l.single.ParentTableName, value, l.single.ParentFieldName)
 	if err != nil && !errors.Is(err, models.NotFoundError) {

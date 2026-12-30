@@ -583,6 +583,7 @@ func (usecases *UsecasesWithCreds) NewSarGenerationUsecase() *sargen.Usecase {
 		TransactionFactory:  usecases.NewTransactionFactory(),
 		EnforceCaseSecurity: usecases.NewEnforceCaseSecurity(),
 		Repository:          repo,
+		CaseEvents:          repo,
 		CaseReader:          repo,
 		InboxReader:         utils.Ptr(usecases.NewInboxReader()),
 		BlobRepository:      usecases.Repositories.BlobRepository,

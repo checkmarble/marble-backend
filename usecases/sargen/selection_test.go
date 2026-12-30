@@ -244,6 +244,29 @@ func TestUpdateSelection_RemoveObject(t *testing.T) {
 	assert.Equal(t, 3, st.Declaration.Version)
 }
 
+// ---- Analysis section ----
+
+func TestWriteAnalysis_WritesAnalyseField(t *testing.T) {
+	uc, f, declId := selSetup(t)
+
+	st, err := writeAnalysis(f.Ctx, uc, declId, 1, "Analyse du soupçon.")
+	require.NoError(t, err)
+
+	assert.Equal(t, 2, st.Declaration.Version)
+	assert.Equal(t, "Analyse du soupçon.", st.Declaration.AnalystText())
+
+	stored := f.Repo.Declarations[declId]
+	require.NotNil(t, stored.StructuredContext)
+	assert.Equal(t, "Analyse du soupçon.", stored.StructuredContext.Analysis.Text)
+	assert.Equal(t, 2, stored.Version)
+
+	require.NotNil(t, st.Doc)
+	v, ok := st.Doc.Values[core.Path("analyse")]
+	require.True(t, ok, "the analyse field must be written in the document")
+	assert.Equal(t, "Analyse du soupçon.", v.Value)
+	assert.Equal(t, core.OriginManual, v.Origin)
+}
+
 // ---- security (negative) ----
 
 func TestUpdateSelection_NegativeLinkCases(t *testing.T) {
@@ -336,22 +359,34 @@ func TestUpdateSelection_DedupesAddAndRejectsAddRemoveOfSameRef(t *testing.T) {
 	assert.Equal(t, 2, f.Repo.Declarations[declId].Version)
 }
 
+func TestWriteAnalysis_EmptyClearsField(t *testing.T) {
+	uc, f, declId := selSetup(t)
+	_, err := writeAnalysis(f.Ctx, uc, declId, 1, "Texte")
+	require.NoError(t, err)
+
+	st, err := writeAnalysis(f.Ctx, uc, declId, 2, "")
+	require.NoError(t, err)
+	v := st.Doc.Values[core.Path("analyse")]
+	assert.Equal(t, "", v.Value)
+	assert.Equal(t, "", st.Declaration.AnalystText())
+}
+
 func TestAnalystLeaf(t *testing.T) {
 	uc, f, declId := selSetup(t)
 	st, err := uc.GetDeclaration(f.Ctx, declId)
 	require.NoError(t, err)
-	path, err := analystLeaf(st.Format.Spec())
+	path, err := st.Format.Spec().AnalystLeaf()
 	require.NoError(t, err)
 	assert.Equal(t, core.Path("analyse"), path)
 
-	none, err := analystLeaf(&core.Spec{Root: &core.Node{}})
+	none, err := (&core.Spec{Root: &core.Node{}}).AnalystLeaf()
 	require.NoError(t, err)
 	assert.Equal(t, core.Path(""), none)
 
-	two, err := analystLeaf(&core.Spec{Root: &core.Node{Children: []*core.Node{
+	two, err := (&core.Spec{Root: &core.Node{Children: []*core.Node{
 		{Template: "a", Kind: core.NodeField, Nature: core.NatureAnalyst},
 		{Template: "b", Kind: core.NodeField, Nature: core.NatureAnalyst},
-	}}})
+	}}}).AnalystLeaf()
 	require.Error(t, err)
 	assert.Equal(t, core.Path(""), two)
 }

@@ -29,6 +29,7 @@ type DBCaseWithContributorsAndTags struct {
 	Contributors   []DBCaseContributor `db:"contributors"`
 	Tags           []DBCaseTag         `db:"tags"`
 	DecisionsCount int                 `db:"decisions_count"`
+	SarStatus      *string             `db:"sar_status"`
 }
 
 const TABLE_CASES = "cases"
@@ -68,6 +69,9 @@ func AdaptCaseWithContributorsAndTags(db DBCaseWithContributorsAndTags) (models.
 		return models.Case{}, err
 	}
 	caseModel.DecisionsCount = db.DecisionsCount
+	if db.SarStatus != nil {
+		caseModel.SarStatus = utils.Ptr(models.CaseSarStatus(*db.SarStatus))
+	}
 
 	caseModel.Contributors = make([]models.CaseContributor, len(db.Contributors))
 	for i, contributor := range db.Contributors {

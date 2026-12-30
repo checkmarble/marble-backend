@@ -38,6 +38,19 @@ type testFormat struct {
 	core.Format
 	status core.VersionStatus
 	extra  []core.Issue
+	// sections replaces the spec's Structured context sections, e.g. to give
+	// TRACFIN the Actions section it does not have.
+	sections []models.SarStructuredContextSectionKey
+}
+
+func (f testFormat) Spec() *core.Spec {
+	spec := f.Format.Spec()
+	if f.sections == nil {
+		return spec
+	}
+	withSections := *spec
+	withSections.StructuredContextSections = f.sections
+	return &withSections
 }
 
 func (f testFormat) Status() core.VersionStatus {
@@ -374,7 +387,8 @@ func TestDownloadExport_OtherDeclarationExportForbidden(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, blob.ReadCloser)
 
-	other := createFresh(t, uc, f)
+	other, err := uc.CreateDeclaration(f.Ctx, f.SiblingCaseId, tracfinFormatKey)
+	require.NoError(t, err)
 	_, err = uc.DownloadExport(f.Ctx, other.Declaration.Id, expA.Id)
 	require.Error(t, err)
 	require.True(t, isForbiddenOrNotFound(err), "got %v", err)
@@ -548,7 +562,7 @@ func TestUpdateFields_AnalystPathRejected(t *testing.T) {
 
 	_, err := uc.UpdateFields(f.Ctx, d.Id, d.Version, []core.Fill{{Path: "analyse", Value: "texte"}})
 	require.ErrorIs(t, err, models.BadParameterError)
-	require.ErrorContains(t, err, "use the analysis update")
+	require.ErrorContains(t, err, "write it through the structured context")
 	require.Equal(t, d.Version, f.Repo.Declarations[d.Id].Version)
 }
 

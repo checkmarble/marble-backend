@@ -21,6 +21,7 @@ const (
 	CUSTOM_ROLES_FEATURE_FLAG           featureFlag = "CUSTOM_ROLES"
 	ROLE_BINDING_CAVEATS_FEATURE_FLAG   featureFlag = "ROLE_BINDING_CAVEATS"
 	MCP_FEATURE_FLAG                    featureFlag = "MCP"
+	SAR_GENERATION_FEATURE_FLAG         featureFlag = "SAR_GENERATION"
 )
 
 var knownFeatureFlags = []featureFlag{
@@ -28,6 +29,7 @@ var knownFeatureFlags = []featureFlag{
 	CUSTOM_ROLES_FEATURE_FLAG,
 	ROLE_BINDING_CAVEATS_FEATURE_FLAG,
 	MCP_FEATURE_FLAG,
+	SAR_GENERATION_FEATURE_FLAG,
 }
 
 var (

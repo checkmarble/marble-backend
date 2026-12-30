@@ -229,17 +229,28 @@ func (r *memRepo) GetSarDeclarationForUpdate(ctx context.Context, e repositories
 }
 
 func (r *memRepo) UpdateSarDeclarationDocument(_ context.Context, _ repositories.Executor, _ uuid.UUID,
-	expectedVersion int, document []byte, analysis string,
+	expectedVersion int, document []byte,
 ) (int, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.decl.Version != expectedVersion {
 		return 0, models.ErrSarVersionConflict
 	}
-	r.decl.Document, r.decl.Analysis = document, analysis
+	r.decl.Document = document
 	r.decl.Version++
 	r.UpdateCalls++
 	return r.decl.Version, nil
+}
+
+// UpdateSarDeclarationNarrative stores the structured context holding the
+// drafted narrative (no version bump).
+func (r *memRepo) UpdateSarDeclarationNarrative(_ context.Context, _ repositories.Executor, _ uuid.UUID,
+	sc models.SarStructuredContext,
+) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.decl.StructuredContext = &sc
+	return nil
 }
 
 // ManualEdit simulates an analyst edit (version bump, origin manual).

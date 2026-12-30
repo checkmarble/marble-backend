@@ -37,12 +37,19 @@ func TestCheckSarGenerationConfigured(t *testing.T) {
 				require.NoError(t, err)
 				return
 			}
-			require.ErrorIs(t, err, models.ForbiddenError)
-			var sarErr *models.SarError
-			require.ErrorAs(t, err, &sarErr)
-			require.Equal(t, models.SarCodeAiUnavailable, sarErr.Code)
+			requireNotConfigured(t, err)
 		})
 	}
+}
+
+// requireNotConfigured checks the refusal reaches the front as a 403 with its own
+// code, apart from sar_ai_unavailable (license).
+func requireNotConfigured(t *testing.T, err error) {
+	t.Helper()
+	require.ErrorIs(t, err, models.ForbiddenError)
+	var sarErr *models.SarError
+	require.ErrorAs(t, err, &sarErr)
+	require.Equal(t, models.SarCodeAiNotConfigured, sarErr.Code)
 }
 
 func allSarPrompts() fs.FS {
@@ -72,10 +79,11 @@ func TestCheckSarGenerationConfigured_MissingPrompts(t *testing.T) {
 			uc := &AiAgentUsecase{aiAgentModelConfig: cfg, promptsFS: fsys}
 			uc.config.MainAgentProviderType = infra.AIAgentProviderTypeOpenAI
 			err := uc.CheckSarGenerationConfigured()
-			require.ErrorIs(t, err, models.ForbiddenError)
-			var sarErr *models.SarError
-			require.ErrorAs(t, err, &sarErr)
-			require.Equal(t, models.SarCodeAiUnavailable, sarErr.Code)
+			requireNotConfigured(t, err)
+			require.Contains(t, err.Error(), "declaration generation prompts missing")
+			if name == "one missing" {
+				require.Contains(t, err.Error(), models.SarGenerationTracfinReviewPromptPath)
+			}
 		})
 	}
 }

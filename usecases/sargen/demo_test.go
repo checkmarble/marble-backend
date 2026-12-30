@@ -14,7 +14,7 @@ import (
 
 // TestDemo_BuildAndExportThroughUsecase builds the minimal valid TRACFIN
 // document only through the usecase API (org settings at creation, UpdateFields
-// with provisional keys, the analysis) and exports it. The document has no
+// with provisional keys, the Analysis section) and exports it. The document has no
 // operation line (a DS without operations is XSD-valid), so nothing is seeded
 // behind the usecase's back. The reference values are those of
 // formats/tracfin/testdata/minimal.json.
