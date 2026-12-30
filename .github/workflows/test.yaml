@@ -104,7 +104,7 @@ jobs:
   screening_e2e:
     name: E2E Screening
     runs-on: ubuntu-26.04
-    if: ${{ inputs.run-e2e }}
+    if: ${{ inputs.run-e2e && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     steps:
       - uses: actions/checkout@v7
         with:

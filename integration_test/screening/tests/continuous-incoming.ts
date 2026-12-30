@@ -1,8 +1,9 @@
-import { Row, Sql } from "postgres";
+import { Sql } from "postgres";
 import { API_KEY } from "./marble/setup";
 import { StartedNetwork, StartedTestContainer } from "testcontainers";
 import { uploadDelta } from "./marble/catalog";
 import { DEFAULT_MANIFEST, triggerIndexing } from "./marble/screening";
+import { waitFor } from "./marble/utils";
 
 export const testIncomingContinuousMonitoring = async (
 	network: StartedNetwork,
@@ -12,39 +13,33 @@ export const testIncomingContinuousMonitoring = async (
 	apiUrl: string,
 	configId: string,
 ) => {
-	{
-		let found = false;
+	let ingestion = await fetch(
+		`${apiUrl}/v1/ingest/users?monitor=true&monitoring_config_id=${configId}`,
+		{
+			method: "POST",
+			headers: { "x-api-key": API_KEY },
+			body: JSON.stringify({
+				object_id: "chervieu",
+				updated_at: new Date().toISOString(),
+				name: "Céline Hervieu",
+			}),
+		},
+	);
 
-		const { unsubscribe: off } = await sql.subscribe(
-			"*:marble.continuous_screening_dataset_files",
-			(row) => {
-				if (row!.file_type === "full") {
-					found = true;
-				}
-			},
-		);
+	expect(ingestion.status).toBe(201);
 
-		let ingestion = await fetch(
-			`${apiUrl}/v1/ingest/users?monitor=true&monitoring_config_id=${configId}`,
-			{
-				method: "POST",
-				headers: { "x-api-key": API_KEY },
-				body: JSON.stringify({
-					object_id: "chervieu",
-					updated_at: new Date().toISOString(),
-					name: "Céline Hervieu",
-				}),
-			},
-		);
+	await waitFor(
+		"monitored object to be written to a dataset file",
+		async () => {
+			const [row] = await sql`
+				select id from continuous_screening_delta_tracks
+				where object_id = 'chervieu' and dataset_file_id is not null
+			`;
 
-		expect(ingestion.status).toBe(201);
-
-		while (!found) {
-			await new Promise((resolve) => setTimeout(resolve, 1000));
-		}
-
-		off();
-	}
+			return row;
+		},
+		60 * 1000,
+	);
 
 	const manifest = {
 		catalogs: [
@@ -69,22 +64,20 @@ export const testIncomingContinuousMonitoring = async (
 
 	await motiva.restart();
 
-	let found = false;
-	let foundCase: Row;
+	const foundCase = await waitFor(
+		"incoming continuous screening case",
+		async () => {
+			const [row] = await sql`
+				select type, name, status from cases
+				where type = 'continuous_screening' and name = 'Céline Hervieu'
+			`;
 
-	const { unsubscribe: off } = await sql.subscribe("*:marble.cases", (row) => {
-		console.log(row);
-		found = true;
-		foundCase = row as Row;
-	});
+			return row;
+		},
+		120 * 1000,
+	);
 
-	while (!found) {
-		await new Promise((resolve) => setTimeout(resolve, 1000));
-	}
-
-	expect(foundCase!.type).toBe("continuous_screening");
-	expect(foundCase!.name).toBe("Céline Hervieu");
-	expect(foundCase!.status).toBe("pending");
-
-	off();
+	expect(foundCase.type).toBe("continuous_screening");
+	expect(foundCase.name).toBe("Céline Hervieu");
+	expect(foundCase.status).toBe("pending");
 };

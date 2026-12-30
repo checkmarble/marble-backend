@@ -1,22 +1,12 @@
-import { Row, Sql } from "postgres";
+import { Sql } from "postgres";
 import { API_KEY } from "./marble/setup";
+import { waitFor } from "./marble/utils";
 
 export const testOutgoingContinuousMonitoring = async (
 	sql: Sql,
 	apiUrl: string,
 	configId: string,
 ) => {
-	let found = false;
-	let foundCase: Row;
-
-	const { unsubscribe: off } = await sql.subscribe(
-		"insert:marble.cases",
-		(row) => {
-			found = true;
-			foundCase = row as Row;
-		},
-	);
-
 	let ingestion = await fetch(
 		`${apiUrl}/v1/ingest/users?monitor=true&monitoring_config_id=${configId}`,
 		{
@@ -32,12 +22,19 @@ export const testOutgoingContinuousMonitoring = async (
 
 	expect(ingestion.status).toBe(201);
 
-	while (!found) {
-		await new Promise((resolve) => setTimeout(resolve, 1000));
-	}
+	const foundCase = await waitFor(
+		"outgoing continuous screening case",
+		async () => {
+			const [row] = await sql`
+				select type, name from cases
+				where type = 'continuous_screening' and name = 'Charles de Courson'
+			`;
 
-	expect(foundCase!.type).toBe("continuous_screening");
-	expect(foundCase!.name).toBe("Charles de Courson");
+			return row;
+		},
+		25 * 1000,
+	);
 
-	off();
+	expect(foundCase.type).toBe("continuous_screening");
+	expect(foundCase.name).toBe("Charles de Courson");
 };
