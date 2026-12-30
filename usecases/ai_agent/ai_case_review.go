@@ -10,6 +10,7 @@ import (
 
 	"github.com/checkmarble/llmberjack"
 	"github.com/checkmarble/marble-backend/dto/agent_dto"
+	"github.com/checkmarble/marble-backend/infra"
 	"github.com/checkmarble/marble-backend/models"
 	"github.com/checkmarble/marble-backend/models/ast"
 	"github.com/checkmarble/marble-backend/pure_utils"
@@ -1345,6 +1346,28 @@ func (uc *AiAgentUsecase) HasAiCaseReviewEnabled(ctx context.Context, orgId uuid
 		return false, err
 	}
 	return featureAccess.CaseAiAssist.IsAllowed(), nil
+}
+
+func errSarAiNotConfigured() error {
+	return models.NewSarError(models.ForbiddenError, models.SarCodeAiUnavailable,
+		"AI generation is not configured on this server")
+}
+
+// CheckSarGenerationConfigured refuses (ForbiddenError, code sar_ai_unavailable) when the AI
+// configuration cannot run a SAR generation: no usable provider, or no model
+// resolved for one of the two tiers. It reads the server configuration only.
+func (uc *AiAgentUsecase) CheckSarGenerationConfigured() error {
+	switch uc.config.MainAgentProviderType {
+	case infra.AIAgentProviderTypeOpenAI, infra.AIAgentProviderTypeAIStudio:
+	default:
+		return errSarAiNotConfigured()
+	}
+	if uc.aiAgentModelConfig == nil ||
+		uc.aiAgentModelConfig.GetModel(models.AiFeatureSarGeneration, models.AiModelTierLight) == "" ||
+		uc.aiAgentModelConfig.GetModel(models.AiFeatureSarGeneration, models.AiModelTierHeavy) == "" {
+		return errSarAiNotConfigured()
+	}
+	return nil
 }
 
 var templateFuncMap = template.FuncMap{

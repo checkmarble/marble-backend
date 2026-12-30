@@ -23,7 +23,7 @@ require (
 	github.com/biter777/countries v1.7.5
 	github.com/blevesearch/bleve/v2 v2.6.4
 	github.com/buger/jsonparser v1.6.1
-	github.com/checkmarble/llmberjack v0.0.0-20260917164714-cdc16047e091
+	github.com/checkmarble/llmberjack v0.0.0-20261117131604-1bdf0a93223f
 	github.com/cockroachdb/errors v1.14.0
 	github.com/coreos/go-oidc/v3 v3.20.0
 	github.com/disintegration/imaging v1.6.2

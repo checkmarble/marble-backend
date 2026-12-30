@@ -51,4 +51,9 @@ type Format interface {
 	// cardinalities already imply (e.g. an optional group the format
 	// nonetheless always needs). A format with none returns nil.
 	RequiredSettings() []Path
+	// InstructionsPromptPath is the path, in the prompts filesystem, of the
+	// conventions shared by every step of the format (language, domain rules,
+	// vocabulary). They are written before the step prompt of each task. An
+	// empty path means the format has none.
+	InstructionsPromptPath() string
 }
