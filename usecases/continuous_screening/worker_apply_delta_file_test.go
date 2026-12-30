@@ -8,13 +8,17 @@ import (
 	"strings"
 	"testing"
 	"testing/iotest"
+	"time"
 
 	"github.com/checkmarble/marble-backend/mocks"
 	"github.com/checkmarble/marble-backend/models"
 	"github.com/checkmarble/marble-backend/repositories/httpmodels"
 	"github.com/checkmarble/marble-backend/repositories/screening"
+	"github.com/checkmarble/marble-backend/utils"
 	"github.com/cockroachdb/errors"
 	"github.com/google/uuid"
+	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/rivertype"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 )
@@ -307,4 +311,49 @@ func TestIsMissingScopeError(t *testing.T) {
 
 	scoped503 := &screening.HTTPError{StatusCode: http.StatusServiceUnavailable, Scope: "marble_org_abc"}
 	assert.False(t, isMissingScopeError(errors.Wrap(scoped503, "could not search")))
+}
+
+func TestHandleMissingIndex(t *testing.T) {
+	missingIndex := &screening.HTTPError{StatusCode: http.StatusNotFound, Scope: "marble_org_abc"}
+	fullFile := &models.ContinuousScreeningDatasetFile{Version: "20260101000000-001"}
+
+	tcs := []struct {
+		name           string
+		fullFile       *models.ContinuousScreeningDatasetFile
+		jobAge         time.Duration
+		expectedStatus *models.ContinuousScreeningUpdateJobStatus // nil when the job must be left as is
+		expectedErr    error
+	}{
+		{"no file: nothing to screen, skipped", nil, time.Minute,
+			utils.Ptr(models.ContinuousScreeningUpdateJobStatusSkipped), nil},
+		{"file without index: waits for the index", fullFile, time.Minute,
+			nil, river.JobSnooze(MissingIndexSnoozeDelay)},
+		{"index missing for too long: failed", fullFile, MissingIndexMaxWait + time.Minute,
+			utils.Ptr(models.ContinuousScreeningUpdateJobStatusFailed), nil},
+	}
+
+	for _, tc := range tcs {
+		t.Run(tc.name, func(t *testing.T) {
+			job := &river.Job[models.ContinuousScreeningApplyDeltaFileArgs]{
+				JobRow: &rivertype.JobRow{Attempt: 1, MaxAttempts: 10, CreatedAt: time.Now().Add(-tc.jobAge)},
+				Args:   models.ContinuousScreeningApplyDeltaFileArgs{OrgId: uuid.New(), UpdateId: uuid.New()},
+			}
+			repo := new(mocks.ContinuousScreeningRepository)
+			repo.On("GetContinuousScreeningLatestDatasetFileByOrgId", mock.Anything, mock.Anything,
+				job.Args.OrgId, models.ContinuousScreeningDatasetFileTypeFull).Return(tc.fullFile, nil)
+			if tc.expectedStatus != nil {
+				repo.On("UpdateContinuousScreeningUpdateJob", mock.Anything, mock.Anything,
+					job.Args.UpdateId, *tc.expectedStatus).Return(nil)
+			}
+			if tc.expectedStatus != nil && *tc.expectedStatus == models.ContinuousScreeningUpdateJobStatusFailed {
+				repo.On("CreateContinuousScreeningJobError", mock.Anything, mock.Anything, mock.Anything).Return(nil)
+			}
+
+			worker := &ApplyDeltaFileWorker{repository: repo}
+			err := worker.handleMissingIndex(context.Background(), nil, job, missingIndex)
+
+			assert.Equal(t, tc.expectedErr, err)
+			repo.AssertExpectations(t)
+		})
+	}
 }

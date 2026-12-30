@@ -47,6 +47,10 @@ type scanDatasetUpdatesWorkerRepository interface {
 		ctx context.Context,
 		exec repositories.Executor,
 	) ([]models.ContinuousScreeningConfig, error)
+	ListContinuousScreeningLatestFullFiles(
+		ctx context.Context,
+		exec repositories.Executor,
+	) ([]models.ContinuousScreeningDatasetFile, error)
 }
 
 type scanDatasetUpdatesWorkerScreeningProvider interface {
@@ -156,7 +160,11 @@ func (w *ScanDatasetUpdatesWorker) Work(
 	if err != nil {
 		return err
 	}
-	orgsWithoutIndex := orgsWithoutScreeningIndex(ctx, openSanctionsCatalog, activeConfigs)
+	orgFullFiles, err := w.repo.ListContinuousScreeningLatestFullFiles(ctx, exec)
+	if err != nil {
+		return err
+	}
+	orgsWithNothingToScreen := orgsWithoutIndexNorFile(ctx, openSanctionsCatalog, orgFullFiles, activeConfigs)
 
 	for _, provider := range models.ValidScreeningProviders {
 		// Get datasets from screening provider and get only outdated datasets
@@ -210,7 +218,7 @@ func (w *ScanDatasetUpdatesWorker) Work(
 					if config.Provider != provider {
 						continue
 					}
-					if _, noIndex := orgsWithoutIndex[config.OrgId]; noIndex {
+					if _, skip := orgsWithNothingToScreen[config.OrgId]; skip {
 						continue
 					}
 					ctx := utils.WithOrganizationInContext(ctx, config.OrgId)
@@ -325,32 +333,44 @@ func (w *ScanDatasetUpdatesWorker) getOutdatedDatasets(
 	return datasetsWithVersionRange, nil
 }
 
-// orgsWithoutScreeningIndex returns the organizations of the configs whose index is not loaded in the
-// screening provider yet: their dataset is missing from the catalog or has no index version. Searching
-// such an index would fail with a 404 for every record of a delta file. This is expected for an
-// organization with nothing to index yet, so it is only logged.
-func orgsWithoutScreeningIndex(
+// orgsWithoutIndexNorFile returns the organizations of the configs that have nothing to screen yet: no index
+// loaded in the screening provider, and no full dataset file waiting to be indexed. Searching their index
+// would fail with a 404 for every record of a delta file.
+//
+// An organization with a file but no index is not returned: it has entities to screen, and its index is late or
+// temporarily missing. A dataset update is only scanned once, so skipping the organization here would lose the
+// update for good. Its job is created and waits for the index instead.
+func orgsWithoutIndexNorFile(
 	ctx context.Context,
 	catalog models.OpenSanctionsRawCatalog,
+	fullFiles []models.ContinuousScreeningDatasetFile,
 	configs []models.ContinuousScreeningConfig,
 ) map[uuid.UUID]struct{} {
 	logger := utils.LoggerFromContext(ctx)
-	orgsWithoutIndex := make(map[uuid.UUID]struct{})
 
+	orgsWithFile := make(map[uuid.UUID]struct{}, len(fullFiles))
+	for _, file := range fullFiles {
+		orgsWithFile[file.OrgId] = struct{}{}
+	}
+
+	orgs := make(map[uuid.UUID]struct{})
 	for _, config := range configs {
 		datasetName := orgCustomDatasetName(config.OrgId)
 		if dataset, found := catalog.Datasets[datasetName]; found && dataset.IndexVersion != nil {
 			continue
 		}
-		if _, seen := orgsWithoutIndex[config.OrgId]; seen {
+		if _, hasFile := orgsWithFile[config.OrgId]; hasFile {
 			continue
 		}
-		orgsWithoutIndex[config.OrgId] = struct{}{}
-		logger.DebugContext(ctx, "Organization has no index in the screening provider yet, skipping its dataset update jobs",
+		if _, seen := orgs[config.OrgId]; seen {
+			continue
+		}
+		orgs[config.OrgId] = struct{}{}
+		logger.DebugContext(ctx, "Organization has no index and no dataset file yet, skipping its dataset update jobs",
 			"org_id", config.OrgId, "dataset", datasetName)
 	}
 
-	return orgsWithoutIndex
+	return orgs
 }
 
 // Helper to get detailed datasets info from catalog

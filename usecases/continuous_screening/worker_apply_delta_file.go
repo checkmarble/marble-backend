@@ -33,6 +33,11 @@ const (
 	ApplyDeltaJobTimeout        = 10 * time.Minute
 	ApplyDeltaFileTimeoutMargin = 1 * time.Minute
 	ApplyDeltaFileSnoozeDelay   = 5 * time.Second
+
+	// An organization's index can be late or temporarily missing: the job checks again every
+	// MissingIndexSnoozeDelay, and fails once it is older than MissingIndexMaxWait.
+	MissingIndexSnoozeDelay = 1 * time.Hour
+	MissingIndexMaxWait     = 72 * time.Hour
 )
 
 var AllowedRecordOperations = []models.OpenSanctionsDeltaFileRecordOp{
@@ -86,6 +91,12 @@ type applyDeltaFileWorkerRepository interface {
 		exec repositories.Executor,
 		input models.CreateContinuousScreeningJobError,
 	) error
+	GetContinuousScreeningLatestDatasetFileByOrgId(
+		ctx context.Context,
+		exec repositories.Executor,
+		orgId uuid.UUID,
+		fileType models.ContinuousScreeningDatasetFileType,
+	) (*models.ContinuousScreeningDatasetFile, error)
 
 	SearchScreeningMatchWhitelistByIds(
 		ctx context.Context,
@@ -407,29 +418,10 @@ func (w *ApplyDeltaFileWorker) Work(ctx context.Context, job *river.Job[models.C
 		)
 		if err != nil {
 			switch {
-			// Handle missing scope error (404 on the organization's /match/{scope} call).
-			// This can happen when the organization's index does not exist, either because its first indexing did not
-			// happen yet, or there are no entities to index. The scan job already skips organizations without an index
-			// in the Motiva catalog, so this is a fallback for an index that disappeared in between.
-			// We immediately mark the job as skipped and kill it, to prevent hundreds of requests to be sent that have
-			// no chance of succeeding. The error carries Motiva's own reason.
+			// Handle missing scope error (404 on the organization's /match/{scope} call): stop at the first one, to
+			// prevent hundreds of requests to be sent that have no chance of succeeding.
 			case isMissingScopeError(err):
-				iterLogger.WarnContext(iterCtx, "organization index not found in screening provider, skipping update job",
-					"error", err.Error())
-
-				err = w.repository.UpdateContinuousScreeningUpdateJob(
-					ctx,
-					exec,
-					updateJob.Id,
-					models.ContinuousScreeningUpdateJobStatusSkipped,
-				)
-				if err != nil {
-					if hErr := w.handleError(ctx, exec, job, err, true); hErr != nil {
-						return hErr
-					}
-					return err
-				}
-				return nil
+				return w.handleMissingIndex(iterCtx, exec, job, err)
 
 			// Handle transient screening API errors (408 timeout, 502 bad gateway) gracefully
 			case isTransientScreeningError(err):
@@ -676,6 +668,59 @@ func (w *ApplyDeltaFileWorker) handleError(
 		return err
 	}
 
+	return nil
+}
+
+// handleMissingIndex decides what to do with a job whose organization has no index in the screening provider.
+// Without a full dataset file, the organization has nothing to screen and the job is skipped. With one, the index
+// should exist: the job waits for it, otherwise the dataset update would be lost for this organization.
+func (w *ApplyDeltaFileWorker) handleMissingIndex(
+	ctx context.Context,
+	exec repositories.Executor,
+	job *river.Job[models.ContinuousScreeningApplyDeltaFileArgs],
+	searchErr error,
+) error {
+	logger := utils.LoggerFromContext(ctx)
+
+	fullFile, err := w.repository.GetContinuousScreeningLatestDatasetFileByOrgId(
+		ctx, exec, job.Args.OrgId, models.ContinuousScreeningDatasetFileTypeFull)
+	if err != nil {
+		if hErr := w.handleError(ctx, exec, job, err, true); hErr != nil {
+			return hErr
+		}
+		return err
+	}
+
+	if fullFile == nil {
+		logger.WarnContext(ctx, "organization has no index and no dataset file, skipping update job",
+			"error", searchErr.Error())
+
+		if err := w.repository.UpdateContinuousScreeningUpdateJob(
+			ctx,
+			exec,
+			job.Args.UpdateId,
+			models.ContinuousScreeningUpdateJobStatusSkipped,
+		); err != nil {
+			if hErr := w.handleError(ctx, exec, job, err, true); hErr != nil {
+				return hErr
+			}
+			return err
+		}
+		return nil
+	}
+
+	if time.Since(job.CreatedAt) < MissingIndexMaxWait {
+		logger.WarnContext(ctx, "organization has a dataset file but no index, rescheduling job until it is indexed",
+			"dataset_file_version", fullFile.Version, "error", searchErr.Error())
+		return river.JobSnooze(MissingIndexSnoozeDelay)
+	}
+
+	err = errors.Wrapf(searchErr, "organization index still missing after %s, giving up on update job", MissingIndexMaxWait)
+	if hErr := w.handleError(ctx, exec, job, err, false); hErr != nil {
+		return hErr
+	}
+	utils.LogAndReportSentryError(ctx, err)
+	// The job is marked as failed: retrying now would not make the index appear.
 	return nil
 }
 
