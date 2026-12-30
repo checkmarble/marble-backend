@@ -102,7 +102,9 @@ var testTemplates = map[string]string{
 {{.inlined_objects}}
 {{if .referenced_objects}}Not written here:
 {{.referenced_objects}}{{end}}{{end}}
-{{.task_data}}`,
+{{if .case_context}}## Case context
+{{.case_context}}
+{{end}}{{.task_data}}`,
 }
 
 // testTemplate returns the test stand-in of a generic template.

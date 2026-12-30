@@ -67,6 +67,7 @@ func TestFinish_EmptyRequiredCountryOffersTheUnknownCode(t *testing.T) {
 	assert.Equal(t, core.Path(pmRegistrePay), opts[0].Fills[0].Path)
 	assert.Equal(t, "XX", opts[0].Fills[0].Value)
 	assert.Contains(t, q.Text, "missing value")
+	assert.NotContains(t, q.Text, "personnes.pm", "the path is for the front, not for the analyst to read")
 }
 
 // No cap: every empty required coded field gets its question (each blocks the

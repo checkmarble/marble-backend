@@ -7,6 +7,7 @@ import (
 
 	"github.com/checkmarble/marble-backend/models"
 	"github.com/checkmarble/marble-backend/usecases/sargen/core"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -59,18 +60,68 @@ func TestBackendQuestions_ExistBeforeTheReviewAndWriteNothing(t *testing.T) {
 	assert.Len(t, questionsOf(t, f, ""), 1, "the job-end pass does not ask again")
 }
 
-// A group that already has a question (closed too) is not asked again.
+// A group the analyst set aside is not asked again, unless the export needs it.
 func TestBackendQuestions_NotAskedTwice(t *testing.T) {
-	ctx := context.Background()
-	o, f := newTestOrchestrator(t)
-	seedDocument(t, f, nil)
-	f.Format.DocQuestionsFn = lpsDraft
-	require.NoError(t, f.Repo.CreateSarQuestions(ctx, nil, []models.SarQuestion{{
-		DeclarationId: f.DeclId, Kind: models.SarQuestionKindQuestion, Status: models.SarQuestionStatusResolved,
-		Paths: []string{"context.general.numeroProcedure", string(lpsPath)}, Text: "avant",
-	}}))
-	require.NoError(t, o.RunJob(ctx, f.JobId))
-	assert.Len(t, questionsOf(t, f, ""), 1)
+	leave := []core.QuestionOption{{Label: "Laisser"}}
+	write := []core.QuestionOption{{Label: "Oui", Fills: []core.Fill{{Path: lpsPath, Value: "true"}}}}
+	for name, tc := range map[string]struct {
+		blocking bool
+		status   models.SarQuestionStatus
+		kind     models.SarQuestionKind
+		model    bool // asked by the model (or the review)
+		options  []core.QuestionOption
+		asked    bool
+	}{
+		"left as it is by the analyst":        {status: models.SarQuestionStatusResolved, options: append(write, leave...)},
+		"dismissed":                           {status: models.SarQuestionStatusDismissed},
+		"already open":                        {blocking: true, status: models.SarQuestionStatusOpen},
+		"blocking, and the document needs it": {blocking: true, status: models.SarQuestionStatusResolved, options: leave, asked: true},
+		// The value written is not there any more: the fields are not settled.
+		"settled by a value":                {status: models.SarQuestionStatusResolved, options: write, asked: true},
+		"settled by a value, by the review": {status: models.SarQuestionStatusResolved, kind: models.SarQuestionKindReviewFinding, model: true, options: write, asked: true},
+		"left as it is, by the review":      {status: models.SarQuestionStatusResolved, kind: models.SarQuestionKindReviewFinding, model: true, options: leave},
+		"dismissed finding with a choice":   {status: models.SarQuestionStatusDismissed, kind: models.SarQuestionKindReviewFinding, model: true, options: write},
+		"open finding without any choice":   {status: models.SarQuestionStatusOpen, kind: models.SarQuestionKindReviewFinding, model: true},
+		// The analyst who does not know has nothing to choose there.
+		"open, but it offers no choice":            {status: models.SarQuestionStatusOpen, model: true, asked: true},
+		"dismissed, but it offered no choice":      {status: models.SarQuestionStatusDismissed, model: true, asked: true},
+		"dismissed finding that offered no choice": {status: models.SarQuestionStatusDismissed, kind: models.SarQuestionKindReviewFinding, model: true, asked: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			o, f := newTestOrchestrator(t)
+			seedDocument(t, f, nil)
+			f.Format.DocQuestionsFn = func(doc *core.Document) []core.QuestionDraft {
+				d := lpsDraft(doc)
+				d[0].Blocking = tc.blocking
+				return d
+			}
+			kind := tc.kind
+			if kind == "" {
+				kind = models.SarQuestionKindQuestion
+			}
+			q := models.SarQuestion{
+				DeclarationId: f.DeclId, Kind: kind, Status: tc.status,
+				Paths: []string{"context.general.numeroProcedure", string(lpsPath)}, Text: "avant",
+			}
+			if len(tc.options) > 0 {
+				raw, err := json.Marshal(tc.options)
+				require.NoError(t, err)
+				q.Options = raw
+			}
+			if tc.model {
+				task := uuid.New()
+				q.TaskId = &task
+			}
+			require.NoError(t, f.Repo.CreateSarQuestions(ctx, nil, []models.SarQuestion{q}))
+			require.NoError(t, o.RunJob(ctx, f.JobId))
+			want := 1
+			if tc.asked {
+				want = 2
+			}
+			assert.Len(t, questionsOf(t, f, ""), want)
+		})
+	}
 }
 
 // An option that writes a setting is dropped; a draft whose writing options all

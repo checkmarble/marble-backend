@@ -353,6 +353,44 @@ func TestCheckReview_ContestMustKeepTheQuestionsPathsAndBeAnswerable(t *testing.
 	})
 }
 
+// Whether an item stays in the declaration is the analyst's decision: no data
+// answer it, and a finding in its place would be closed by any of its fields.
+func TestCheckReview_ADecisionOfTheAnalystIsNotContested(t *testing.T) {
+	c, tc, qid := reviewChecker(t)
+	tc.OpenQuestions[0].Paths = []core.Path{itemPP1}
+	tc.OpenQuestions[0].AnalystDecision = true
+	_, errs := c.checkReview(findingJSON([]string{string(itemPP1), string(nomPP1)}, "null", fmt.Sprintf("%q", qid)))
+	require.Len(t, errs, 1)
+	assert.Contains(t, errs[0], "decision")
+}
+
+func TestReview_ADecisionOfTheAnalystIsNeverReplaced(t *testing.T) {
+	ctx := context.Background()
+	o, f := newTestOrchestrator(t)
+	seedDocument(t, f, withTwoPersons)
+	reviewJob(t, f)
+	const person = "personnes.pp[pp-1]"
+	opts, err := marshalOptions([]core.QuestionOption{{Label: "Declare"}, {Label: "Do not declare", RemoveItem: person}})
+	require.NoError(t, err)
+	decision := uuid.New()
+	require.NoError(t, f.Repo.CreateSarQuestions(ctx, nil, []models.SarQuestion{{
+		Id: decision, DeclarationId: f.DeclId, Kind: models.SarQuestionKindQuestion, Severity: models.SarQuestionSeverityBlocking,
+		Paths: []string{person}, Text: "declare?", Options: opts, Status: models.SarQuestionStatusOpen,
+	}}))
+	f.Runner.On(core.TaskKindReview, tgtPP1, Step{Out: core.TaskOutput{Findings: []core.ReviewFinding{{
+		Paths: []core.Path{person, pathNomPP1}, Severity: "major", Message: "the data give the name", ContestsQuestionID: &decision,
+	}}}})
+	require.NoError(t, o.RunJob(ctx, f.JobId))
+
+	require.True(t, f.Runner.TCs[len(f.Runner.TCs)-1].OpenQuestions[0].AnalystDecision, "the review is told")
+	for _, q := range questionsOf(t, f, models.SarQuestionStatusOpen) {
+		if q.Id == decision {
+			return
+		}
+	}
+	t.Fatal("the decision was replaced by a finding")
+}
+
 // A question the review replaced is not asked again by the job-end pass.
 func TestReview_ContestInAGenerationJobIsNotUndoneByTheJobEnd(t *testing.T) {
 	ctx := context.Background()

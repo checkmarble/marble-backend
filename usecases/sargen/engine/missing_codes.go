@@ -77,8 +77,8 @@ func missingCodeQuestions(format core.Format, doc *core.Document, declarationId 
 			continue
 		}
 		q.Options = rawOpts
-		q.Text = fmt.Sprintf("missing value: %s (%s) — the generation did not establish it; enter the value, or \"%s\" if it is really unknown",
-			name, issue.Path, label)
+		q.Text = fmt.Sprintf("missing value: %s — the generation did not establish it; enter the value, or \"%s\" if it is really unknown",
+			name, label)
 		asked[string(issue.Path)] = true
 		out = append(out, q)
 	}

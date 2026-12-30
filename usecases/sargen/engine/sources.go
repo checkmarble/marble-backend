@@ -99,6 +99,20 @@ func linkedObjects(sc scope, dm models.DataModel, ref core.ObjectRef) []models.S
 					}
 				}
 			}
+		}
+	}
+	return append(out, childObjects(sc, dm, ref)...)
+}
+
+// childObjects returns the selected objects that hold a belongs-to link to ref.
+func childObjects(sc scope, dm models.DataModel, ref core.ObjectRef) []models.SarSelectedObject {
+	src, ok := sc.get(ref.Table, ref.ObjectID)
+	if !ok {
+		return nil
+	}
+	var out []models.SarSelectedObject
+	for _, table := range dm.Tables {
+		for _, link := range table.LinksToSingle {
 			if link.ParentTableName == src.TableName {
 				value, has := valueString(src.Snapshot[link.ParentFieldName])
 				if link.ParentFieldName == "object_id" {
@@ -116,6 +130,45 @@ func linkedObjects(sc scope, dm models.DataModel, ref core.ObjectRef) []models.S
 		}
 	}
 	return out
+}
+
+// StructuredContextFor builds the core.StructuredContext of a selection and its
+// data model: the selected objects linked to an object by a data-model link.
+func StructuredContextFor(selection []models.SarSelectedObject, dm models.DataModel) core.StructuredContext {
+	sc := newScope(selection)
+	refs := make([]core.ObjectRef, len(selection))
+	snapshots := make(map[core.ObjectRef]map[string]any, len(selection))
+	auto := map[core.ObjectRef]bool{}
+	semantics := make(map[core.ObjectRef]models.SemanticType, len(selection))
+	reachedFrom := map[core.ObjectRef]core.ObjectRef{}
+	for i, o := range selection {
+		refs[i] = core.ObjectRef{Table: o.TableName, ObjectID: o.ObjectId}
+		if o.AutoAdded && o.ReachedFrom != nil {
+			reachedFrom[refs[i]] = core.ObjectRef{Table: o.ReachedFrom.TableName, ObjectID: o.ReachedFrom.ObjectId}
+		}
+		snapshots[refs[i]] = o.Snapshot
+		semantics[refs[i]] = dm.Tables[o.TableName].SemanticType
+		if o.AutoAdded {
+			auto[refs[i]] = true
+		}
+	}
+	refsOf := func(objs []models.SarSelectedObject) []core.ObjectRef {
+		var out []core.ObjectRef
+		for _, o := range objs {
+			out = append(out, core.ObjectRef{Table: o.TableName, ObjectID: o.ObjectId})
+		}
+		return out
+	}
+	return core.StructuredContext{
+		Selection: refs, Snapshots: snapshots, AutoAdded: auto, ReachedFrom: reachedFrom, Semantics: semantics,
+		LinkedObjects: func(ref core.ObjectRef) []core.ObjectRef { return refsOf(linkedObjects(sc, dm, ref)) },
+		ChildrenOf:    func(ref core.ObjectRef) []core.ObjectRef { return refsOf(childObjects(sc, dm, ref)) },
+	}
+}
+
+// analystText is what the analyst wrote: the analysis.
+func analystText(decl models.SarDeclaration) string {
+	return strings.TrimSpace(decl.Analysis)
 }
 
 // sourcesOutsideSelection lists the ObjectRefs that a structured output added to
