@@ -166,11 +166,6 @@ func StructuredContextFor(selection []models.SarSelectedObject, dm models.DataMo
 	}
 }
 
-// analystText is what the analyst wrote: the analysis.
-func analystText(decl models.SarDeclaration) string {
-	return strings.TrimSpace(decl.Analysis)
-}
-
 // sourcesOutsideSelection lists the ObjectRefs that a structured output added to
 // the item sources of the document (after versus before) and that are not in
 // the frozen selection.
@@ -199,14 +194,26 @@ func sourcesOutsideSelection(before, after *core.Document, sc scope) []core.Obje
 	return bad
 }
 
-// manualValuesChanged lists the paths whose value in before was written by the
-// analyst (origin manual) or reviewed, and that changed (value, origin or
+// manualValuesChangedFor lists the paths whose value in before was written by
+// the analyst (origin manual) or reviewed, and that changed (value, origin or
 // reviewed flag) or disappeared in after. A structured output must leave them
-// untouched; the result is sorted.
-func manualValuesChanged(before, after *core.Document) []core.Path {
+// untouched; the result is sorted. A narrative task may still rewrite the
+// format's analyst leaf: it composes the Analysis section it drafts with the
+// Actions section the analyst wrote, and it never runs over an analysis the
+// analyst wrote (applyOutput refuses it first).
+func manualValuesChangedFor(kind core.TaskKind, spec *core.Spec, before, after *core.Document) []core.Path {
+	var analystLeaf core.Path
+	if kind == core.TaskKindNarrative && spec != nil {
+		if leaf, err := spec.AnalystLeaf(); err == nil {
+			analystLeaf = leaf
+		}
+	}
 	var out []core.Path
 	for p, old := range before.Values {
 		if old.Origin != core.OriginManual && !old.Reviewed {
+			continue
+		}
+		if analystLeaf != "" && p == analystLeaf {
 			continue
 		}
 		cur, ok := after.Values[p]

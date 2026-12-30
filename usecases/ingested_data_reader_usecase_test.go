@@ -472,3 +472,51 @@ func TestValidateExplorationFilters(t *testing.T) {
 		}
 	})
 }
+
+func TestMatchIngestedFieldValues(t *testing.T) {
+	ctx := context.Background()
+	orgId := uuid.New()
+	accounts := models.Table{Name: "accounts"}
+	transactions := models.Table{Name: "transactions"}
+	dm := models.DataModel{Tables: map[string]models.Table{
+		"accounts":     accounts,
+		"transactions": transactions,
+	}}
+
+	t.Run("empty probes make no calls", func(t *testing.T) {
+		executorFactory := new(mocks.ExecutorFactory)
+		clientDbRepository := new(mocks.IngestedDataReader)
+		usecase := NewIngestedDataReaderUsecase(clientDbRepository, nil, executorFactory, nil)
+
+		got, err := usecase.MatchIngestedFieldValues(ctx, orgId, &dm, nil)
+		assert.NoError(t, err)
+		assert.Nil(t, got)
+		executorFactory.AssertNotCalled(t, "NewClientDbExecutor", mock.Anything, mock.Anything)
+	})
+
+	t.Run("reuses one client executor across probes and skips unknown tables", func(t *testing.T) {
+		exec := new(mocks.Executor)
+		executorFactory := new(mocks.ExecutorFactory)
+		clientDbRepository := new(mocks.IngestedDataReader)
+		executorFactory.On("NewClientDbExecutor", ctx, orgId).Return(exec, nil).Once()
+
+		p0 := models.IngestedFieldValuesProbe{TableName: "accounts", FieldName: "object_id", StringValues: []string{"a1", "a2"}}
+		p1 := models.IngestedFieldValuesProbe{TableName: "missing", FieldName: "object_id", StringValues: []string{"m1"}}
+		p2 := models.IngestedFieldValuesProbe{TableName: "transactions", FieldName: "account_id", StringValues: []string{"a1"}, ExcludeObjectIds: []string{"t1"}}
+
+		clientDbRepository.On("FindMatchingFieldValues", mock.Anything, exec, accounts, p0).
+			Return(models.IngestedFieldValuesMatch{StringValues: map[string]bool{"a1": true}}, nil).Once()
+		clientDbRepository.On("FindMatchingFieldValues", mock.Anything, exec, transactions, p2).
+			Return(models.IngestedFieldValuesMatch{StringValues: map[string]bool{"a1": true}}, nil).Once()
+
+		usecase := NewIngestedDataReaderUsecase(clientDbRepository, nil, executorFactory, nil)
+		got, err := usecase.MatchIngestedFieldValues(ctx, orgId, &dm, []models.IngestedFieldValuesProbe{p0, p1, p2})
+		assert.NoError(t, err)
+		assert.Len(t, got, 3)
+		assert.Equal(t, map[string]bool{"a1": true}, got[0].StringValues)
+		assert.Empty(t, got[1].StringValues)
+		assert.Equal(t, map[string]bool{"a1": true}, got[2].StringValues)
+		executorFactory.AssertExpectations(t)
+		clientDbRepository.AssertExpectations(t)
+	})
+}

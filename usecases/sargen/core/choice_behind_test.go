@@ -17,7 +17,7 @@ func TestChoicesBehind(t *testing.T) {
 		ReachedFrom: map[core.ObjectRef]core.ObjectRef{acc: tx, holder: acc, loose: {Table: "gone", ObjectID: "9"}},
 	}
 	assert.Equal(t, []core.ObjectRef{tx}, sc.ChoicesBehind(acc), "a direct parent of the analyst object")
-	assert.Empty(t, sc.ChoicesBehind(holder), "reached from an auto-added object: never followed further")
+	assert.Empty(t, sc.ChoicesBehind(holder), "reached from an auto-added object: not a direct neighbour of the analyst choice")
 	assert.Empty(t, sc.ChoicesBehind(tx), "an analyst object has no choice behind it")
 	assert.Empty(t, sc.ChoicesBehind(loose), "reached from an object that is not selected")
 	assert.Empty(t, core.StructuredContext{}.ChoicesBehind(acc))

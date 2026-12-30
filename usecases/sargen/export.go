@@ -22,7 +22,8 @@ import (
 const CodeQuestionOpen = "question_open"
 
 // Export refuses (BadParameterError) when a blocking issue remains or the
-// format version is retired; a deprecated version still exports. The
+// format version is retired; a deprecated version still exports. Only a
+// Pending SAR exports (sar_locked). The
 // declaration row is locked (FOR UPDATE) so that the exported document is
 // exactly the version the caller saw. The XML is written to the case-manager
 // bucket and one export row (sha256, document copy, declaration version, file
@@ -48,6 +49,9 @@ func (uc *Usecase) Export(ctx context.Context, id uuid.UUID, version int) (model
 			return err
 		}
 		if err := uc.checkDeclarationAccess(ctx, tx, d); err != nil {
+			return err
+		}
+		if err := requirePending(d, "exported"); err != nil {
 			return err
 		}
 		if err := uc.requireNoActiveJob(ctx, tx, id); err != nil {
@@ -168,16 +172,51 @@ func (uc *Usecase) deleteOrphanExportBlob(ctx context.Context, exportId uuid.UUI
 // DownloadExport checks the export belongs to declarationId. The file is read
 // from the configured case-manager bucket, like the case files.
 func (uc *Usecase) DownloadExport(ctx context.Context, declarationId, exportId uuid.UUID) (models.Blob, error) {
-	exec := uc.executorFactory.NewExecutor()
-	if _, err := uc.loadDeclaration(ctx, exec, declarationId); err != nil {
-		return models.Blob{}, err
-	}
-	e, err := uc.repository.GetSarDeclarationExport(ctx, exec, exportId)
+	_, e, err := uc.loadExport(ctx, declarationId, exportId)
 	if err != nil {
 		return models.Blob{}, err
 	}
-	if e.DeclarationId != declarationId {
-		return models.Blob{}, models.NewSarError(models.NotFoundError, models.SarCodeNotFound, "export not found for this declaration")
-	}
 	return uc.blobRepository.GetBlob(ctx, uc.bucketUrl, e.FileReference)
+}
+
+// loadExport loads and authorizes the declaration, then its export: an export
+// of another declaration is not found.
+func (uc *Usecase) loadExport(ctx context.Context, declarationId, exportId uuid.UUID,
+) (models.SarDeclaration, models.SarDeclarationExport, error) {
+	exec := uc.executorFactory.NewExecutor()
+	d, err := uc.loadDeclaration(ctx, exec, declarationId)
+	if err != nil {
+		return models.SarDeclaration{}, models.SarDeclarationExport{}, err
+	}
+	e, err := uc.repository.GetSarDeclarationExport(ctx, exec, exportId)
+	if err != nil {
+		return models.SarDeclaration{}, models.SarDeclarationExport{}, err
+	}
+	if e.DeclarationId != declarationId {
+		return models.SarDeclaration{}, models.SarDeclarationExport{},
+			models.NewSarError(models.NotFoundError, models.SarCodeNotFound, "export not found for this declaration")
+	}
+	return d, e, nil
+}
+
+// ExportSnapshot is the document saved with an export: what the regulator's
+// file holds, whatever the declaration became since.
+type ExportSnapshot struct {
+	Export    models.SarDeclarationExport
+	FormatKey string
+	Doc       *core.Document
+}
+
+// GetExportSnapshot checks the export belongs to declarationId and decodes the
+// document copy saved with it.
+func (uc *Usecase) GetExportSnapshot(ctx context.Context, declarationId, exportId uuid.UUID) (ExportSnapshot, error) {
+	d, e, err := uc.loadExport(ctx, declarationId, exportId)
+	if err != nil {
+		return ExportSnapshot{}, err
+	}
+	doc, err := decodeDocument(e.Document)
+	if err != nil {
+		return ExportSnapshot{}, err
+	}
+	return ExportSnapshot{Export: e, FormatKey: d.FormatKey, Doc: doc}, nil
 }

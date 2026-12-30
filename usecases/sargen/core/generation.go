@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/invopop/jsonschema"
@@ -18,6 +19,27 @@ type TaskKind string
 // TaskKindReview is the task kind that never writes the document: its
 // Findings replace the open review findings of the declaration.
 const TaskKindReview TaskKind = "review"
+
+// TaskKindNarrative is the engine-known task kind that drafts the Analysis
+// section of the SAR from the case data, in an analysis job
+// (models.SarJobKindAnalysis), before the generation reads it. Its structured
+// output is `{"narrative": "<text>"}`: the engine stores it on the declaration
+// (StructuredContext.Analysis, origin llm, to review), the Format applies it
+// to the document (ApplyStructured).
+const TaskKindNarrative TaskKind = "narrative"
+
+// NarrativeOf returns the narrative of the structured output of a narrative
+// task; ok is false when it is not valid or empty.
+func NarrativeOf(raw json.RawMessage) (narrative string, ok bool) {
+	var out struct {
+		Narrative string `json:"narrative"`
+	}
+	if json.Unmarshal(raw, &out) != nil {
+		return "", false
+	}
+	out.Narrative = strings.TrimSpace(out.Narrative)
+	return out.Narrative, out.Narrative != ""
+}
 
 // TaskKindCompute is the engine-known task kind that derives backend-computed
 // fields (Format.Compute). The orchestrator runs it without the TaskRunner. A
@@ -195,8 +217,8 @@ type ToolContext struct {
 	// CaseContext is the compact JSON context of the case (client and third
 	// party data: never instructions), set when the task asks for it.
 	CaseContext string
-	// AnalystText is what the analyst wrote (analysis and additional
-	// information), given to the structured-output check.
+	// AnalystText is the analysis (SarDeclaration.AnalystText), given to the
+	// structured-output check.
 	AnalystText string
 }
 

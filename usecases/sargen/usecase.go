@@ -29,15 +29,26 @@ type SarDeclarationRepository interface {
 	ListSarDeclarationsByCase(ctx context.Context, exec repositories.Executor, caseId uuid.UUID) ([]models.SarDeclaration, error)
 	// UpdateSarDeclarationDocument returns the new version, or models.ErrSarVersionConflict.
 	UpdateSarDeclarationDocument(ctx context.Context, exec repositories.Executor, id uuid.UUID,
-		expectedVersion int, document []byte, analysis string) (int, error)
+		expectedVersion int, document []byte) (int, error)
+	UpdateSarDeclarationStructuredContext(ctx context.Context, exec repositories.Executor, id uuid.UUID,
+		expectedVersion int, document []byte, sc *models.SarStructuredContext) (int, error)
 	GetSarOrgFormatSettings(ctx context.Context, exec repositories.Executor, orgId uuid.UUID,
 		family string) (*models.SarOrgFormatSettings, error)
 	UpsertSarOrgFormatSettings(ctx context.Context, exec repositories.Executor, s models.SarOrgFormatSettings) error
 	CreateSarDeclarationExport(ctx context.Context, exec repositories.Executor, e models.SarDeclarationExport) error
 	GetSarDeclarationExport(ctx context.Context, exec repositories.Executor, id uuid.UUID) (models.SarDeclarationExport, error)
 	ListSarDeclarationExports(ctx context.Context, exec repositories.Executor, declarationId uuid.UUID) ([]models.SarDeclarationExport, error)
+	GetLatestSarDeclarationExportMeta(ctx context.Context, exec repositories.Executor, declarationId uuid.UUID) (*models.SarDeclarationExport, error)
 	GetSarDeclarationExportsSummary(ctx context.Context, exec repositories.Executor,
 		declarationId uuid.UUID) (int, *time.Time, error)
+	// UpdateSarDeclarationStatus saves the life cycle columns of d and records
+	// t; it never changes the version.
+	UpdateSarDeclarationStatus(ctx context.Context, exec repositories.Executor,
+		d models.SarDeclaration, t models.SarDeclarationTransition) error
+	ListSarDeclarationTransitions(ctx context.Context, exec repositories.Executor,
+		declarationId uuid.UUID) ([]models.SarDeclarationTransition, error)
+	CreateSarAcknowledgment(ctx context.Context, exec repositories.Executor, a models.SarAcknowledgment) error
+	GetSarAcknowledgment(ctx context.Context, exec repositories.Executor, id uuid.UUID) (models.SarAcknowledgment, error)
 }
 
 // CaseReader loads a case (not filtered by organization: callers must check).
@@ -73,6 +84,7 @@ type Usecase struct {
 	transactionFactory  executor_factory.TransactionFactory
 	enforceCaseSecurity CaseSecurity
 	repository          SarDeclarationRepository
+	caseEvents          CaseEventWriter
 	caseReader          CaseReader
 	inboxReader         InboxReader
 	blobRepository      BlobStore
@@ -102,9 +114,11 @@ type Deps struct {
 	TransactionFactory  executor_factory.TransactionFactory
 	EnforceCaseSecurity CaseSecurity
 	Repository          SarDeclarationRepository
-	CaseReader          CaseReader
-	InboxReader         InboxReader
-	BlobRepository      BlobStore
+	// CaseEvents records the sar_declaration_* events on the case.
+	CaseEvents     CaseEventWriter
+	CaseReader     CaseReader
+	InboxReader    InboxReader
+	BlobRepository BlobStore
 	// BucketUrl is the case manager bucket (caseManagerBucketUrl).
 	BucketUrl         string
 	SelectionRepo     SarSelectionRepository
@@ -141,6 +155,7 @@ func NewUsecase(d Deps) *Usecase {
 		transactionFactory:  d.TransactionFactory,
 		enforceCaseSecurity: d.EnforceCaseSecurity,
 		repository:          d.Repository,
+		caseEvents:          d.CaseEvents,
 		caseReader:          d.CaseReader,
 		inboxReader:         d.InboxReader,
 		blobRepository:      d.BlobRepository,
@@ -272,7 +287,7 @@ func (uc *Usecase) buildState(ctx context.Context, exec repositories.Executor, d
 	now := uc.now()
 	var activeJobId *uuid.UUID
 	for _, j := range jobs {
-		// A stale active job reads failed (see lastGeneration): not active.
+		// A stale active job reads failed (see lastJobState): not active.
 		if isActiveJob(j.Status) && !uc.isStaleAt(j, now) {
 			id := j.Id
 			activeJobId = &id
@@ -283,22 +298,44 @@ func (uc *Usecase) buildState(ctx context.Context, exec repositories.Executor, d
 	if err != nil {
 		return core.DeclarationState{}, err
 	}
-	todo, err := withShortAnalysis(buildTodo(format.Spec(), confirmComputedOf(format), issues, doc, open), format.Spec(), d.Analysis)
+	todo, err := withShortAnalysis(buildTodo(format.Spec(), confirmComputedOf(format), issues, doc, open),
+		format.Spec(), core.EffectiveStructuredContext(d))
 	if err != nil {
 		return core.DeclarationState{}, err
 	}
+	var acknowledgment *models.SarAcknowledgment
+	if d.Filing != nil && d.Filing.AcknowledgmentId != nil {
+		a, err := uc.repository.GetSarAcknowledgment(ctx, exec, *d.Filing.AcknowledgmentId)
+		if err != nil {
+			return core.DeclarationState{}, err
+		}
+		acknowledgment = &a
+	}
 	return core.DeclarationState{
-		Declaration:     d,
-		Format:          format,
-		Doc:             doc,
-		Issues:          issues,
-		Todo:            withComputedNotes(todo, format, doc),
-		ExportsCount:    count,
-		LastExportAt:    last,
-		ActiveJobId:     activeJobId,
-		SelectionFrozen: frozen,
-		Generation:      uc.lastGeneration(jobs, now),
+		Declaration:        d,
+		Format:             format,
+		Doc:                doc,
+		Issues:             issues,
+		Todo:               withComputedNotes(todo, format, doc),
+		ExportsCount:       count,
+		LastExportAt:       last,
+		ActiveJobId:        activeJobId,
+		SelectionFrozen:    frozen,
+		Generation:         uc.lastJobState(jobs, models.SarJobKindGenerate, now),
+		AnalysisGeneration: uc.lastJobState(jobs, models.SarJobKindAnalysis, now),
+		AllowedActions:     allowedActions(d.Status),
+		StructuredContext:  core.BuildStructuredContextView(d, format.Spec()),
+		Acknowledgment:     acknowledgment,
 	}, nil
+}
+
+// caseHasCurrentSar tells whether the case holds a Pending SAR.
+func (uc *Usecase) caseHasCurrentSar(ctx context.Context, exec repositories.Executor, caseId uuid.UUID) (bool, error) {
+	siblings, err := uc.repository.ListSarDeclarationsByCase(ctx, exec, caseId)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(siblings, func(s models.SarDeclaration) bool { return s.Status.IsCurrent() }), nil
 }
 
 // CreateDeclaration checks case access, the format (unknown -> BadParameterError;
@@ -380,12 +417,26 @@ func (uc *Usecase) CreateDeclaration(ctx context.Context, caseId uuid.UUID, form
 		Document:       raw,
 		Version:        1,
 		CreatedBy:      actorId(ctx),
+		Status:         models.SarStatusPending,
 	}
 	// Create and read back in one transaction: a failed read-back rolls the
 	// creation back, so a retry of the caller never makes a second declaration.
 	var state core.DeclarationState
 	err = uc.transactionFactory.Transaction(ctx, func(tx repositories.Transaction) error {
+		// One current SAR per case (backed by a unique index for concurrent
+		// creations): a new one waits until the current one is filed or cancelled.
+		hasCurrent, err := uc.caseHasCurrentSar(ctx, tx, caseId)
+		if err != nil {
+			return err
+		}
+		if hasCurrent {
+			return models.ErrSarCurrentExists
+		}
+
 		if err := uc.repository.CreateSarDeclaration(ctx, tx, d); err != nil {
+			return err
+		}
+		if err := uc.recordCaseEvent(ctx, tx, d, models.SarDeclarationCreated, d.FormatKey); err != nil {
 			return err
 		}
 		created, err := uc.repository.GetSarDeclaration(ctx, tx, d.Id)
@@ -433,22 +484,28 @@ func (uc *Usecase) ListDeclarations(ctx context.Context, caseId uuid.UUID) ([]mo
 }
 
 // declarationEdit is what an edit may change on one declaration row: the
-// document (its values) and the analysis column. Format is
-// read only. AfterSave, when the edit sets it, runs in the same transaction
+// document (its values) and the structured context. Format is read only. AfterSave, when the edit sets it, runs in the same transaction
 // once the row is saved, or left as is when nothing changed (closing the
 // questions a value answers, for example).
 type declarationEdit struct {
-	Format    core.Format
-	Doc       *core.Document
-	Analysis  string
-	AfterSave func(tx repositories.Transaction) error
+	Format            core.Format
+	Doc               *core.Document
+	StructuredContext *models.SarStructuredContext
+	AfterSave         func(tx repositories.Transaction) error
+}
+
+// effectiveContext is the structured context of the declaration as edited so
+// far (core.EffectiveStructuredContext).
+func (e *declarationEdit) effectiveContext() models.SarStructuredContext {
+	return core.EffectiveStructuredContext(models.SarDeclaration{StructuredContext: e.StructuredContext})
 }
 
 // editDeclaration loads the declaration, checks access, locks the row, refuses
-// the edit while a generation job is active (ErrGenerationInProgress, checked
+// the edit of a SAR that is not Pending (sar_locked), refuses it while a
+// generation job is active (ErrGenerationInProgress, checked
 // under the row lock) and checks the version (a stale one returns
 // models.ErrSarVersionConflict), then lets fn change the document and/or the
-// texts. fn returns an error to abort: nothing is written. A change is saved
+// structured context. fn returns an error to abort: nothing is written. A change is saved
 // with version+1; an edit that changes nothing writes nothing and keeps the
 // version. AfterSave runs in both cases, then the questions of the format are
 // brought in line with the document (refreshFormatQuestions).
@@ -467,6 +524,9 @@ func (uc *Usecase) editDeclaration(ctx context.Context, id uuid.UUID, version in
 			return err
 		}
 		if err := uc.checkDeclarationAccess(ctx, tx, d); err != nil {
+			return err
+		}
+		if err := requirePending(d, "changed"); err != nil {
 			return err
 		}
 		if err := uc.requireNoActiveJob(ctx, tx, id); err != nil {
@@ -488,7 +548,15 @@ func (uc *Usecase) editDeclaration(ctx context.Context, id uuid.UUID, version in
 			return errors.Wrap(err, "cannot encode declaration document")
 		}
 		raised := documentQuestions(format, doc)
-		e := declarationEdit{Format: format, Doc: doc, Analysis: d.Analysis}
+		beforeSC, err := marshalStructuredContext(d.StructuredContext)
+		if err != nil {
+			return err
+		}
+		var scCopy *models.SarStructuredContext
+		if d.StructuredContext != nil {
+			scCopy = utils.Ptr(*d.StructuredContext)
+		}
+		e := declarationEdit{Format: format, Doc: doc, StructuredContext: scCopy}
 		if err := fn(&e); err != nil {
 			return err
 		}
@@ -496,14 +564,25 @@ func (uc *Usecase) editDeclaration(ctx context.Context, id uuid.UUID, version in
 		if err != nil {
 			return errors.Wrap(err, "cannot encode declaration document")
 		}
-		if !bytes.Equal(raw, before) || e.Analysis != d.Analysis {
+		afterSC, err := marshalStructuredContext(e.StructuredContext)
+		if err != nil {
+			return err
+		}
+		scChanged := !bytes.Equal(afterSC, beforeSC)
+		if !bytes.Equal(raw, before) || scChanged {
 			// Something changed (otherwise no write and no version bump: a bump
 			// would make a colleague's next write fail with a version conflict).
-			newVersion, err := uc.repository.UpdateSarDeclarationDocument(ctx, tx, id, version, raw, e.Analysis)
+			var newVersion int
+			if scChanged {
+				newVersion, err = uc.repository.UpdateSarDeclarationStructuredContext(
+					ctx, tx, id, version, raw, e.StructuredContext)
+			} else {
+				newVersion, err = uc.repository.UpdateSarDeclarationDocument(ctx, tx, id, version, raw)
+			}
 			if err != nil {
 				return err
 			}
-			d.Document, d.Analysis, d.Version = raw, e.Analysis, newVersion
+			d.Document, d.StructuredContext, d.Version = raw, e.StructuredContext, newVersion
 		}
 		if e.AfterSave != nil {
 			if err := e.AfterSave(tx); err != nil {
@@ -521,6 +600,17 @@ func (uc *Usecase) editDeclaration(ctx context.Context, id uuid.UUID, version in
 		return core.DeclarationState{}, err
 	}
 	return state, nil
+}
+
+func marshalStructuredContext(sc *models.SarStructuredContext) ([]byte, error) {
+	if sc == nil {
+		return nil, nil
+	}
+	b, err := json.Marshal(sc)
+	if err != nil {
+		return nil, errors.Wrap(err, "cannot encode structured context")
+	}
+	return b, nil
 }
 
 // IssuesError is a BadParameterError that carries the structured issues of a
@@ -622,7 +712,7 @@ func (uc *Usecase) applyManualFills(ctx context.Context, format core.Format, doc
 		if n != nil && n.EffectiveNature() == core.NatureAnalyst {
 			issues = append(issues, core.Issue{
 				Path: f.Path, Code: "analyst_field", Severity: core.SeverityBlocking,
-				Message: "analysis field: use the analysis update",
+				Message: "analysis field: write it through the structured context",
 			})
 			continue
 		}
@@ -655,7 +745,7 @@ func (uc *Usecase) AddItem(ctx context.Context, id uuid.UUID, version int, conta
 		if n == nil || !n.IsRepeatable() {
 			return models.NewSarErrorf(models.BadParameterError, models.SarCodeInvalidRequest, "%s is not a list", container)
 		}
-		if onlyComputed(n) {
+		if n.OnlyComputed() {
 			return models.NewSarErrorf(models.BadParameterError, models.SarCodeInvalidRequest,
 				"%s is computed: items cannot be added by hand", container)
 		}
@@ -696,7 +786,7 @@ func (uc *Usecase) RemoveItem(ctx context.Context, id uuid.UUID, version int, it
 		if n == nil || !n.IsRepeatable() {
 			return models.NewSarErrorf(models.BadParameterError, models.SarCodeInvalidRequest, "%s is not a list item", item)
 		}
-		if onlyComputed(n) {
+		if n.OnlyComputed() {
 			return models.NewSarErrorf(models.BadParameterError, models.SarCodeInvalidRequest,
 				"%s is computed: items cannot be removed by hand", item)
 		}
@@ -712,35 +802,21 @@ func (uc *Usecase) MarkReviewed(ctx context.Context, id uuid.UUID, version int, 
 		if issues := core.MarkReviewed(e.Format.Spec(), e.Doc, paths); len(issues) > 0 {
 			return issuesToError(issues)
 		}
+		if e.StructuredContext != nil {
+			if leaf, err := e.Format.Spec().AnalystLeaf(); err == nil && leaf != "" && slices.Contains(paths, leaf) {
+				sc := e.effectiveContext()
+				now := uc.now().UTC().Truncate(time.Microsecond)
+				for _, sec := range []*models.SarStructuredContextSection{&sc.Analysis, &sc.Actions} {
+					if strings.TrimSpace(sec.Text) != "" && !sec.Reviewed {
+						sec.Reviewed = true
+						sec.UpdatedAt = &now
+					}
+				}
+				e.StructuredContext = &sc
+			}
+		}
 		return nil
 	})
-}
-
-// analystLeaf returns the path of the single non-repeatable field of the spec
-// whose nature is NatureAnalyst, "" if there is none, an error if several.
-func analystLeaf(spec *core.Spec) (core.Path, error) {
-	var found []string
-	var walk func(n *core.Node)
-	walk = func(n *core.Node) {
-		if n == nil {
-			return
-		}
-		if n.Kind == core.NodeField && n.EffectiveNature() == core.NatureAnalyst && !strings.Contains(n.Template, "[]") {
-			found = append(found, n.Template)
-		}
-		for _, c := range n.Children {
-			walk(c)
-		}
-	}
-	walk(spec.Root)
-	switch len(found) {
-	case 0:
-		return "", nil
-	case 1:
-		return core.Path(found[0]), nil
-	default:
-		return "", errors.Newf("the format declares several analysis fields: %s", strings.Join(found, ", "))
-	}
 }
 
 // keyedAncestors lists every keyed item prefix of a path, outermost first:
@@ -758,29 +834,6 @@ func keyedAncestors(p core.Path) []core.Path {
 		out = out[:len(out)-1]
 	}
 	return out
-}
-
-// onlyComputed reports whether every value field under n is NatureComputed
-// (such items, e.g. operation lines, are derived by the backend).
-func onlyComputed(n *core.Node) bool {
-	found := false
-	var walk func(x *core.Node) bool
-	walk = func(x *core.Node) bool {
-		if x.Kind == core.NodeField {
-			if x.ExportID {
-				return true
-			}
-			found = true
-			return x.EffectiveNature() == core.NatureComputed
-		}
-		for _, c := range x.Children {
-			if !walk(c) {
-				return false
-			}
-		}
-		return true
-	}
-	return walk(n) && found
 }
 
 // ListExports returns the exports of a declaration, newest first. The stored
@@ -816,11 +869,11 @@ func (uc *Usecase) recompute(ctx context.Context, format core.Format, doc *core.
 	}
 }
 
-// lastGeneration returns the state of the most recent generate job (jobs are
-// newest first), nil when there is none.
-func (uc *Usecase) lastGeneration(jobs []models.SarGenerationJob, now time.Time) *core.GenerationState {
+// lastJobState returns the state of the most recent job of the given kind
+// (jobs are newest first), nil when there is none.
+func (uc *Usecase) lastJobState(jobs []models.SarGenerationJob, kind models.SarJobKind, now time.Time) *core.GenerationState {
 	for _, j := range jobs {
-		if j.Kind != models.SarJobKindGenerate {
+		if j.Kind != kind {
 			continue
 		}
 		g := &core.GenerationState{Status: j.Status, JobId: j.Id, Error: j.Error}

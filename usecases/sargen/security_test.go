@@ -40,6 +40,8 @@ func TestSecurity_ListDeclarationsHidesOtherOrgDeclarations(t *testing.T) {
 		FormatKey:      selFormatKey,
 		Version:        1,
 		Document:       []byte(`{}`),
+		// Not current: the case already holds the current SAR of selSetup.
+		Status: models.SarStatusCancelled,
 	}
 	require.NoError(t, f.Repo.CreateSarDeclaration(f.Ctx, nil, foreign))
 

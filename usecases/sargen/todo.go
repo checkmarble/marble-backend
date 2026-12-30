@@ -121,14 +121,17 @@ func buildTodo(spec *core.Spec, confirm []core.Path, issues []core.Issue, doc *c
 	return todo
 }
 
-// withShortAnalysis adds a warning when the analysis, sent as it is, holds only
-// a few characters. It never blocks: the analyst decides.
-func withShortAnalysis(todo []core.TodoItem, spec *core.Spec, analysis string) ([]core.TodoItem, error) {
-	n := utf8.RuneCountInString(strings.TrimSpace(analysis))
+// withShortAnalysis adds a warning when the analysis the analyst wrote, sent as
+// it is, holds only a few characters. It never blocks: the analyst decides.
+func withShortAnalysis(todo []core.TodoItem, spec *core.Spec, sc models.SarStructuredContext) ([]core.TodoItem, error) {
+	if !core.AnalysisHumanWritten(sc) {
+		return todo, nil
+	}
+	n := utf8.RuneCountInString(strings.TrimSpace(sc.Analysis.Text))
 	if n == 0 || n >= minAnalysisLength {
 		return todo, nil
 	}
-	path, err := analystLeaf(spec)
+	path, err := spec.AnalystLeaf()
 	if err != nil || path == "" {
 		return todo, err
 	}

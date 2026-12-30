@@ -16,6 +16,9 @@ type SarJobKind string
 const (
 	SarJobKindGenerate SarJobKind = "generate"
 	SarJobKindReview   SarJobKind = "review"
+	// SarJobKindAnalysis drafts the Analysis section of the structured context
+	// from the case data, before the generation reads it.
+	SarJobKindAnalysis SarJobKind = "analysis"
 )
 
 // SarJobStatus is the status of both jobs and tasks.

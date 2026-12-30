@@ -74,6 +74,7 @@ const (
 // missing one fails with a clear message (see AiAgentOptionalFiles).
 const (
 	SarGenerationTracfinFormatPromptPath          = "sar_generation/tracfin/format.md"
+	SarGenerationTracfinNarrativePromptPath       = "sar_generation/tracfin/narrative.md"
 	SarGenerationTracfinUnderstandingPromptPath   = "sar_generation/tracfin/understanding.md"
 	SarGenerationTracfinPlacementPromptPath       = "sar_generation/tracfin/placement.md"
 	SarGenerationTracfinFillPersonPromptPath      = "sar_generation/tracfin/fill_person.md"
@@ -92,6 +93,7 @@ var AiAgentOptionalFiles = []string{
 	SarGenerationSystemPromptPath,
 	SarGenerationTaskPromptPath,
 	SarGenerationTracfinFormatPromptPath,
+	SarGenerationTracfinNarrativePromptPath,
 	SarGenerationTracfinUnderstandingPromptPath,
 	SarGenerationTracfinPlacementPromptPath,
 	SarGenerationTracfinFillPersonPromptPath,
