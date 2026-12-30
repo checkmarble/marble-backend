@@ -62,21 +62,21 @@ func amountQuestions(doc *core.Document) []core.QuestionDraft {
 	if len(st.credits.txs) == 0 && len(st.debits.txs) == 0 {
 		return []core.QuestionDraft{{
 			Paths: []core.Path{operationsTotal}, Blocking: true,
-			Text: fmt.Sprintf("The direction (credit or debit) of none of the %d transactions is known: the total amount at stake cannot be computed. Enter it.", len(st.all.txs)),
+			Text: fmt.Sprintf("Le sens (crédit ou débit) n'est connu pour aucune des opérations (%d) : le montant total en jeu ne peut pas être calculé. Saisissez-le.", len(st.all.txs)),
 		}}
 	}
 	option := func(label string, d *directionTotal, direction string) core.QuestionOption {
 		return core.QuestionOption{
-			Label: fmt.Sprintf("%s: %s (%d %s)", label, frenchMoney(d.value(), d.frac), len(d.txs), plural(len(d.txs), "transaction", "transactions")),
+			Label: fmt.Sprintf("%s : %s (%d %s)", label, frenchMoney(d.value(), d.frac), len(d.txs), plural(len(d.txs), "transaction", "transactions")),
 			Fills: []core.Fill{{Path: workChosenDirection, Value: direction, Origin: core.OriginManual}},
 		}
 	}
 	return []core.QuestionDraft{{
 		Paths: []core.Path{workChosenDirection}, Blocking: true,
-		Text: "The transactions include credits and debits, which do not add up: which direction should the total amount at stake use?",
+		Text: "Les opérations comprennent des crédits et des débits, qui ne s'additionnent pas : quel sens retenir pour le montant total en jeu ?",
 		Options: []core.QuestionOption{
-			option("Credits", &st.credits, directionCredit),
-			option("Debits", &st.debits, directionDebit),
+			option("Crédits", &st.credits, directionCredit),
+			option("Débits", &st.debits, directionDebit),
 		},
 	}}
 }
@@ -149,8 +149,8 @@ type reconcileSide struct {
 }
 
 var reconcileSides = []reconcileSide{
-	{name: "issuer", person: "emetteurPersonne", free: "emetteurLibre", ref: "refEmission", article: "the issuer"},
-	{name: "beneficiary", person: "beneficiairePersonne", free: "beneficiaireLibre", ref: "refReception", article: "the beneficiary"},
+	{name: "issuer", person: "emetteurPersonne", free: "emetteurLibre", ref: "refEmission", article: "l'émetteur"},
+	{name: "beneficiary", person: "beneficiairePersonne", free: "beneficiaireLibre", ref: "refReception", article: "le bénéficiaire"},
 }
 
 type reconcileGroup struct {
@@ -217,17 +217,17 @@ func (f *format) reconciliationQuestions(doc *core.Document) []core.QuestionDraf
 		}
 		var text string
 		if g.side.name == "issuer" {
-			text = fmt.Sprintf("The transfers %s come from IBAN %s, which is the account of %s, declared in this declaration. Link %s to %s?",
+			text = fmt.Sprintf("Les virements %s viennent de l'IBAN %s, qui est le compte de %s, présent dans cette déclaration. Relier %s à %s ?",
 				listObjects(objs), g.match.iban, name, g.side.article, name)
 		} else {
-			text = fmt.Sprintf("The transfers %s go to IBAN %s, which is the account of %s, declared in this declaration. Link %s to %s?",
+			text = fmt.Sprintf("Les virements %s vont vers l'IBAN %s, qui est le compte de %s, présent dans cette déclaration. Relier %s à %s ?",
 				listObjects(objs), g.match.iban, name, g.side.article, name)
 		}
 		out = append(out, core.QuestionDraft{
 			Paths: paths, Text: text,
 			Options: []core.QuestionOption{
-				{Label: "Link to " + name, Fills: fills, Clear: clear},
-				{Label: "Leave as free text"},
+				{Label: "Relier à " + name, Fills: fills, Clear: clear},
+				{Label: "Laisser en texte libre"},
 			},
 		})
 	}
@@ -252,5 +252,5 @@ func listObjects(objs []string) string {
 	if len(objs) <= 5 {
 		return strings.Join(objs, ", ")
 	}
-	return fmt.Sprintf("%s and %d others", strings.Join(objs[:5], ", "), len(objs)-5)
+	return fmt.Sprintf("%s et %d autres", strings.Join(objs[:5], ", "), len(objs)-5)
 }

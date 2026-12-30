@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/checkmarble/marble-backend/usecases/sargen/core"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -270,4 +271,61 @@ func TestProves_TruncatedRawValueOfALongText(t *testing.T) {
 	assert.True(t, proves(o2, "memo", strings.Repeat("é", maxStringChars)+truncationMark), "the exact cut of the tool")
 	// A field that is not longer than the bound is not "truncated".
 	assert.False(t, proves(o, "short", "ab"+truncationMark))
+}
+
+// A model that copies a text may alter its edges, its case or its accents: the
+// exact text of the source object is written, instead of sending the answer back.
+func TestCheckFills_MiscopiedTextTakesTheSourceText(t *testing.T) {
+	const (
+		tel   = "personnes.pp[pp-1].coordonnees.tel[+a]"
+		job   = "personnes.pp[pp-1].activite.profession"
+		road  = "personnes.pp[pp-1].coordonnees.adresse.nomVoie"
+		phone = "+33 6 52 18 74 39"
+	)
+	for _, tc := range []struct {
+		name, path, stored, cited, value string
+		want                             string // empty: refused
+	}{
+		{"trailing space", job, "chauffeur VTC (indépendant)", "chauffeur VTC (indépendant) ", "chauffeur VTC (indépendant) ", "chauffeur VTC (indépendant)"},
+		{"leading space", tel, phone, " " + phone, " " + phone, phone},
+		{"lost plus sign", tel, phone, "33 6 52 18 74 39", "33 6 52 18 74 39", phone},
+		{"added apostrophe", tel, phone, "'" + phone, "'" + phone, phone},
+		{"case and accent", job, "Étudiante", "etudiante", "etudiante", "Étudiante"},
+		{"part of a miscopied text", road, "23 rue Antonin Perrin", "23 rue Antonin Perrin ", "Antonin Perrin", "Antonin Perrin"},
+		{"space around a part", road, "23 rue Antonin Perrin", "23 rue Antonin Perrin", "Antonin Perrin ", "Antonin Perrin"},
+		{"another digit", tel, phone, "+33 6 52 18 74 38", "+33 6 52 18 74 38", ""},
+		{"missing word", job, "chauffeur VTC", "chauffeur", "chauffeur", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := agentToolContext(t, agentSelection("persons", "p1", map[string]any{"object_id": "p1", "f": tc.stored}))
+			c := newChecker(ctx, agentSpec("fill", agentPersonPath), uuid.New(), []core.Path{agentPersonPath})
+
+			res := c.checkFills([]byte(agFinal(agFill(tc.path, tc.value, agSrc("f", tc.cited)))))
+
+			if tc.want == "" {
+				assert.Empty(t, res.Fills)
+				assert.Len(t, res.Corrections, 1)
+				return
+			}
+			require.Empty(t, res.Corrections)
+			require.Len(t, res.Fills, 1)
+			assert.Equal(t, tc.want, res.Fills[0].Value)
+			assert.Equal(t, tc.stored, res.Fills[0].Sources[0].RawValue)
+		})
+	}
+}
+
+// The options of a question and of a review finding take the same path.
+func TestOptionFills_MiscopiedTextTakesTheSourceText(t *testing.T) {
+	const tel = "personnes.pp[pp-1].coordonnees.tel[+a]"
+	ctx := agentToolContext(t, agentSelection("persons", "p1", map[string]any{"object_id": "p1", "f": "+33 6 52 18 74 39"}))
+	c := newChecker(ctx, agentSpec("fill", agentPersonPath), uuid.New(), []core.Path{agentPersonPath})
+
+	fills, note := c.optionFills([]wireFill{{
+		Path: tel, Value: "'+33 6 52 18 74 39", Source: &wireSource{Field: "f", RawValue: "'+33 6 52 18 74 39"},
+	}}, []core.Path{tel}, ctx.Doc)
+
+	require.Empty(t, note)
+	require.Len(t, fills, 1)
+	assert.Equal(t, "+33 6 52 18 74 39", fills[0].Value)
 }

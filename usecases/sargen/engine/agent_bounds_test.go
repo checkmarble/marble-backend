@@ -66,7 +66,7 @@ func TestInputTokenBudgetEndsTheRun(t *testing.T) {
 	t.Logf("calls=%d questions=%v", llm.Calls(), out.Questions)
 	assert.Equal(t, 4, llm.Calls(), "3 turns reach 1 200 000 tokens, then one grace turn")
 	require.NotEmpty(t, out.Questions)
-	assert.Contains(t, out.Questions[len(out.Questions)-1].Text, "maximum number of input tokens reached")
+	assert.Contains(t, out.Questions[len(out.Questions)-1].Text, "volume maximum de données lues atteint")
 }
 
 // The defaults are high: a light task gets 1 500 000 input tokens, a heavy

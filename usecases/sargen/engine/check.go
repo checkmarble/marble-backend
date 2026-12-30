@@ -155,6 +155,7 @@ func (c *checker) checkFills(final json.RawMessage) checkResult {
 	var good []pendingFill
 	for i, w := range out.Fills {
 		path := core.Path(w.Path)
+		w.Value = trimmed(w.Value)
 		if last[path] != i {
 			res.Notes = append(res.Notes, fmt.Sprintf("fills[%d] %s : duplicate path in the answer, the last value is kept", i, path))
 			continue
@@ -166,7 +167,7 @@ func (c *checker) checkFills(final json.RawMessage) checkResult {
 			if node.Min >= 1 && c.pathAllowed(path) {
 				res.Questions = append(res.Questions, core.QuestionDraft{
 					Paths: []core.Path{path},
-					Text:  fmt.Sprintf("missing value: field %s is required and could not be filled automatically", path),
+					Text:  analystTextsOf(c.tc.Format).text(textMissingField, path),
 				})
 			}
 			res.Notes = append(res.Notes, fmt.Sprintf("fills[%d] %s : empty value ignored", i, path))
@@ -223,7 +224,7 @@ func (c *checker) checkFills(final json.RawMessage) checkResult {
 			if rule, hit := ruleIssues[g.fill.Path]; hit {
 				msg := fmt.Sprintf("fills[%d] %s : %s", g.idx, g.fill.Path, rule.Message)
 				res.Corrections = append(res.Corrections, msg)
-				res.addReason(msg, rule)
+				c.addReason(&res, msg, rule)
 				if rule.Severity != core.SeverityBlocking {
 					if res.Soft == nil {
 						res.Soft = map[string]bool{}
@@ -236,7 +237,7 @@ func (c *checker) checkFills(final json.RawMessage) checkResult {
 			continue
 		}
 		if neverSendBack(issue.Code) {
-			res.Questions = append(res.Questions, unverifiable(g.fill, analystIssueReason(issue)))
+			res.Questions = append(res.Questions, c.unverifiable(g.fill, issue))
 			continue
 		}
 		msg := issue.Message
@@ -245,7 +246,7 @@ func (c *checker) checkFills(final json.RawMessage) checkResult {
 		}
 		corr := fmt.Sprintf("fills[%d] %s : %s", g.idx, g.fill.Path, msg)
 		res.Corrections = append(res.Corrections, corr)
-		res.addReason(corr, issue)
+		c.addReason(&res, corr, issue)
 	}
 
 	c.checkQuestions(&res, out.Questions, clone)
@@ -253,11 +254,11 @@ func (c *checker) checkFills(final json.RawMessage) checkResult {
 }
 
 // addReason records the analyst reason of a correction built from a core issue.
-func (r *checkResult) addReason(correction string, issue core.Issue) {
+func (c *checker) addReason(r *checkResult, correction string, issue core.Issue) {
 	if r.Reasons == nil {
 		r.Reasons = map[string]string{}
 	}
-	r.Reasons[correction] = analystIssueReason(issue)
+	r.Reasons[correction] = analystTextsOf(c.tc.Format).issueReason(issue)
 }
 
 // ruleKey identifies a validation issue of the document before the fills.
@@ -482,6 +483,7 @@ func (c *checker) optionFills(ws []wireFill, questionPaths []core.Path, doc *cor
 	}
 	fills := make([]core.Fill, 0, len(ws))
 	for _, w := range ws {
+		w.Value = trimmed(w.Value)
 		if w.Value == "" {
 			return nil, "empty value"
 		}
@@ -516,10 +518,11 @@ func (c *checker) optionFills(ws []wireFill, questionPaths []core.Path, doc *cor
 	return fills, ""
 }
 
-func unverifiable(f core.Fill, reason string) core.QuestionDraft {
+func (c *checker) unverifiable(f core.Fill, issue core.Issue) core.QuestionDraft {
+	texts := analystTextsOf(c.tc.Format)
 	return core.QuestionDraft{
 		Paths: []core.Path{f.Path},
-		Text:  fmt.Sprintf("unverifiable value: %s (proposed value \"%s\") — %s", f.Path, shorten(f.Value, 200), reason),
+		Text:  texts.text(textUnverifiableValue, f.Path, shorten(f.Value, 200), texts.issueReason(issue)),
 	}
 }
 
@@ -560,6 +563,10 @@ func (c *checker) toFill(w wireFill) (fill core.Fill, msg string) {
 	src, smsg := c.toSource(path, *w.Source)
 	if smsg != "" {
 		return core.Fill{}, smsg
+	}
+	if f.Value == string(trimmed(w.Source.RawValue)) {
+		// A plain copy: write the text of the object, not the model's copy of it.
+		f.Value = strings.TrimSpace(src.RawValue)
 	}
 	f.Sources = []core.SourceRef{src}
 	if !copied {
@@ -616,12 +623,31 @@ func (c *checker) toSource(target core.Path, w wireSource) (core.SourceRef, stri
 	if !ok {
 		return core.SourceRef{}, "the source object " + ref.Table + "/" + ref.ObjectID + " is not part of the selection"
 	}
-	if !proves(obj, string(w.Field), string(w.RawValue)) {
-		return core.SourceRef{}, fmt.Sprintf(
-			"raw_value does not match the value of field %q of object %s/%s: read the object again with read_object and copy the exact value",
-			w.Field, ref.Table, ref.ObjectID)
+	raw := string(w.RawValue)
+	if !proves(obj, string(w.Field), raw) {
+		exact, ok := miscopiedText(obj, string(w.Field), raw)
+		if !ok {
+			return core.SourceRef{}, fmt.Sprintf(
+				"raw_value does not match the value of field %q of object %s/%s: read the object again with read_object and copy the exact value",
+				w.Field, ref.Table, ref.ObjectID)
+		}
+		raw = exact
 	}
-	return core.SourceRef{Object: ref, Field: string(w.Field), RawValue: string(w.RawValue)}, ""
+	return core.SourceRef{Object: ref, Field: string(w.Field), RawValue: raw}, ""
+}
+
+func trimmed(s flexString) flexString { return flexString(strings.TrimSpace(string(s))) }
+
+// miscopiedText returns the text of the object's field when raw holds the same
+// letters and digits in the same order. A model writing its final answer may
+// add or lose a space or a sign around a text it read correctly, and repeats
+// the mistake when the answer is sent back.
+func miscopiedText(o models.SarSelectedObject, field, raw string) (string, bool) {
+	text, ok := o.Snapshot[field].(string)
+	if !ok || foldAlnum(text) == "" || foldAlnum(text) != foldAlnum(raw) {
+		return "", false
+	}
+	return text, true
 }
 
 // defaultSource is the single item source of the nearest ancestor item that has

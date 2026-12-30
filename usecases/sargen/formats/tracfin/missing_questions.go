@@ -87,9 +87,9 @@ func (f *format) counterpartyQuestions(doc *core.Document) []core.QuestionDraft 
 		group
 		text string
 	}{
-		{neither, "The data give neither the issuer nor the beneficiary of %s. Fill in what you know; choose « Inconnu » if both are really unknown."},
-		{issuer, "Details of the issuer (name, financial reference, country) are missing for %s. Fill in what you know; choose « Inconnu » if they are really unknown."},
-		{beneficiary, "Details of the beneficiary (name, financial reference, country) are missing for %s. Fill in what you know; choose « Inconnu » if they are really unknown."},
+		{neither, "Les données ne donnent ni l'émetteur ni le bénéficiaire de : %s. Renseignez ce que vous savez ; choisissez « Inconnu » si les deux sont réellement inconnus."},
+		{issuer, "Des informations sur l'émetteur (nom, référence financière, pays) manquent pour : %s. Renseignez ce que vous savez ; choisissez « Inconnu » si elles sont réellement inconnues."},
+		{beneficiary, "Des informations sur le bénéficiaire (nom, référence financière, pays) manquent pour : %s. Renseignez ce que vous savez ; choisissez « Inconnu » si elles sont réellement inconnues."},
 	} {
 		if len(q.fills) == 0 {
 			continue
@@ -119,23 +119,23 @@ type ruleQuestion struct {
 var ruleQuestions = []ruleQuestion{
 	{
 		rule: ruleCadreLegalPrincipal, path: "context.natureSoupcon.cadreLegal[+a]", codes: cadreLegalPrincipalCodes,
-		text: "The legal framework chosen is not enough on its own: which main one goes with it?",
+		text: "Le cadre légal choisi ne suffit pas à lui seul : quel cadre légal principal l'accompagne ?",
 	},
 	{
 		rule: "nsp_requise_si_cl02", path: "context.natureSoupcon.natureSoupconPenale[+a]",
-		text: "The legal framework is a suspected criminal offence: which one?",
+		text: "Le cadre légal est un soupçon d'infraction pénale : laquelle ?",
 	},
 	{
 		rule: "nff_requise_si_cl03", path: "context.natureSoupcon.natureFraudeFiscale[+a]",
-		text: "The legal framework is a suspected tax fraud: which one?",
+		text: "Le cadre légal est un soupçon de fraude fiscale : laquelle ?",
 	},
 	{
 		rule: "autre_nsp_requise_si_nsp15", path: "context.natureSoupcon.autreNatureSoupconPenale",
-		text: "The nature of the suspected offence is « Autre »: specify it.",
+		text: "La nature de l'infraction soupçonnée est « Autre » : précisez-la.",
 	},
 	{
 		rule: "autre_nff_requise_si_nff10", path: "context.natureSoupcon.autreNatureFraudeFiscale",
-		text: "The nature of the suspected tax fraud is « Autre »: specify it.",
+		text: "La nature de la fraude fiscale soupçonnée est « Autre » : précisez-la.",
 	},
 }
 

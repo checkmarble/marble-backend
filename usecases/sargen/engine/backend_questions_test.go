@@ -124,6 +124,64 @@ func TestBackendQuestions_NotAskedTwice(t *testing.T) {
 	}
 }
 
+// The backend question offers a choice on fields the model asked about without
+// proposing any: only the backend one stays open. A question of the model that
+// says something more is kept.
+func TestBackendQuestions_ReplaceTheModelOnesWithoutChoice(t *testing.T) {
+	const procedure = "context.general.numeroProcedure"
+	for name, tc := range map[string]struct {
+		paths    []string
+		options  []core.QuestionOption
+		kind     models.SarQuestionKind
+		severity models.SarQuestionSeverity
+		want     models.SarQuestionStatus
+	}{
+		"same fields":         {paths: []string{procedure, string(lpsPath)}, want: models.SarQuestionStatusReplaced},
+		"some of the fields":  {paths: []string{procedure}, want: models.SarQuestionStatusReplaced},
+		"another field too":   {paths: []string{procedure, "context.general.refInterne"}, want: models.SarQuestionStatusOpen},
+		"no field":            {want: models.SarQuestionStatusOpen},
+		"it offers a choice":  {paths: []string{procedure}, options: []core.QuestionOption{{Label: "12", Fills: []core.Fill{{Path: procedure, Value: "12"}}}}, want: models.SarQuestionStatusOpen},
+		"finding of a review": {paths: []string{procedure}, kind: models.SarQuestionKindReviewFinding, want: models.SarQuestionStatusOpen},
+		"it blocks the export, the backend one does not": {paths: []string{procedure}, severity: models.SarQuestionSeverityBlocking, want: models.SarQuestionStatusOpen},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			o, f := newTestOrchestrator(t)
+			seedDocument(t, f, nil)
+			f.Format.DocQuestionsFn = func(doc *core.Document) []core.QuestionDraft {
+				d := lpsDraft(doc)
+				d[0].Blocking = false
+				return d
+			}
+			task := uuid.New()
+			q := models.SarQuestion{
+				Id: uuid.New(), DeclarationId: f.DeclId, TaskId: &task, Kind: tc.kind, Severity: tc.severity,
+				Status: models.SarQuestionStatusOpen, Paths: tc.paths, Text: "question du modèle",
+			}
+			if q.Kind == "" {
+				q.Kind = models.SarQuestionKindQuestion
+			}
+			if len(tc.options) > 0 {
+				raw, err := json.Marshal(tc.options)
+				require.NoError(t, err)
+				q.Options = raw
+			}
+			require.NoError(t, f.Repo.CreateSarQuestions(ctx, nil, []models.SarQuestion{q}))
+			require.NoError(t, o.RunJob(ctx, f.JobId))
+
+			all := questionsOf(t, f, "")
+			require.Len(t, all, 2)
+			for _, got := range all {
+				if got.Id == q.Id {
+					assert.Equal(t, tc.want, got.Status)
+				} else {
+					assert.Equal(t, models.SarQuestionStatusOpen, got.Status, "the backend question")
+				}
+			}
+		})
+	}
+}
+
 // An option that writes a setting is dropped; a draft whose writing options all
 // fail is dropped as a whole.
 func TestBackendQuestions_OptionsAreCheckedLikeAFill(t *testing.T) {
