@@ -37,9 +37,12 @@ type SarGenerationJob struct {
 	Error         string
 	CreatedBy     *uuid.UUID
 	// Attempt is the River attempt currently (or last) running the job.
-	Attempt   int
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	Attempt int
+	// RateLimitedSince is when the provider first rate-limited the job in its
+	// current streak (nil when it is not being rate-limited).
+	RateLimitedSince *time.Time
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
 }
 
 type SarGenerationTask struct {
@@ -75,12 +78,18 @@ const (
 	SarQuestionStatusOpen      SarQuestionStatus = "open"
 	SarQuestionStatusResolved  SarQuestionStatus = "resolved"
 	SarQuestionStatusDismissed SarQuestionStatus = "dismissed"
+	// SarQuestionStatusReplaced is a question the final review replaced by a
+	// finding (its data answer it): closed, never shown as open.
+	SarQuestionStatusReplaced SarQuestionStatus = "replaced"
 )
 
 // SarQuestionSeverity grades a question or a finding; empty when not graded.
 type SarQuestionSeverity string
 
 const (
+	// SarQuestionSeverityBlocking is the Severity of a question that must be
+	// answered before the declaration can be exported.
+	SarQuestionSeverityBlocking SarQuestionSeverity = "blocking"
 	// SarQuestionSeverityMajor: a review finding where the declaration would be
 	// false or misleading.
 	SarQuestionSeverityMajor SarQuestionSeverity = "major"
