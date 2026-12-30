@@ -538,6 +538,20 @@ func (usecase *CaseUseCase) getAvailableInboxIds(ctx context.Context, exec repos
 	return availableInboxIds, nil
 }
 
+// checkTargetInboxAccess checks that the caller can move a case of the organization to the inbox.
+// Access to the inbox is not enough: users can be members of inboxes in several organizations, and
+// Marble admins have access to all of them.
+func (usecase *CaseUseCase) checkTargetInboxAccess(ctx context.Context, exec repositories.Executor, organizationId, inboxId uuid.UUID) error {
+	inbox, err := usecase.inboxReader.GetInboxById(ctx, exec, inboxId)
+	if err != nil {
+		return err
+	}
+	if inbox.OrganizationId != organizationId {
+		return errors.Wrap(models.ForbiddenError, "target inbox does not belong to the case's organization")
+	}
+	return nil
+}
+
 func (usecase *CaseUseCase) getInboxSlaMap(ctx context.Context, exec repositories.Executor, orgId uuid.UUID) (map[uuid.UUID]*int, error) {
 	inboxes, err := usecase.inboxReader.ListInboxes(ctx, exec, orgId, false)
 	if err != nil {
@@ -825,7 +839,7 @@ func (usecase *CaseUseCase) UpdateCase(
 		}
 		if updateCaseAttributes.InboxId != nil {
 			// access check on the case's new requested inbox
-			if _, err := usecase.inboxReader.GetInboxById(ctx, tx,
+			if err := usecase.checkTargetInboxAccess(ctx, tx, c.OrganizationId,
 				*updateCaseAttributes.InboxId); err != nil {
 				return models.Case{}, errors.WithDetail(errors.Wrap(err,
 					fmt.Sprintf("User does not have access the new inbox %s", updateCaseAttributes.InboxId)),
@@ -1116,6 +1130,15 @@ func (usecase *CaseUseCase) AssignCase(ctx context.Context, req models.CaseAssig
 		return err
 	}
 
+	availableInboxIds, err := usecase.getAvailableInboxIds(ctx,
+		usecase.executorFactory.NewExecutor(), c.OrganizationId)
+	if err != nil {
+		return err
+	}
+	if err := usecase.enforceSecurity.ReadOrUpdateCase(c.GetMetadata(), availableInboxIds); err != nil {
+		return err
+	}
+
 	if c.Status.IsFinalized() {
 		return errors.Wrap(models.BadParameterError, "cannot reassign a closed case")
 	}
@@ -1126,15 +1149,6 @@ func (usecase *CaseUseCase) AssignCase(ctx context.Context, req models.CaseAssig
 
 	if c.AssignedTo != nil && *c.AssignedTo == *req.AssigneeId {
 		return nil
-	}
-
-	availableInboxIds, err := usecase.getAvailableInboxIds(ctx,
-		usecase.executorFactory.NewExecutor(), c.OrganizationId)
-	if err != nil {
-		return err
-	}
-	if err := usecase.enforceSecurity.ReadOrUpdateCase(c.GetMetadata(), availableInboxIds); err != nil {
-		return err
 	}
 
 	assignee, err := usecase.repository.UserById(ctx, usecase.executorFactory.NewExecutor(), string(*req.AssigneeId))
@@ -1187,14 +1201,6 @@ func (usecase *CaseUseCase) UnassignCase(ctx context.Context, req models.CaseAss
 		return err
 	}
 
-	if c.Status.IsFinalized() {
-		return errors.Wrap(models.BadParameterError, "cannot reassign a closed case")
-	}
-
-	if c.AssignedTo == nil {
-		return nil
-	}
-
 	availableInboxIds, err := usecase.getAvailableInboxIds(ctx,
 		usecase.executorFactory.NewExecutor(), c.OrganizationId)
 	if err != nil {
@@ -1202,6 +1208,14 @@ func (usecase *CaseUseCase) UnassignCase(ctx context.Context, req models.CaseAss
 	}
 	if err := usecase.enforceSecurity.ReadOrUpdateCase(c.GetMetadata(), availableInboxIds); err != nil {
 		return err
+	}
+
+	if c.Status.IsFinalized() {
+		return errors.Wrap(models.BadParameterError, "cannot reassign a closed case")
+	}
+
+	if c.AssignedTo == nil {
+		return nil
 	}
 
 	return usecase.transactionFactory.Transaction(ctx, func(tx repositories.Transaction) error {
@@ -2564,11 +2578,6 @@ func (usecase *CaseUseCase) EscalateCase(ctx context.Context, caseId string) err
 	if err != nil {
 		return err
 	}
-	if c.Status == models.CaseClosed {
-		return errors.WithDetail(errors.Wrap(models.UnprocessableEntityError,
-			"case is already closed, cannot escalate"),
-			"case is already closed, cannot escalate")
-	}
 
 	availableInboxIds, err := usecase.getAvailableInboxIds(ctx, exec, c.OrganizationId)
 	if err != nil {
@@ -2576,6 +2585,12 @@ func (usecase *CaseUseCase) EscalateCase(ctx context.Context, caseId string) err
 	}
 	if err := usecase.enforceSecurity.ReadOrUpdateCase(c.GetMetadata(), availableInboxIds); err != nil {
 		return err
+	}
+
+	if c.Status == models.CaseClosed {
+		return errors.WithDetail(errors.Wrap(models.UnprocessableEntityError,
+			"case is already closed, cannot escalate"),
+			"case is already closed, cannot escalate")
 	}
 
 	sourceInbox, err := usecase.inboxReader.GetInboxById(ctx, exec, c.InboxId)
@@ -2782,7 +2797,7 @@ func (usecase *CaseUseCase) MassUpdate(ctx context.Context, req dto.CaseMassUpda
 
 	// When changing the cases' inboxes, the user needs to have access to the target inbox.
 	if req.Action == models.CaseMassUpdateMoveToInbox.String() {
-		if _, err := usecase.inboxReader.GetInboxById(ctx, exec, req.MoveToInbox.InboxId); err != nil {
+		if err := usecase.checkTargetInboxAccess(ctx, exec, orgId, req.MoveToInbox.InboxId); err != nil {
 			return errors.Wrap(err, fmt.Sprintf("user does not have access the new inbox %s", req.MoveToInbox.InboxId))
 		}
 	}
