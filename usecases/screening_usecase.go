@@ -357,6 +357,9 @@ func (uc ScreeningUsecase) ListScreenings(ctx context.Context, decisionId string
 	if len(decisions) == 0 {
 		return nil, errors.WithDetail(models.NotFoundError, "requested decision does not exist")
 	}
+	if err := uc.enforceSecurityCase.ReadOrganization(decisions[0].OrganizationId); err != nil {
+		return nil, errors.WithDetail(err, "requested decision does not exist")
+	}
 
 	if decisions[0].Case == nil {
 		if err := uc.enforceSecurityDecision.ReadDecision(decisions[0]); err != nil {
@@ -1361,14 +1364,14 @@ func (uc ScreeningUsecase) enforceCanReadOrUpdateScreeningMatch(
 		return screeningContextData{}, err
 	}
 
-	if screening.IsArchived {
-		return screeningContextData{}, errors.WithDetail(models.UnprocessableEntityError,
-			"screening was refined and cannot be reviewed")
-	}
-
 	dec, err := uc.enforceCanReadOrUpdateCase(ctx, screening.DecisionId)
 	if err != nil {
 		return screeningContextData{}, err
+	}
+
+	if screening.IsArchived {
+		return screeningContextData{}, errors.WithDetail(models.UnprocessableEntityError,
+			"screening was refined and cannot be reviewed")
 	}
 
 	return screeningContextData{

@@ -147,6 +147,12 @@ func (resp baseErrorResponse) WithError(err error) baseErrorResponse {
 			resp.setErrorCode(ErrInvalidPayload.Error())
 			resp.Error.status = http.StatusRequestEntityTooLarge
 
+		// Must stay before ForbiddenError, which it wraps: the API must not reveal that a resource exists in
+		// another organization.
+		case errors.Is(err, models.OtherOrganizationError):
+			resp.Error.status = http.StatusNotFound
+			resp.setErrorCode(ErrNotFound.Error())
+
 		case errors.Is(err, models.ForbiddenError):
 			resp.Error.status = http.StatusForbidden
 			resp.setErrorCode(ErrForbidden.Error())
