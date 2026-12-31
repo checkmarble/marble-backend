@@ -74,3 +74,68 @@ func TestLifecycleUpdateSecurityFailureDoesNotEnqueue(t *testing.T) {
 	require.ErrorIs(t, err, denied)
 	queue.AssertNotCalled(t, "EnqueueLifecycleIndexProvisionTask", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 }
+
+func TestLifecycleCreationEnqueuesProvisioning(t *testing.T) {
+	d := &duration.Duration{Days: 31}
+	cases := []struct {
+		name         string
+		policy       models.TableLifecycle
+		wantEnqueued bool
+	}{
+		{"omitted", models.TableLifecycle{}, false},
+		{"disabled", models.TableLifecycle{DeleteActiveRowsAfter: d}, false},
+		{"enabled", models.TableLifecycle{Enabled: true, DeleteActiveRowsAfter: d}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			org := uuid.New()
+			tx := &mocks.Transaction{}
+			factory := &mocks.TransactionFactory{TxMock: tx}
+			factory.On("Transaction", ctx, mock.Anything).Return(nil)
+			executors := &mocks.ExecutorFactory{}
+			executors.On("NewExecutor").Return(tx)
+			security := &mocks.EnforceSecurity{}
+			security.On("WriteDataModel", org).Return(nil)
+			security.On("ReadDataModel").Return(nil)
+
+			var createdTableId string
+			data := &mocks.DataModelRepository{}
+			data.On("GetDataModel", ctx, tx, org, false, false).Return(models.DataModel{}, nil).Once()
+			data.On("CreateDataModelTable", ctx, tx, org, mock.Anything, mock.Anything).
+				Run(func(args mock.Arguments) { createdTableId = args.String(3) }).Return(nil)
+			data.On("GetDataModelTable", ctx, tx, mock.Anything).
+				Return(models.TableMetadata{Name: "transactions", OrganizationID: org}, nil)
+			data.On("CreateDataModelField", ctx, tx, org, mock.Anything, mock.Anything).Return(nil)
+			// The semantic validation reads the data model again, once the jobs are enqueued.
+			stop := errors.New("stop after enqueue")
+			data.On("GetDataModel", ctx, tx, org, false, false).Return(models.DataModel{}, stop)
+
+			var enqueuedTableIds []string
+			queue := &mocks.TaskQueueRepository{}
+			queue.On("EnqueueLifecycleIndexProvisionTask", ctx, tx, org, mock.Anything).
+				Run(func(args mock.Arguments) { enqueuedTableIds = append(enqueuedTableIds, args.String(3)) }).Return(nil)
+
+			uc := usecase{
+				transactionFactory: factory, executorFactory: executors, dataModelRepository: data,
+				enforceSecurity: security, taskQueueRepository: queue,
+			}
+			_, err := uc.CreateDataModelTable(ctx, org, models.CreateTableInput{
+				Name:         "transactions",
+				SemanticType: models.SemanticTypeOther,
+				Fields: []models.CreateFieldInput{
+					{Name: "object_id", DataType: models.String},
+					{Name: "updated_at", DataType: models.Timestamp},
+				},
+				Lifecycle: tc.policy,
+			})
+			require.ErrorIs(t, err, stop)
+
+			if tc.wantEnqueued {
+				require.Equal(t, []string{createdTableId}, enqueuedTableIds)
+			} else {
+				require.Empty(t, enqueuedTableIds)
+			}
+		})
+	}
+}

@@ -416,6 +416,15 @@ func (usecase *usecase) CreateDataModelTable(
 			}
 		}
 
+		// Without its lifecycle indexes, a single table cancels the data purge of the whole organization
+		if input.Lifecycle.Enabled {
+			if err := usecase.taskQueueRepository.EnqueueLifecycleIndexProvisionTask(
+				ctx, tx, organizationId, tableId,
+			); err != nil {
+				return err
+			}
+		}
+
 		if err := usecase.validateTableSemanticType(ctx, tx, organizationId, &input.Name, nil); err != nil {
 			return err
 		}
