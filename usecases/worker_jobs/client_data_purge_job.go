@@ -2,6 +2,9 @@ package worker_jobs
 
 import (
 	"context"
+	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/checkmarble/marble-backend/models"
@@ -76,17 +79,27 @@ func (w *ClientDataPurgeWorker) Work(ctx context.Context, job *river.Job[models.
 	logger := utils.LoggerFromContext(ctx)
 	logger.Info("running client data purge job")
 
-	for _, table := range dataModel.Tables {
-		if err := w.checkLifecycleIndexes(ctx, clientDbExec, table.Name, table.Lifecycle); err != nil {
-			return err
-		}
-	}
-
+	// A table whose lifecycle indexes are not ready is skipped, without holding back the others. It is still
+	// reported in the error returned at the end, which is what logs it and sends it to Sentry.
+	var notReady []string
+	var readyTables []models.Table
 	for _, table := range dataModel.Tables {
 		if !table.Lifecycle.Enabled {
 			continue
 		}
+		missing, err := w.missingLifecycleIndex(ctx, clientDbExec, table.Name, table.Lifecycle)
+		if err != nil {
+			return err
+		}
+		if missing != nil {
+			notReady = append(notReady, lifecycleIndexNotReadyMessage(*missing))
+			continue
+		}
+		readyTables = append(readyTables, table)
+	}
 
+nextTable:
+	for _, table := range readyTables {
 		if table.Lifecycle.DeleteActiveRowsAfter != nil {
 			for {
 				// We check retention settings again before each iteration, so we can stop deleting rows if the setting is disabled.
@@ -100,8 +113,13 @@ func (w *ClientDataPurgeWorker) Work(ctx context.Context, job *river.Job[models.
 						"table", table)
 					break
 				}
-				if err := w.checkLifecycleIndexes(ctx, clientDbExec, table.Name, lifecycle); err != nil {
+				missing, err := w.missingLifecycleIndex(ctx, clientDbExec, table.Name, lifecycle)
+				if err != nil {
 					return err
+				}
+				if missing != nil {
+					notReady = append(notReady, lifecycleIndexNotReadyMessage(*missing))
+					continue nextTable
 				}
 
 				gate := time.Now().Add(-lifecycle.DeleteActiveRowsAfter.ToTimeDuration())
@@ -110,7 +128,7 @@ func (w *ClientDataPurgeWorker) Work(ctx context.Context, job *river.Job[models.
 				if err != nil {
 					if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 						// Normal operations, we want to limit the time spent here, we can be canceled
-						return nil
+						return cancelIfNotReady(notReady)
 					}
 
 					return err
@@ -139,8 +157,13 @@ func (w *ClientDataPurgeWorker) Work(ctx context.Context, job *river.Job[models.
 						"table", table)
 					break
 				}
-				if err := w.checkLifecycleIndexes(ctx, clientDbExec, table.Name, lifecycle); err != nil {
+				missing, err := w.missingLifecycleIndex(ctx, clientDbExec, table.Name, lifecycle)
+				if err != nil {
 					return err
+				}
+				if missing != nil {
+					notReady = append(notReady, lifecycleIndexNotReadyMessage(*missing))
+					continue nextTable
 				}
 
 				gate := time.Now().Add(-lifecycle.DeleteStaleRowsAfter.ToTimeDuration())
@@ -148,7 +171,7 @@ func (w *ClientDataPurgeWorker) Work(ctx context.Context, job *river.Job[models.
 				rows, err := w.clientDataPurgeRepository.DeleteStaleRowsBefore(ctx, clientDbExec, table.Name, gate)
 				if err != nil {
 					if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-						return nil
+						return cancelIfNotReady(notReady)
 					}
 
 					return err
@@ -165,26 +188,38 @@ func (w *ClientDataPurgeWorker) Work(ctx context.Context, job *river.Job[models.
 		}
 	}
 
-	return nil
+	return cancelIfNotReady(notReady)
 }
 
-func (w *ClientDataPurgeWorker) checkLifecycleIndexes(ctx context.Context, exec repositories.Executor, table string, lifecycle models.TableLifecycle) error {
+// missingLifecycleIndex returns the first index required by the retention policy which is not ready, or nil.
+func (w *ClientDataPurgeWorker) missingLifecycleIndex(ctx context.Context, exec repositories.Executor, table string, lifecycle models.TableLifecycle) (*models.ConcreteIndex, error) {
 	required := models.LifecycleIndexes(table, lifecycle)
 	if len(required) == 0 {
-		return nil
+		return nil, nil
 	}
 	existing, err := w.indexRepository.ListAllIndexes(ctx, exec, models.IndexTypeLifecycleActive, models.IndexTypeLifecycleStale)
 	if err != nil {
-		return errors.Wrap(err, "list lifecycle indexes")
+		return nil, errors.Wrap(err, "list lifecycle indexes")
 	}
 	for _, index := range required {
 		if !models.LifecycleIndexExists(index, existing) {
-			return river.JobCancel(
-				errors.Errorf("required lifecycle index for table %s on %v is not ready", table, index.Indexed),
-			)
+			return &index, nil
 		}
 	}
-	return nil
+	return nil, nil
+}
+
+func lifecycleIndexNotReadyMessage(index models.ConcreteIndex) string {
+	return fmt.Sprintf("required lifecycle index for table %s on %v is not ready", index.TableName, index.Indexed)
+}
+
+func cancelIfNotReady(notReady []string) error {
+	if len(notReady) == 0 {
+		return nil
+	}
+	// Sorted, so that the same skipped tables always give the same error message
+	slices.Sort(notReady)
+	return river.JobCancel(errors.New(strings.Join(notReady, "; ")))
 }
 
 func (w *ClientDataPurgeWorker) getTableRetentionSettings(ctx context.Context, exec repositories.Executor, orgId uuid.UUID, tableName string) (models.TableLifecycle, error) {
