@@ -325,10 +325,11 @@ func AdaptContinuousScreeningUpdateJobSummary(dto DBContinuousScreeningUpdateJob
 }
 
 type DBContinuousScreeningClientDataIndexingSummary struct {
-	Id         uuid.UUID `db:"id"`
-	JobDate    time.Time `db:"job_date"`
-	TotalItems int       `db:"total_items"`
-	Version    string    `db:"version"`
+	Id         uuid.UUID  `db:"id"`
+	JobDate    time.Time  `db:"job_date"`
+	TotalItems int        `db:"total_items"`
+	Version    string     `db:"version"`
+	IndexedAt  *time.Time `db:"indexed_at"`
 }
 
 func AdaptContinuousScreeningClientDataIndexingSummary(dto DBContinuousScreeningClientDataIndexingSummary) (models.ContinuousScreeningClientDataIndexingSummary, error) {
@@ -337,6 +338,7 @@ func AdaptContinuousScreeningClientDataIndexingSummary(dto DBContinuousScreening
 		JobDate:    dto.JobDate,
 		TotalItems: dto.TotalItems,
 		Version:    dto.Version,
+		IndexedAt:  dto.IndexedAt,
 	}, nil
 }
 
@@ -385,13 +387,14 @@ func AdaptContinuousScreeningJobError(dto DBContinuousScreeningJobError) (models
 }
 
 type DBContinuousScreeningDatasetFile struct {
-	Id        uuid.UUID `db:"id"`
-	OrgId     uuid.UUID `db:"org_id"`
-	FileType  string    `db:"file_type"`
-	Version   string    `db:"version"`
-	FilePath  string    `db:"file_path"`
-	CreatedAt time.Time `db:"created_at"`
-	UpdatedAt time.Time `db:"updated_at"`
+	Id        uuid.UUID  `db:"id"`
+	OrgId     uuid.UUID  `db:"org_id"`
+	FileType  string     `db:"file_type"`
+	Version   string     `db:"version"`
+	FilePath  string     `db:"file_path"`
+	CreatedAt time.Time  `db:"created_at"`
+	UpdatedAt time.Time  `db:"updated_at"`
+	IndexedAt *time.Time `db:"indexed_at"`
 }
 
 const TABLE_CONTINUOUS_SCREENING_DATASET_FILES = "continuous_screening_dataset_files"
@@ -407,6 +410,7 @@ func AdaptContinuousScreeningDatasetFile(dto DBContinuousScreeningDatasetFile) (
 		FilePath:  dto.FilePath,
 		CreatedAt: dto.CreatedAt,
 		UpdatedAt: dto.UpdatedAt,
+		IndexedAt: dto.IndexedAt,
 	}, nil
 }
 

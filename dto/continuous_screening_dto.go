@@ -110,10 +110,11 @@ func AdaptContinuousScreeningUpdateJobDto(
 }
 
 type ContinuousScreeningClientDataIndexingDto struct {
-	Id         uuid.UUID `json:"id"`
-	JobDate    time.Time `json:"job_date"`
-	TotalItems int       `json:"total_items"`
-	Version    string    `json:"version"`
+	Id         uuid.UUID  `json:"id"`
+	JobDate    time.Time  `json:"job_date"`
+	TotalItems int        `json:"total_items"`
+	Version    string     `json:"version"`
+	IndexedAt  *time.Time `json:"indexed_at"`
 }
 
 type ContinuousScreeningClientDataIndexingResponseDto struct {
@@ -133,6 +134,7 @@ func AdaptContinuousScreeningClientDataIndexingDto(
 		JobDate:    j.JobDate,
 		TotalItems: j.TotalItems,
 		Version:    j.Version,
+		IndexedAt:  j.IndexedAt,
 	}
 }
 

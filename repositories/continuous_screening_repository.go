@@ -1244,6 +1244,7 @@ func continuousScreeningClientDataIndexingAggregateQuery(
 		"df.created_at AS job_date",
 		"COUNT(dt.id) AS total_items",
 		"df.version AS version",
+		"df.indexed_at AS indexed_at",
 	).
 		LeftJoin(dbmodels.TABLE_CONTINUOUS_SCREENING_DELTA_TRACKS +
 			" AS dt ON dt.dataset_file_id = df.id AND dt.org_id = df.org_id").
@@ -1650,6 +1651,50 @@ func (repo *MarbleDbRepository) ListContinuousScreeningLatestDeltaFiles(
 		Limit(limit)
 
 	return SqlToListOfModels(ctx, exec, query, dbmodels.AdaptContinuousScreeningDatasetFile)
+}
+
+// ListContinuousScreeningNotIndexedFullFiles lists, for all orgs, the full dataset files not yet
+// seen in the screening provider index.
+func (repo *MarbleDbRepository) ListContinuousScreeningNotIndexedFullFiles(
+	ctx context.Context,
+	exec Executor,
+) ([]models.ContinuousScreeningDatasetFile, error) {
+	if err := validateMarbleDbExecutor(exec); err != nil {
+		return nil, err
+	}
+
+	query := NewQueryBuilder().
+		Select(dbmodels.SelectContinuousScreeningDatasetFileColumn...).
+		From(dbmodels.TABLE_CONTINUOUS_SCREENING_DATASET_FILES).
+		Where(squirrel.Eq{"file_type": models.ContinuousScreeningDatasetFileTypeFull.String()}).
+		Where(squirrel.Eq{"indexed_at": nil}).
+		OrderBy("org_id", "version")
+
+	return SqlToListOfModels(ctx, exec, query, dbmodels.AdaptContinuousScreeningDatasetFile)
+}
+
+// MarkContinuousScreeningDatasetFilesIndexed sets indexed_at to now on the given files, keeping
+// the first indexing time of a file that was already marked.
+func (repo *MarbleDbRepository) MarkContinuousScreeningDatasetFilesIndexed(
+	ctx context.Context,
+	exec Executor,
+	ids []uuid.UUID,
+) error {
+	if err := validateMarbleDbExecutor(exec); err != nil {
+		return err
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+
+	query := NewQueryBuilder().
+		Update(dbmodels.TABLE_CONTINUOUS_SCREENING_DATASET_FILES).
+		Set("indexed_at", squirrel.Expr("now()")).
+		Set("updated_at", squirrel.Expr("now()")).
+		Where("id = ANY(?)", ids).
+		Where(squirrel.Eq{"indexed_at": nil})
+
+	return ExecBuilder(ctx, exec, query)
 }
 
 func (repo *MarbleDbRepository) GetContinuousScreeningDatasetFileById(
