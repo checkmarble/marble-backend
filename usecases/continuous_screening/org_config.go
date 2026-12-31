@@ -265,6 +265,10 @@ func (uc *ContinuousScreeningUsecase) UpdateContinuousScreeningConfig(
 			}
 
 			if !isUpdateDifferent(comparedConfig, input) {
+				// The mapping is saved in the data model, not in the config: it does not need a new version
+				if err := uc.applyMappingConfiguration(ctx, tx, config.OrgId, input.MappingConfigs); err != nil {
+					return models.ContinuousScreeningConfig{}, err
+				}
 				return config, nil
 			}
 
@@ -368,13 +372,10 @@ func isUpdateDifferent(currentConfig models.ContinuousScreeningConfig, updateInp
 	if updateInput.Name == nil && updateInput.Description == nil && updateInput.Algorithm == nil &&
 		updateInput.Datasets == nil && updateInput.Filters == nil && updateInput.MatchThreshold == nil &&
 		updateInput.MatchLimit == nil && updateInput.ObjectTypes == nil &&
-		updateInput.InboxId == nil && len(updateInput.MappingConfigs) == 0 {
+		updateInput.InboxId == nil {
 		return false
 	}
 
-	if len(updateInput.MappingConfigs) > 0 {
-		return true
-	}
 	if updateInput.Name != nil && *updateInput.Name != currentConfig.Name {
 		return true
 	}

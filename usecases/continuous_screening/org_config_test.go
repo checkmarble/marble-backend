@@ -1150,3 +1150,78 @@ func (suite *OrgConfigTestSuite) TestUpdateContinuousScreeningConfig_OnlyFilters
 		})
 	}
 }
+
+// The mapping is saved in the data model, not in the config, so it never needs a new config version.
+func (suite *OrgConfigTestSuite) TestUpdateContinuousScreeningConfig_OnlyMappingConfigs() {
+	fieldId := pure_utils.NewId()
+	input := models.UpdateContinuousScreeningConfig{
+		MappingConfigs: []models.ContinuousScreeningMappingConfig{{
+			ObjectType: "transactions",
+			FtmEntity:  models.FollowTheMoneyEntityPerson,
+			ObjectFieldMappings: []models.ContinuousScreeningMappingField{
+				{ObjectFieldId: fieldId, FtmProperty: models.FollowTheMoneyPropertyName},
+			},
+		}},
+	}
+
+	tests := []struct {
+		name            string
+		currentProperty *models.FollowTheMoneyProperty
+		savesMapping    bool
+	}{
+		{
+			name:            "mapping already in the data model",
+			currentProperty: utils.Ptr(models.FollowTheMoneyPropertyName),
+		},
+		{
+			name:         "new field mapping",
+			savesMapping: true,
+		},
+	}
+
+	for _, tt := range tests {
+		suite.Run(tt.name, func() {
+			suite.SetupTest()
+
+			existingConfig := models.ContinuousScreeningConfig{
+				Id:          suite.configId,
+				StableId:    suite.stableId,
+				OrgId:       suite.orgId,
+				ObjectTypes: []string{"transactions"},
+			}
+
+			suite.enforceSecurity.On("OrgId").Return(suite.orgId)
+			suite.featureAccessReader.On("GetOrganizationFeatureAccess", mock.Anything,
+				suite.orgId, (*models.UserId)(nil)).Return(models.OrganizationFeatureAccess{
+				ContinuousScreening: models.Allowed,
+			}, nil)
+			suite.repository.On("GetContinuousScreeningConfigByStableId", mock.Anything, mock.Anything,
+				suite.stableId).Return(existingConfig, nil)
+			suite.enforceSecurity.On("WriteContinuousScreeningConfig", suite.orgId).Return(nil)
+			suite.repository.On("GetDataModel", mock.Anything, mock.Anything, suite.orgId, false, false).
+				Return(models.DataModel{Tables: map[string]models.Table{
+					"transactions": {
+						Name:      "transactions",
+						FTMEntity: utils.Ptr(models.FollowTheMoneyEntityPerson),
+						Fields: map[string]models.Field{
+							"name": {ID: fieldId.String(), Name: "name", FTMProperty: tt.currentProperty},
+						},
+					},
+				}}, nil)
+			if tt.savesMapping {
+				suite.repository.On("UpdateDataModelField", mock.Anything, mock.Anything, fieldId.String(),
+					models.UpdateFieldInput{FTMProperty: pure_utils.NullFrom(models.FollowTheMoneyPropertyName)}).Return(nil)
+			}
+			suite.repository.On("UpdateContinuousScreeningConfig", mock.Anything, mock.Anything, mock.Anything,
+				mock.Anything).Return(existingConfig, nil).Maybe()
+			suite.repository.On("CreateContinuousScreeningConfig", mock.Anything, mock.Anything, mock.Anything).
+				Return(models.ContinuousScreeningConfig{Id: pure_utils.NewId()}, nil).Maybe()
+
+			result, err := suite.makeUsecase().UpdateContinuousScreeningConfig(suite.ctx, suite.stableId, input)
+
+			suite.NoError(err)
+			suite.Equal(suite.configId, result.Id)
+			suite.AssertExpectations()
+		})
+	}
+}
