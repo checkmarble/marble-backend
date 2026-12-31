@@ -729,3 +729,16 @@ func TestHTTPErrorIsMissingScopeRequiresCallerScope(t *testing.T) {
 	assert.False(t, err.IsMissingScope())
 	assert.Equal(t, "screening API returned status 404: subquery q1 failed", err.Error())
 }
+
+func TestGetRawCatalogUnavailableIsTransient(t *testing.T) {
+	defer gock.Off()
+
+	gock.New("https://yente.local").Get("/catalog").Reply(http.StatusServiceUnavailable)
+
+	_, err := getMockedOpenSanctionsRepository("https://yente.local", "", "").
+		GetRawCatalog(context.TODO(), models.ScreeningProviderOpenSanctions)
+
+	var httpErr *HTTPError
+	require.True(t, errors.As(err, &httpErr))
+	assert.True(t, httpErr.IsTransient())
+}

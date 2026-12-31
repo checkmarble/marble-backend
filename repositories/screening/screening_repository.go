@@ -175,7 +175,7 @@ func (repo OpenSanctionsRepository) GetRawCatalog(ctx context.Context, provider 
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		return models.OpenSanctionsRawCatalog{},
-			errors.Errorf("failed to get raw catalog: %d", resp.StatusCode)
+			&HTTPError{StatusCode: resp.StatusCode, Message: "failed to get raw catalog"}
 	}
 
 	var httpCatalog httpmodels.HTTPOpenSanctionCatalogResponse

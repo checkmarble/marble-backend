@@ -34,6 +34,9 @@ const (
 	ApplyDeltaFileTimeoutMargin = 1 * time.Minute
 	ApplyDeltaFileSnoozeDelay   = 5 * time.Second
 
+	// Wait before trying again when the screening API is temporarily unavailable.
+	TransientErrorSnoozeDelay = 5 * time.Minute
+
 	// An organization's index can be late or temporarily missing: the job checks again every
 	// MissingIndexSnoozeDelay, and fails once it is older than MissingIndexMaxWait.
 	MissingIndexSnoozeDelay = 1 * time.Hour
@@ -252,6 +255,10 @@ func (w *ApplyDeltaFileWorker) Work(ctx context.Context, job *river.Job[models.C
 	// Searching an organization that Motiva knows but has not indexed yet returns an empty result, not an error:
 	// without this check, the job would complete without having screened anything.
 	catalog, err := w.screeningProvider.GetRawCatalog(ctx, models.ScreeningProviderOpenSanctions)
+	if isTransientScreeningError(err) {
+		logger.WarnContext(ctx, "Screening API transient error on the catalog, rescheduling job", "error", err.Error())
+		return river.JobSnooze(TransientErrorSnoozeDelay)
+	}
 	if err != nil {
 		if hErr := w.handleError(ctx, exec, job, err, true); hErr != nil {
 			return hErr
@@ -442,7 +449,7 @@ func (w *ApplyDeltaFileWorker) Work(ctx context.Context, job *river.Job[models.C
 			// Handle transient screening API errors (408 timeout, 502 bad gateway) gracefully
 			case isTransientScreeningError(err):
 				iterLogger.WarnContext(iterCtx, "Screening API transient error, rescheduling job", "error", err.Error())
-				return river.JobSnooze(5 * time.Minute)
+				return river.JobSnooze(TransientErrorSnoozeDelay)
 
 			default:
 				if hErr := w.handleError(ctx, exec, job, err, true); hErr != nil {

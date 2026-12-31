@@ -514,3 +514,26 @@ func TestWork_KnownOrgWithoutIndex_WaitsWithoutSearching(t *testing.T) {
 	provider.AssertExpectations(t)
 	repo.AssertExpectations(t)
 }
+
+func TestWork_CatalogUnavailable_WaitsWithoutFailing(t *testing.T) {
+	job := &river.Job[models.ContinuousScreeningApplyDeltaFileArgs]{
+		JobRow: &rivertype.JobRow{Attempt: 1, MaxAttempts: 10, CreatedAt: time.Now()},
+		Args:   models.ContinuousScreeningApplyDeltaFileArgs{OrgId: uuid.New(), UpdateId: uuid.New()},
+	}
+
+	repo := new(mocks.ContinuousScreeningRepository)
+	repo.On("GetEnrichedContinuousScreeningUpdateJob", mock.Anything, mock.Anything, job.Args.UpdateId).
+		Return(models.EnrichedContinuousScreeningUpdateJob{}, nil)
+	provider := new(mocks.OpenSanctionsRepository)
+	provider.On("GetRawCatalog", mock.Anything, models.ScreeningProviderOpenSanctions).
+		Return(models.OpenSanctionsRawCatalog{}, &screening.HTTPError{StatusCode: http.StatusServiceUnavailable})
+
+	worker := &ApplyDeltaFileWorker{
+		executorFactory:   executor_factory.NewExecutorFactoryStub(),
+		repository:        repo,
+		screeningProvider: provider,
+		usecase:           deltaFileUsecaseStub{},
+	}
+
+	assert.Equal(t, river.JobSnooze(TransientErrorSnoozeDelay), worker.Work(context.Background(), job))
+}
