@@ -142,7 +142,7 @@ func (repo *MarbleDbRepository) CreateContinuousScreeningConfig(ctx context.Cont
 	if input.Provider == models.ScreeningProviderOpenSanctions {
 		if len(input.Filters.Resolve().ToLegacyDatasets()) == 0 {
 			return models.ContinuousScreeningConfig{},
-				errors.New("datasets are required for continuous screening config")
+				errors.Wrap(models.BadParameterError, "datasets are required for continuous screening config")
 		}
 	}
 
