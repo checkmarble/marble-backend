@@ -5,12 +5,15 @@ import (
 	"testing"
 
 	"github.com/cockroachdb/errors"
+	"github.com/gin-gonic/gin/binding"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/suite"
 
+	"github.com/checkmarble/marble-backend/dto"
 	"github.com/checkmarble/marble-backend/mocks"
 	"github.com/checkmarble/marble-backend/models"
+	"github.com/checkmarble/marble-backend/pure_utils"
 	"github.com/checkmarble/marble-backend/usecases/inboxes"
 	"github.com/google/uuid"
 )
@@ -187,6 +190,42 @@ func (suite *InboxUsecaseTestSuite) Test_CreateInbox_repository_error() {
 	assert.ErrorIs(t, err, suite.repositoryError)
 
 	suite.AssertExpectations()
+}
+
+// Binds the request body like the handler does: the binding decides whether an absent SLA differs from a null one.
+func (suite *InboxUsecaseTestSuite) Test_UpdateInbox_sla() {
+	for _, tt := range []struct {
+		name    string
+		body    string
+		wantSla pure_utils.Null[int]
+		wantErr error
+	}{
+		{name: "absent is left unset", body: `{}`},
+		{name: "null clears it", body: `{"sla": null}`, wantSla: pure_utils.NullFromPtr[int](nil)},
+		{name: "one is the minimum", body: `{"sla": 1}`, wantSla: pure_utils.NullFrom(1)},
+		{name: "zero is rejected", body: `{"sla": 0}`, wantErr: models.BadParameterError},
+		{name: "negative is rejected", body: `{"sla": -1}`, wantErr: models.BadParameterError},
+	} {
+		suite.Run(tt.name, func() {
+			suite.SetupTest()
+			suite.inbox.Status = models.InboxStatusActive
+			suite.transactionFactory.On("Transaction", suite.ctx, mock.Anything).Return(nil)
+			suite.enforceSecurity.On("UpdateInbox", suite.inbox).Return(nil)
+			suite.inboxRepository.On("GetInboxById", suite.ctx, suite.transaction, suite.parsedInboxId).
+				Return(suite.inbox, nil)
+			if tt.wantErr == nil {
+				suite.inboxRepository.On("UpdateInbox", suite.transaction, suite.parsedInboxId,
+					models.UpdateInboxInput{Sla: tt.wantSla}).Return(nil)
+			}
+
+			var body dto.UpdateInboxInput
+			suite.Require().NoError(binding.JSON.BindBody([]byte(tt.body), &body))
+			_, err := suite.makeUsecaseAdmin().UpdateInbox(suite.ctx, suite.parsedInboxId, dto.AdaptUpdateInboxInput(body))
+
+			suite.Require().ErrorIs(err, tt.wantErr)
+			suite.AssertExpectations()
+		})
+	}
 }
 
 func (suite *InboxUsecaseTestSuite) Test_GetInboxUserById_nominal() {
