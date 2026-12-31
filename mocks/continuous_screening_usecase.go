@@ -58,6 +58,14 @@ func (m *ContinuousScreeningUsecase) HandleCaseCreation(
 	return args.Get(0).(models.Case), args.Error(1)
 }
 
+func (m *ContinuousScreeningUsecase) AdaptLegacyDatasets(
+	ctx context.Context,
+	config models.ContinuousScreeningConfig,
+) (models.ContinuousScreeningConfig, error) {
+	args := m.Called(ctx, config)
+	return args.Get(0).(models.ContinuousScreeningConfig), args.Error(1)
+}
+
 func (m *ContinuousScreeningUsecase) CheckFeatureAccess(ctx context.Context, orgId uuid.UUID) error {
 	args := m.Called(ctx, orgId)
 	return args.Error(0)

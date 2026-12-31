@@ -122,6 +122,7 @@ type applyDeltaFileWorkerTaskQueueRepository interface {
 }
 
 type applyDeltaFileWorkerScreeningProvider interface {
+	GetRawCatalog(ctx context.Context, provider models.ScreeningProvider) (models.OpenSanctionsRawCatalog, error)
 	Search(
 		ctx context.Context,
 		providerName models.ScreeningProvider,
@@ -246,6 +247,20 @@ func (w *ApplyDeltaFileWorker) Work(ctx context.Context, job *river.Job[models.C
 	if updateJob.Status == models.ContinuousScreeningUpdateJobStatusCompleted {
 		logger.DebugContext(ctx, "Continuous screening update job already completed, skip processing")
 		return nil
+	}
+
+	// Searching an organization that Motiva knows but has not indexed yet returns an empty result, not an error:
+	// without this check, the job would complete without having screened anything.
+	catalog, err := w.screeningProvider.GetRawCatalog(ctx, models.ScreeningProviderOpenSanctions)
+	if err != nil {
+		if hErr := w.handleError(ctx, exec, job, err, true); hErr != nil {
+			return hErr
+		}
+		return err
+	}
+	if !isOrgIndexed(catalog, job.Args.OrgId) {
+		return w.handleMissingIndex(ctx, exec, job,
+			errors.Newf("%s is not indexed in the screening provider", orgCustomDatasetName(job.Args.OrgId)))
 	}
 
 	org, err := w.repository.GetOrganizationById(ctx, exec, job.Args.OrgId)
@@ -678,7 +693,7 @@ func (w *ApplyDeltaFileWorker) handleMissingIndex(
 	ctx context.Context,
 	exec repositories.Executor,
 	job *river.Job[models.ContinuousScreeningApplyDeltaFileArgs],
-	searchErr error,
+	cause error,
 ) error {
 	logger := utils.LoggerFromContext(ctx)
 
@@ -693,7 +708,7 @@ func (w *ApplyDeltaFileWorker) handleMissingIndex(
 
 	if fullFile == nil {
 		logger.WarnContext(ctx, "organization has no index and no dataset file, skipping update job",
-			"error", searchErr.Error())
+			"error", cause.Error())
 
 		if err := w.repository.UpdateContinuousScreeningUpdateJob(
 			ctx,
@@ -711,11 +726,11 @@ func (w *ApplyDeltaFileWorker) handleMissingIndex(
 
 	if time.Since(job.CreatedAt) < MissingIndexMaxWait {
 		logger.WarnContext(ctx, "organization has a dataset file but no index, rescheduling job until it is indexed",
-			"dataset_file_version", fullFile.Version, "error", searchErr.Error())
+			"dataset_file_version", fullFile.Version, "error", cause.Error())
 		return river.JobSnooze(MissingIndexSnoozeDelay)
 	}
 
-	err = errors.Wrapf(searchErr, "organization index still missing after %s, giving up on update job", MissingIndexMaxWait)
+	err = errors.Wrapf(cause, "organization index still missing after %s, giving up on update job", MissingIndexMaxWait)
 	if hErr := w.handleError(ctx, exec, job, err, false); hErr != nil {
 		return hErr
 	}

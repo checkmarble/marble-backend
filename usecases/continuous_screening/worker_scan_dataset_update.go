@@ -355,8 +355,7 @@ func orgsWithoutIndexNorFile(
 
 	orgs := make(map[uuid.UUID]struct{})
 	for _, config := range configs {
-		datasetName := orgCustomDatasetName(config.OrgId)
-		if dataset, found := catalog.Datasets[datasetName]; found && dataset.IndexVersion != nil {
+		if isOrgIndexed(catalog, config.OrgId) {
 			continue
 		}
 		if _, hasFile := orgsWithFile[config.OrgId]; hasFile {
@@ -367,10 +366,17 @@ func orgsWithoutIndexNorFile(
 		}
 		orgs[config.OrgId] = struct{}{}
 		logger.DebugContext(ctx, "Organization has no index and no dataset file yet, skipping its dataset update jobs",
-			"org_id", config.OrgId, "dataset", datasetName)
+			"org_id", config.OrgId, "dataset", orgCustomDatasetName(config.OrgId))
 	}
 
 	return orgs
+}
+
+// isOrgIndexed returns true when the organization's index is loaded in the screening provider. An organization can
+// be listed in the catalog before it is indexed: only the index version tells.
+func isOrgIndexed(catalog models.OpenSanctionsRawCatalog, orgId uuid.UUID) bool {
+	dataset, found := catalog.Datasets[orgCustomDatasetName(orgId)]
+	return found && dataset.IndexVersion != nil
 }
 
 // Helper to get detailed datasets info from catalog

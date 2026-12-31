@@ -14,6 +14,7 @@ import (
 	"github.com/checkmarble/marble-backend/models"
 	"github.com/checkmarble/marble-backend/repositories/httpmodels"
 	"github.com/checkmarble/marble-backend/repositories/screening"
+	"github.com/checkmarble/marble-backend/usecases/executor_factory"
 	"github.com/checkmarble/marble-backend/utils"
 	"github.com/cockroachdb/errors"
 	"github.com/google/uuid"
@@ -356,4 +357,41 @@ func TestHandleMissingIndex(t *testing.T) {
 			repo.AssertExpectations(t)
 		})
 	}
+}
+
+// Motiva answers a search on an organization it knows but has not indexed yet with an empty result, not a 404:
+// the job must wait for the index instead of completing without having screened anything.
+func TestWork_KnownOrgWithoutIndex_WaitsWithoutSearching(t *testing.T) {
+	ctx := context.Background()
+	job := &river.Job[models.ContinuousScreeningApplyDeltaFileArgs]{
+		JobRow: &rivertype.JobRow{Attempt: 1, MaxAttempts: 10, CreatedAt: time.Now()},
+		Args:   models.ContinuousScreeningApplyDeltaFileArgs{OrgId: uuid.New(), UpdateId: uuid.New()},
+	}
+	datasetName := orgCustomDatasetName(job.Args.OrgId)
+
+	usecase := new(mocks.ContinuousScreeningUsecase)
+	usecase.On("CheckFeatureAccess", mock.Anything, job.Args.OrgId).Return(nil)
+	repo := new(mocks.ContinuousScreeningRepository)
+	repo.On("GetEnrichedContinuousScreeningUpdateJob", mock.Anything, mock.Anything, job.Args.UpdateId).
+		Return(models.EnrichedContinuousScreeningUpdateJob{}, nil)
+	repo.On("GetContinuousScreeningLatestDatasetFileByOrgId", mock.Anything, mock.Anything,
+		job.Args.OrgId, models.ContinuousScreeningDatasetFileTypeFull).
+		Return(&models.ContinuousScreeningDatasetFile{Version: "20260101000000-001"}, nil)
+	// Listed in the catalog, but without an index version. Search is not mocked: calling it would panic.
+	provider := new(mocks.OpenSanctionsRepository)
+	provider.On("GetRawCatalog", mock.Anything, models.ScreeningProviderOpenSanctions).
+		Return(models.OpenSanctionsRawCatalog{Datasets: map[string]models.OpenSanctionsRawDataset{
+			datasetName: {Name: datasetName, Version: "20260101000000-001"},
+		}}, nil)
+
+	worker := &ApplyDeltaFileWorker{
+		executorFactory:   executor_factory.NewExecutorFactoryStub(),
+		repository:        repo,
+		screeningProvider: provider,
+		usecase:           usecase,
+	}
+
+	assert.Equal(t, river.JobSnooze(MissingIndexSnoozeDelay), worker.Work(ctx, job))
+	provider.AssertExpectations(t)
+	repo.AssertExpectations(t)
 }
