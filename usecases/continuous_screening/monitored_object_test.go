@@ -1335,8 +1335,7 @@ func (suite *ContinuousScreeningUsecaseTestSuite) TestDeleteContinuousScreeningO
 	err := uc.DeleteContinuousScreeningObject(suite.ctx, input)
 
 	// Assert
-	suite.Error(err)
-	suite.Contains(err.Error(), "config not found for the organization")
+	suite.ErrorIs(err, models.NotFoundError)
 	suite.AssertExpectations()
 }
 

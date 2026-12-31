@@ -26,6 +26,9 @@ func TestErrorMessagesPublicVsPrivate(t *testing.T) {
 	}{
 		{io.EOF, http.StatusBadRequest},
 		{models.NotFoundError, http.StatusNotFound},
+		{models.ForbiddenError, http.StatusForbidden},
+		{models.OtherOrganizationError, http.StatusNotFound},
+		{errors.Join(models.ForbiddenError, models.OtherOrganizationError), http.StatusNotFound},
 		{ErrFeatureDisabled, http.StatusPaymentRequired},
 		{ErrFeatureDisabled, http.StatusPaymentRequired},
 		{ErrNotConfigured, http.StatusNotImplemented},

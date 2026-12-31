@@ -142,7 +142,7 @@ func HandleCreateDecision(uc usecases.Usecases) gin.HandlerFunc {
 
 		scenario, err := scenariosUsecase.GetScenario(ctx, payload.ScenarioId)
 		if err != nil {
-			if errors.Is(err, models.NotFoundError) {
+			if errors.Is(err, models.NotFoundError) || errors.Is(err, models.OtherOrganizationError) {
 				types.NewErrorResponse().WithError(err).WithErrorMessage("scenario was not found").Serve(c)
 				return
 			}

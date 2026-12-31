@@ -40,7 +40,7 @@ func EnforceOrganizationMembership(creds models.Credentials, organizationId uuid
 	}
 
 	if creds.OrganizationId != organizationId {
-		return errors.Wrapf(models.ForbiddenError, "credentials does not grant access to organization %s", organizationId)
+		return errors.Wrapf(models.OtherOrganizationError, "credentials does not grant access to organization %s", organizationId)
 	}
 
 	return nil

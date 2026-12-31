@@ -1802,7 +1802,7 @@ func (usecase *CaseUseCase) validateDecisions(ctx context.Context, exec reposito
 
 	for _, decision := range decisions {
 		if decision.OrganizationId != orgId {
-			return errors.WithDetail(errors.Wrap(models.ForbiddenError,
+			return errors.WithDetail(errors.Wrap(models.OtherOrganizationError,
 				"provided decision does not belong to the organization"),
 				"some of the provided decisions do not exist")
 		}

@@ -18,6 +18,11 @@ var (
 	// ForbiddenError is rendered with the http status code 403
 	ForbiddenError = errors.New("forbidden")
 
+	// OtherOrganizationError is a ForbiddenError: the resource exists, but belongs to an organization the
+	// caller has no access to. The public API renders it with the http status code 404, like a resource that
+	// does not exist. The internal API renders it with 403, like any ForbiddenError.
+	OtherOrganizationError = errors.Wrap(ForbiddenError, "resource belongs to another organization")
+
 	// NotFoundError is rendered with the http status code 404
 	NotFoundError = errors.New("not found")
 

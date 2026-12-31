@@ -33,8 +33,9 @@ func TestEnforceOrganizationAccess_NoActiveBinding(t *testing.T) {
 	}
 
 	assert.ErrorIs(t, EnforceOrganizationAccess(creds, orgId), models.ForbiddenError)
+	assert.NotErrorIs(t, EnforceOrganizationAccess(creds, orgId), models.OtherOrganizationError)
 	assert.NoError(t, EnforceOrganizationMembership(creds, orgId))
-	assert.ErrorIs(t, EnforceOrganizationMembership(creds, TextToUUID("other")), models.ForbiddenError)
+	assert.ErrorIs(t, EnforceOrganizationMembership(creds, TextToUUID("other")), models.OtherOrganizationError)
 	assert.ErrorIs(t, EnforceOrganizationMembership(models.Credentials{}, orgId), models.ForbiddenError)
 }
 

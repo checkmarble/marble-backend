@@ -46,6 +46,7 @@ type ruleSnoozeRepository interface {
 }
 
 type enforceSecuritySnoozes interface {
+	ReadOrganization(organizationId uuid.UUID) error
 	ReadSnoozesOfDecision(ctx context.Context, decision models.Decision) error
 	CreateSnoozesOnDecision(ctx context.Context, decision models.Decision) error
 	ReadSnoozesOfIteration(ctx context.Context, iteration models.ScenarioIteration) error
@@ -327,6 +328,11 @@ func (usecase RuleSnoozeUsecase) SnoozeDecisionWithoutCase(
 			fmt.Sprintf("decision %s not found", input.DecisionId))
 	}
 	decision := decisions[0]
+
+	if err := usecase.enforceSecurity.ReadOrganization(decision.OrganizationId); err != nil {
+		return models.SnoozesOfDecision{}, errors.WithDetail(err,
+			fmt.Sprintf("decision %s not found", input.DecisionId))
+	}
 
 	if decision.PivotValue == nil || *decision.PivotValue == "" {
 		return models.SnoozesOfDecision{}, errors.WithDetail(

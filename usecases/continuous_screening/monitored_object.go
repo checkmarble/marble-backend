@@ -651,7 +651,7 @@ func (uc *ContinuousScreeningUsecase) DeleteContinuousScreeningObject(
 		return err
 	}
 	if config.OrgId != orgId {
-		return errors.Wrap(models.BadParameterError,
+		return errors.Wrap(models.NotFoundError,
 			"config not found for the organization")
 	}
 
