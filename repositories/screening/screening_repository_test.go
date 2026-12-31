@@ -663,11 +663,18 @@ func TestOpenSanctionsSearchErrorKeepsMotivaReason(t *testing.T) {
 		expectInMessage    []string
 	}{
 		{
-			name:               "404 with a Motiva JSON error is a missing scope and keeps its reason",
+			name:               "404 from Motiva v0.11 is a missing scope and keeps its reason",
 			status:             http.StatusNotFound,
-			body:               `{"message":"scope not found","details":["marble_org_abc"]}`,
+			body:               `{"message":"missing resource"}`,
 			expectMissingScope: true,
-			expectInMessage:    []string{"status 404", "scope marble_org_abc", "scope not found (marble_org_abc)"},
+			expectInMessage:    []string{"status 404", "(scope marble_org_abc): missing resource"},
+		},
+		{
+			name:               "404 from Motiva v0.13 is a missing scope and keeps its reason",
+			status:             http.StatusNotFound,
+			body:               `{"message":"missing scope","details":["scope marble_org_abc not found in the index"]}`,
+			expectMissingScope: true,
+			expectInMessage:    []string{"status 404", "missing scope (scope marble_org_abc not found in the index)"},
 		},
 		{
 			name:               "404 with a non-JSON body is still a missing scope",
