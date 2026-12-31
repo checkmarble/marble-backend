@@ -660,35 +660,36 @@ func TestOpenSanctionsSearchErrorKeepsMotivaReason(t *testing.T) {
 		status             int
 		body               string
 		expectMissingScope bool
-		expectInMessage    []string
+		expectedMessage    string
 	}{
 		{
 			name:               "404 from Motiva v0.11 is a missing scope and keeps its reason",
 			status:             http.StatusNotFound,
 			body:               `{"message":"missing resource"}`,
 			expectMissingScope: true,
-			expectInMessage:    []string{"status 404", "(scope marble_org_abc): missing resource"},
+			expectedMessage:    "screening API returned status 404 on marble_org_abc: missing resource",
 		},
 		{
 			name:               "404 from Motiva v0.13 is a missing scope and keeps its reason",
 			status:             http.StatusNotFound,
 			body:               `{"message":"missing scope","details":["scope marble_org_abc not found in the index"]}`,
 			expectMissingScope: true,
-			expectInMessage:    []string{"status 404", "missing scope (scope marble_org_abc not found in the index)"},
+			expectedMessage: "screening API returned status 404 on marble_org_abc: " +
+				"missing scope (scope marble_org_abc not found in the index)",
 		},
 		{
 			name:               "404 with a non-JSON body is still a missing scope",
 			status:             http.StatusNotFound,
 			body:               "index not found\n",
 			expectMissingScope: true,
-			expectInMessage:    []string{"status 404", "scope marble_org_abc"},
+			expectedMessage:    "screening API returned status 404 on marble_org_abc: screening API error",
 		},
 		{
 			name:               "500 is not a missing scope but keeps Motiva's reason",
 			status:             http.StatusInternalServerError,
 			body:               `{"message":"internal failure"}`,
 			expectMissingScope: false,
-			expectInMessage:    []string{"status 500", "internal failure"},
+			expectedMessage:    "screening API returned status 500 on marble_org_abc: internal failure",
 		},
 	}
 
@@ -717,9 +718,7 @@ func TestOpenSanctionsSearchErrorKeepsMotivaReason(t *testing.T) {
 			require.True(t, errors.As(err, &httpErr))
 			assert.Equal(t, tc.status, httpErr.StatusCode)
 			assert.Equal(t, tc.expectMissingScope, httpErr.IsMissingScope())
-			for _, part := range tc.expectInMessage {
-				assert.Contains(t, err.Error(), part)
-			}
+			assert.Equal(t, tc.expectedMessage, httpErr.Error())
 		})
 	}
 }

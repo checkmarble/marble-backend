@@ -1,6 +1,7 @@
 package screening
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -53,13 +54,12 @@ type ScreeningProvider interface {
 }
 
 func (e *HTTPError) Error() string {
-	msg := fmt.Sprintf("screening API returned status %d: %s", e.StatusCode, e.Message)
+	msg := fmt.Sprintf("screening API returned status %d", e.StatusCode)
 	if e.Scope != "" {
-		msg += fmt.Sprintf(" (scope %s)", e.Scope)
+		msg += " on " + e.Scope
 	}
-	if e.MotivaError.Message != "" {
-		msg += ": " + e.MotivaError.Message
-	}
+	// Motiva's reason is more precise than our generic message.
+	msg += ": " + cmp.Or(e.MotivaError.Message, e.Message)
 	if len(e.MotivaError.Details) > 0 {
 		msg += " (" + strings.Join(e.MotivaError.Details, "; ") + ")"
 	}
