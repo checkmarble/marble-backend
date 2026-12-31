@@ -623,6 +623,78 @@ func (suite *ScanDatasetUpdatesWorkerTestSuite) runHappyPathProcessDatasetUpdate
 	}
 }
 
+// Custom lists are visible to every provider, but a version is only recorded once, by the first provider that
+// sees it. That pass must create the jobs of all configs, or the other provider's configs never get screened.
+func (suite *ScanDatasetUpdatesWorkerTestSuite) TestWork_CustomList_CreatesJobsForConfigsOfAllProviders() {
+	datasetName := models.CustomCatalogPrefix + "314a"
+	oldVersion := "2024-01-01"
+	newVersion := "2024-01-02"
+	deltaUrl := "https://example.com/delta"
+
+	catalog := models.OpenSanctionsRawCatalog{
+		Current: []string{datasetName},
+		Datasets: map[string]models.OpenSanctionsRawDataset{
+			datasetName: {Name: datasetName, Version: newVersion, DeltaUrl: &deltaUrl},
+		},
+	}
+	configs := []models.ContinuousScreeningConfig{
+		{Id: pure_utils.NewId(), OrgId: pure_utils.NewId(), Enabled: true, Provider: models.ScreeningProviderOpenSanctions},
+		{Id: pure_utils.NewId(), OrgId: pure_utils.NewId(), Enabled: true, Provider: models.ScreeningProviderLexisNexis},
+	}
+
+	catalog = withOrgIndexes(catalog, configs[0].OrgId, configs[1].OrgId)
+
+	suite.screeningProvider.On("GetRawCatalog", suite.ctx, models.ScreeningProviderOpenSanctions).Return(catalog, nil)
+	suite.screeningProvider.On("GetRawCatalog", suite.ctx, models.ScreeningProviderLexisNexis).Return(catalog, nil)
+	suite.repository.On("ListContinuousScreeningConfigs", mock.Anything, mock.Anything).Return(configs, nil)
+	suite.repository.On("ListContinuousScreeningLatestFullFiles", mock.Anything, mock.Anything).Return(
+		[]models.ContinuousScreeningDatasetFile{}, nil)
+	suite.featureAccessReader.On("GetOrganizationFeatureAccess", mock.Anything, mock.Anything, mock.Anything).Return(
+		models.OrganizationFeatureAccess{ContinuousScreening: models.Allowed}, nil)
+
+	// The first pass sees the previous version, the second one sees the version the first pass just recorded.
+	suite.repository.On("GetLastProcessedVersion", suite.ctx, mock.Anything, datasetName).Return(
+		models.ContinuousScreeningDatasetUpdate{Version: oldVersion}, nil).Once()
+	suite.repository.On("GetLastProcessedVersion", suite.ctx, mock.Anything, datasetName).Return(
+		models.ContinuousScreeningDatasetUpdate{Version: newVersion}, nil).Once()
+
+	defer gock.Off()
+	gock.New("https://example.com").Get("/delta").Reply(200).
+		BodyString(`{"versions": {"2024-01-02": "https://example.com/delta/2024-01-02.ndjson"}}`)
+	gock.New("https://example.com").Get("/delta/" + newVersion + ".ndjson").Reply(200).BodyString("line1\n")
+
+	blobKey := fmt.Sprintf("%s/%s/%s.ndjson", ProviderUpdatesFolderName, datasetName, newVersion)
+	suite.blobRepo.On("OpenStream", mock.Anything, "test-bucket", blobKey, blobKey).Return(&mockBlobWriter{}, nil)
+
+	datasetUpdate := models.ContinuousScreeningDatasetUpdate{Id: pure_utils.NewId()}
+	suite.repository.On("CreateContinuousScreeningDatasetUpdate", mock.Anything, mock.Anything,
+		models.CreateContinuousScreeningDatasetUpdate{
+			DatasetName:   datasetName,
+			Version:       newVersion,
+			DeltaFilePath: blobKey,
+			TotalItems:    1,
+		}).Return(datasetUpdate, nil).Once()
+
+	// One job per config, each with the provider of its own config
+	for _, config := range configs {
+		updateJob := models.ContinuousScreeningUpdateJob{Id: pure_utils.NewId()}
+		suite.repository.On("CreateContinuousScreeningUpdateJob", mock.Anything, mock.Anything,
+			models.CreateContinuousScreeningUpdateJob{
+				Provider:        config.Provider,
+				DatasetUpdateId: datasetUpdate.Id,
+				ConfigId:        config.Id,
+				OrgId:           config.OrgId,
+			}).Return(updateJob, nil).Once()
+		suite.taskEnqueuer.On("EnqueueContinuousScreeningApplyDeltaFileTask",
+			mock.Anything, mock.Anything, config.OrgId, updateJob.Id).Return(nil).Once()
+	}
+
+	err := suite.makeWorker().Work(suite.ctx, &river.Job[models.ContinuousScreeningScanDatasetUpdatesArgs]{})
+
+	suite.NoError(err)
+	suite.AssertExpectations()
+}
+
 func (suite *ScanDatasetUpdatesWorkerTestSuite) TestWork_NoActiveConfigs_ReturnsEarly() {
 	// Test case: No active continuous screening configs, should return early
 

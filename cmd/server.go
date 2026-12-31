@@ -194,10 +194,10 @@ func RunServer(config CompiledConfig, mode api.ServerMode) error {
 		CreateOrgName:          utils.GetEnv("CREATE_ORG_NAME", ""),
 		CreateOrgAdminEmail:    utils.GetEnv("CREATE_ORG_ADMIN_EMAIL", ""),
 	}
-	licenseConfig := models.LicenseConfiguration{
-		LicenseKey:             utils.GetEnv("LICENSE_KEY", ""),
-		KillIfReadLicenseError: utils.GetEnv("KILL_IF_READ_LICENSE_ERROR", false),
-	}
+	licenseConfig := infra.NewLicenseConfiguration(
+		utils.GetEnv("LICENSE_KEY", ""),
+		utils.GetEnv("KILL_IF_READ_LICENSE_ERROR", false),
+	)
 	aiPromptsServingDir := utils.GetEnv("AI_PROMPTS_SERVING_DIR", "")
 	bigQueryConfig := infra.BigQueryConfig{
 		ProjectID:      utils.GetEnv("BIGQUERY_PROJECT_ID", gcpConfig.ProjectId),
@@ -380,7 +380,11 @@ func RunServer(config CompiledConfig, mode api.ServerMode) error {
 		utils.LogAndReportSentryError(ctx, err)
 		return errors.Wrap(err, "failed to get deployment ID from Marble DB")
 	}
-	license := infra.VerifyLicense(licenseConfig, deploymentMetadata.Value)
+	license := infra.VerifyLicense(ctx, licenseConfig, deploymentMetadata.Value)
+	offlineLicenseSigner := infra.NewOfflineLicenseSigner(ctx,
+		utils.GetEnv("OFFLINE_LICENSE_KEY_ID", ""),
+		utils.GetEnv("OFFLINE_LICENSE_PRIVATE_KEY", ""),
+	)
 
 	LoadFeatureFlags(ctx, repositories)
 
@@ -436,6 +440,7 @@ func RunServer(config CompiledConfig, mode api.ServerMode) error {
 		usecases.WithOffloadingBucketUrl(serverConfig.offloadingBucketUrl),
 		usecases.WithCaseManagerBucketUrl(serverConfig.caseManagerBucket),
 		usecases.WithLicense(license),
+		usecases.WithOfflineLicenseSigner(offlineLicenseSigner),
 		usecases.WithAnalyticsEnabled(analyticsConfig.Enabled),
 		usecases.WithAllowInsecureWebhookURLs(utils.GetEnv("ENV", "production") == "development"),
 		usecases.WithAllowInsecureTenantOIDC(apiConfig.Env == "development"),

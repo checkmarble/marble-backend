@@ -1,6 +1,7 @@
 package continuous_screening
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -10,8 +11,11 @@ import (
 	"testing/iotest"
 	"time"
 
+	"github.com/alicebob/miniredis/v2"
+	"github.com/checkmarble/marble-backend/infra"
 	"github.com/checkmarble/marble-backend/mocks"
 	"github.com/checkmarble/marble-backend/models"
+	"github.com/checkmarble/marble-backend/repositories"
 	"github.com/checkmarble/marble-backend/repositories/httpmodels"
 	"github.com/checkmarble/marble-backend/repositories/screening"
 	"github.com/checkmarble/marble-backend/usecases/executor_factory"
@@ -22,6 +26,7 @@ import (
 	"github.com/riverqueue/river/rivertype"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 )
 
 // matchesFilters (LexisNexis): a record matches when at least one enabled
@@ -56,6 +61,12 @@ func TestMatchesFilters_LexisNexis(t *testing.T) {
 		}
 	}
 
+	sanctionRecordOnLists := func(programIds ...string) models.OpenSanctionsDeltaFileRecord {
+		record := recordWithTopics("sanctions")
+		record.Entity.Properties["programId"] = programIds
+		return record
+	}
+
 	tests := []struct {
 		name     string
 		record   models.OpenSanctionsDeltaFileRecord
@@ -72,6 +83,17 @@ func TestMatchesFilters_LexisNexis(t *testing.T) {
 			// No section matches and global must not let it through.
 			name:     "matches no enabled section",
 			record:   recordWithTopics("sanctions"),
+			expected: false,
+		},
+		{
+			// Delta files keep the original case, configs hold the lowercase value from the index.
+			name:     "matches a configured list written with another case",
+			record:   sanctionRecordOnLists("SECO", "EUList"),
+			expected: true,
+		},
+		{
+			name:     "does not match a list that is not configured",
+			record:   sanctionRecordOnLists("SECO", "OFAC-SDN"),
 			expected: false,
 		},
 	}
@@ -305,6 +327,105 @@ func TestBuildOpenSanctionQuery(t *testing.T) {
 	assert.JSONEq(t, string(originalPayload), string(entityPayload))
 }
 
+type deltaFileReader struct{ *bytes.Reader }
+
+func (deltaFileReader) Close() error { return nil }
+
+type noHitScreeningProvider struct{ indexedOrgId uuid.UUID }
+
+func (p noHitScreeningProvider) GetRawCatalog(context.Context, models.ScreeningProvider) (
+	models.OpenSanctionsRawCatalog, error,
+) {
+	return withOrgIndexes(models.OpenSanctionsRawCatalog{}, p.indexedOrgId), nil
+}
+
+func (noHitScreeningProvider) Search(context.Context, models.ScreeningProvider, models.OpenSanctionsQuery) (
+	models.ScreeningRawSearchResponseWithMatches, error,
+) {
+	return models.ScreeningRawSearchResponseWithMatches{}, nil
+}
+
+type deltaFileUsecaseStub struct{ applyDeltaFileWorkerUsecase }
+
+func (deltaFileUsecaseStub) CheckFeatureAccess(context.Context, uuid.UUID) error { return nil }
+
+func (deltaFileUsecaseStub) AdaptLegacyDatasets(_ context.Context, config models.ContinuousScreeningConfig) (
+	models.ContinuousScreeningConfig, error,
+) {
+	return config, nil
+}
+
+// Two configs of the same organization use the same list: each one screens a new version of an entry
+// once, whatever the other config already did.
+func TestWork_SkipsAlreadyProcessedEntriesPerConfig(t *testing.T) {
+	redisClient, err := repositories.NewRedisClient(infra.RedisConfig{Address: miniredis.RunT(t).Addr()})
+	require.NoError(t, err)
+
+	orgId := uuid.New()
+	deltaFile := []byte(`{"op": "ADD", "entity": {"id": "ent1", "schema": "Person", "datasets": ["ds1"], ` +
+		`"last_change": "2026-12-01T00:00:00", "properties": {"name": ["John Doe"]}}}`)
+	newConfig := func(name string) models.ContinuousScreeningConfig {
+		return models.ContinuousScreeningConfig{
+			Id:       uuid.New(),
+			StableId: uuid.New(),
+			OrgId:    orgId,
+			Name:     name,
+			Provider: models.ScreeningProviderOpenSanctions,
+			Filters: models.ScreeningConfigFilters{
+				Sanctions: &models.ScreeningConfigFilter{Enabled: true, Datasets: []string{"ds1"}},
+			},
+		}
+	}
+
+	// Runs the job of one config on the delta file, and returns the number of entries it screened.
+	runJob := func(config models.ContinuousScreeningConfig) int {
+		updateJobId := uuid.New()
+		screened := 0
+
+		repo := new(mocks.ContinuousScreeningRepository)
+		repo.On("GetEnrichedContinuousScreeningUpdateJob", mock.Anything, mock.Anything, updateJobId).
+			Return(models.EnrichedContinuousScreeningUpdateJob{
+				ContinuousScreeningUpdateJob: models.ContinuousScreeningUpdateJob{Id: updateJobId, OrgId: orgId},
+				Config:                       config,
+			}, nil)
+		repo.On("GetOrganizationById", mock.Anything, mock.Anything, orgId).Return(models.Organization{}, nil)
+		repo.On("GetContinuousScreeningJobOffset", mock.Anything, mock.Anything, updateJobId).
+			Return((*models.ContinuousScreeningJobOffset)(nil), nil)
+		repo.On("UpdateContinuousScreeningUpdateJob", mock.Anything, mock.Anything, updateJobId, mock.Anything).Return(nil)
+		repo.On("SearchScreeningMatchWhitelistByIds", mock.Anything, mock.Anything, orgId, mock.Anything, mock.Anything).
+			Return([]models.ScreeningWhitelist{}, nil)
+		repo.On("InsertContinuousScreening", mock.Anything, mock.Anything, mock.Anything).
+			Run(func(mock.Arguments) { screened++ }).
+			Return(models.ContinuousScreeningWithMatches{}, nil)
+
+		blobRepo := new(mocks.MockBlobRepository)
+		blobRepo.On("GetBlob", mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+			Return(models.Blob{ReadCloser: deltaFileReader{bytes.NewReader(deltaFile)}}, nil)
+
+		executorFactory := executor_factory.NewExecutorFactoryStub()
+		worker := NewApplyDeltaFileWorker(executorFactory, executor_factory.NewTransactionFactoryStub(executorFactory),
+			redisClient, repo, new(mocks.TaskQueueRepository), blobRepo, noHitScreeningProvider{orgId}, "",
+			deltaFileUsecaseStub{}, repositories.OffloadedReadWriter{}, DeltaSearchRates{Production: 1000, NonProduction: 1000})
+
+		require.NoError(t, worker.Work(context.Background(), &river.Job[models.ContinuousScreeningApplyDeltaFileArgs]{
+			JobRow: &rivertype.JobRow{},
+			Args:   models.ContinuousScreeningApplyDeltaFileArgs{OrgId: orgId, UpdateId: updateJobId},
+		}))
+
+		return screened
+	}
+
+	sanctions, customList := newConfig("sanctions"), newConfig("custom list")
+
+	assert.Equal(t, 1, runJob(sanctions))
+	assert.Equal(t, 1, runJob(customList), "the entry was only processed for the other config")
+	assert.Equal(t, 0, runJob(sanctions), "the entry was already processed for this config")
+
+	// Editing a config creates a new row: new ID, same stable ID.
+	sanctions.Id = uuid.New()
+	assert.Equal(t, 0, runJob(sanctions), "the entry was already processed before the config was edited")
+}
+
 // isMissingScopeError must see through wrapping, since the search error is wrapped before it reaches the switch.
 func TestIsMissingScopeError(t *testing.T) {
 	scoped404 := &screening.HTTPError{StatusCode: http.StatusNotFound, Scope: "marble_org_abc"}
@@ -369,8 +490,6 @@ func TestWork_KnownOrgWithoutIndex_WaitsWithoutSearching(t *testing.T) {
 	}
 	datasetName := orgCustomDatasetName(job.Args.OrgId)
 
-	usecase := new(mocks.ContinuousScreeningUsecase)
-	usecase.On("CheckFeatureAccess", mock.Anything, job.Args.OrgId).Return(nil)
 	repo := new(mocks.ContinuousScreeningRepository)
 	repo.On("GetEnrichedContinuousScreeningUpdateJob", mock.Anything, mock.Anything, job.Args.UpdateId).
 		Return(models.EnrichedContinuousScreeningUpdateJob{}, nil)
@@ -388,7 +507,7 @@ func TestWork_KnownOrgWithoutIndex_WaitsWithoutSearching(t *testing.T) {
 		executorFactory:   executor_factory.NewExecutorFactoryStub(),
 		repository:        repo,
 		screeningProvider: provider,
-		usecase:           usecase,
+		usecase:           deltaFileUsecaseStub{},
 	}
 
 	assert.Equal(t, river.JobSnooze(MissingIndexSnoozeDelay), worker.Work(ctx, job))

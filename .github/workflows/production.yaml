@@ -5,10 +5,11 @@ on:
     tags:
       - "v[0-9]+.[0-9]+.[0-9]+" # stable
       - "v[0-9]+.[0-9]+.[0-9]+-rc.[0-9]+" # release candidate (e.g. v1.2.0-rc.1)
+      - 'v[0-9]+.[0-9]+.[0-9]+\+backport' # published but not deployed (e.g. v1.2.1+backport)
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag to create and release (e.g. v1.2.0 or v1.2.0-rc.1)"
+        description: "Tag to create and release (e.g. v1.2.0, v1.2.0-rc.1 or v1.2.1+backport)"
         type: string
         required: true
 
@@ -21,13 +22,44 @@ jobs:
     runs-on: ubuntu-26.04
     permissions:
       contents: read
+    outputs:
+      version: ${{ steps.parse.outputs.version }}
+      backport: ${{ steps.parse.outputs.backport }}
     env:
       TAG: ${{ inputs.tag || github.ref_name }}
     steps:
       - name: Check tag format
         run: |
-          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]; then
-            echo "::error::Invalid tag '$TAG', expected vX.Y.Z or vX.Y.Z-rc.N"
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+|\+backport)?$ ]]; then
+            echo "::error::Invalid tag '$TAG', expected vX.Y.Z, vX.Y.Z-rc.N or vX.Y.Z+backport"
+            exit 1
+          fi
+
+      - name: Parse tag
+        id: parse
+        run: |
+          echo "version=${TAG%+backport}" >> "$GITHUB_OUTPUT"
+
+          if [[ "$TAG" == *+backport ]]; then
+            echo "backport=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "backport=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Both tags would publish the same image tag, so the backport would overwrite an existing release.
+      - name: Check backported version does not exist
+        if: steps.parse.outputs.backport == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.parse.outputs.version }}
+        run: |
+          if OUTPUT=$(gh api "repos/${{ github.repository }}/git/ref/tags/$VERSION" 2>&1); then
+            echo "::error::Version '$VERSION' was already released"
+            exit 1
+          fi
+
+          if ! grep -q "HTTP 404" <<< "$OUTPUT"; then
+            echo "::error::Could not check whether version '$VERSION' exists: $OUTPUT"
             exit 1
           fi
 
@@ -36,8 +68,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh api "repos/${{ github.repository }}/git/ref/tags/$TAG" > /dev/null 2>&1; then
+          if OUTPUT=$(gh api "repos/${{ github.repository }}/git/ref/tags/$TAG" 2>&1); then
             echo "::error::Tag '$TAG' already exists, push it instead of running this workflow manually"
+            exit 1
+          fi
+
+          if ! grep -q "HTTP 404" <<< "$OUTPUT"; then
+            echo "::error::Could not check whether tag '$TAG' exists: $OUTPUT"
             exit 1
           fi
 
@@ -63,12 +100,12 @@ jobs:
       contents: read
     uses: ./.github/workflows/image.yaml
     with:
-      version: ${{ inputs.tag || github.ref_name }}
+      version: ${{ needs.validate.outputs.version }}
     secrets:
       segment_write_key_opensource: ${{ secrets.SEGMENT_WRITE_KEY_OPENSOURCE }}
 
   deploy:
-    needs: [test, compliance, image]
+    needs: [validate, test, compliance, image]
     uses: ./.github/workflows/deploy.yaml
     permissions:
       contents: read
@@ -76,12 +113,13 @@ jobs:
       attestations: write
     with:
       environment: production
-      version: ${{ inputs.tag || github.ref_name }}
+      version: ${{ needs.validate.outputs.version }}
+      rollout: ${{ needs.validate.outputs.backport != 'true' }}
     secrets:
       README_API_KEY: ${{ secrets.README_API_KEY }}
 
   release:
-    needs: deploy
+    needs: [validate, deploy]
     uses: ./.github/workflows/release.yaml
     permissions:
       contents: write
@@ -89,3 +127,4 @@ jobs:
       attestations: write
     with:
       tag: ${{ inputs.tag || github.ref_name }}
+      version: ${{ needs.validate.outputs.version }}

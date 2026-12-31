@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/checkmarble/marble-backend/infra"
 	"github.com/checkmarble/marble-backend/models"
 	"github.com/checkmarble/marble-backend/pure_utils"
 	"github.com/checkmarble/marble-backend/repositories"
@@ -21,19 +22,31 @@ type protectedLicenseRepository interface {
 	CreateLicense(ctx context.Context, exec repositories.Executor, license models.License) error
 	UpdateLicense(ctx context.Context, exec repositories.Executor,
 		updateLicenseInput models.UpdateLicenseInput) error
+
+	ListOfflineLicenses(ctx context.Context, exec repositories.Executor, licenseId uuid.UUID) ([]models.OfflineLicense, error)
+	CreateOfflineLicense(ctx context.Context, exec repositories.Executor, license models.OfflineLicense) error
 }
 
 type enforceSecurityLicense interface {
 	ListLicenses(ctx context.Context) error
 	CreateLicense(ctx context.Context) error
 	UpdateLicense(ctx context.Context) error
+	SignOfflineLicense(ctx context.Context) error
+	UserId() *string
+}
+
+type offlineLicenseSigner interface {
+	Available() error
+	Kid() string
+	Sign(claims infra.OfflineLicenseClaims) (string, error)
 }
 
 type ProtectedLicenseUseCase struct {
-	executorFactory    executor_factory.ExecutorFactory
-	transactionFactory executor_factory.TransactionFactory
-	enforceSecurity    enforceSecurityLicense
-	licenseRepository  protectedLicenseRepository
+	executorFactory      executor_factory.ExecutorFactory
+	transactionFactory   executor_factory.TransactionFactory
+	enforceSecurity      enforceSecurityLicense
+	licenseRepository    protectedLicenseRepository
+	offlineLicenseSigner offlineLicenseSigner
 }
 
 func (usecase *ProtectedLicenseUseCase) ListLicenses(ctx context.Context) ([]models.License, error) {

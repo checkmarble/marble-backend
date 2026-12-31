@@ -17,8 +17,6 @@ type ScenarioPublisherRepository interface {
 	UpdateScenarioLiveIterationId(ctx context.Context, exec repositories.Executor, scenarioId string, scenarioIterationId *string) error
 	ListScenarioIterations(ctx context.Context, exec repositories.Executor, organizationId uuid.UUID,
 		filters models.GetScenarioIterationFilters) ([]models.ScenarioIteration, error)
-	UpdateScenarioIterationVersion(ctx context.Context, exec repositories.Executor,
-		scenarioIterationId string, newVersion int) error
 	ListAllRulesAndScreenings(ctx context.Context, exec repositories.Executor,
 		organizationId uuid.UUID) ([]models.RulesAndScreenings, error)
 	ArchiveScenarioIteration(ctx context.Context, exec repositories.Executor, scenarioIterationId string) error
@@ -36,6 +34,7 @@ func (publisher ScenarioPublisher) PublishOrUnpublishIteration(
 	tx repositories.Transaction,
 	scenarioAndIteration models.ScenarioAndIteration,
 	publicationAction models.PublicationAction,
+	publishedBy *string,
 ) ([]models.ScenarioPublication, error) {
 	var scenarioPublications []models.ScenarioPublication
 
@@ -52,7 +51,7 @@ func (publisher ScenarioPublisher) PublishOrUnpublishIteration(
 			}
 
 			if sps, err := publisher.unpublishOldIteration(ctx, tx, organizationId,
-				scenariosId, &iterationId); err != nil {
+				scenariosId, &iterationId, publishedBy); err != nil {
 				return nil, err
 			} else {
 				scenarioPublications = append(scenarioPublications, sps...)
@@ -77,14 +76,14 @@ func (publisher ScenarioPublisher) PublishOrUnpublishIteration(
 				)
 			}
 			if sps, err := publisher.unpublishOldIteration(ctx, tx, organizationId,
-				scenariosId, liveVersionId); err != nil {
+				scenariosId, liveVersionId, publishedBy); err != nil {
 				return nil, err
 			} else {
 				scenarioPublications = append(scenarioPublications, sps...)
 			}
 
 			if sp, err := publisher.publishNewIteration(ctx, tx, organizationId,
-				scenariosId, iterationId); err != nil {
+				scenariosId, iterationId, publishedBy); err != nil {
 				return nil, err
 			} else {
 				scenarioPublications = append(scenarioPublications, sp)
@@ -118,6 +117,7 @@ func (publisher ScenarioPublisher) shutDownTestRunIfNeeded(ctx context.Context, 
 
 func (publisher ScenarioPublisher) unpublishOldIteration(
 	ctx context.Context, tx repositories.Transaction, organizationId uuid.UUID, scenarioId string, liveVersionId *string,
+	publishedBy *string,
 ) ([]models.ScenarioPublication, error) {
 	if liveVersionId == nil {
 		return []models.ScenarioPublication{}, nil
@@ -129,6 +129,7 @@ func (publisher ScenarioPublisher) unpublishOldIteration(
 		ScenarioIterationId: *liveVersionId,
 		ScenarioId:          scenarioId,
 		PublicationAction:   models.Unpublish,
+		PublishedBy:         publishedBy,
 	}, newScenarioPublicationId); err != nil {
 		return nil, err
 	}
@@ -146,6 +147,7 @@ func (publisher ScenarioPublisher) unpublishOldIteration(
 
 func (publisher ScenarioPublisher) publishNewIteration(ctx context.Context,
 	tx repositories.Transaction, organizationId uuid.UUID, scenarioId, scenarioIterationId string,
+	publishedBy *string,
 ) (models.ScenarioPublication, error) {
 	newScenarioPublicationId := pure_utils.NewId().String()
 	if err := publisher.ScenarioPublicationsRepository.CreateScenarioPublication(ctx, tx, models.CreateScenarioPublicationInput{
@@ -153,6 +155,7 @@ func (publisher ScenarioPublisher) publishNewIteration(ctx context.Context,
 		ScenarioIterationId: scenarioIterationId,
 		ScenarioId:          scenarioId,
 		PublicationAction:   models.Publish,
+		PublishedBy:         publishedBy,
 	}, newScenarioPublicationId); err != nil {
 		return models.ScenarioPublication{}, err
 	}

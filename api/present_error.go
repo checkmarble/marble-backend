@@ -78,6 +78,10 @@ func presentError(ctx context.Context, c *gin.Context, err error) bool {
 	case errors.Is(err, models.MissingLicenseEntitlementError):
 		c.JSON(http.StatusForbidden, errorResponse)
 
+	case errors.Is(err, models.OfflineLicenseSigningUnavailableError):
+		logger.WarnContext(ctx, fmt.Sprintf("OfflineLicenseSigningUnavailableError: %v", err))
+		c.JSON(http.StatusNotImplemented, errorResponse)
+
 	case errors.Is(err, models.LLMRateLimitedError):
 		logger.WarnContext(ctx, fmt.Sprintf("LLM provider rate limited: %v", err))
 		c.JSON(http.StatusServiceUnavailable, dto.APIErrorResponse{

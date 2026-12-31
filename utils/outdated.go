@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -73,10 +74,21 @@ func checkOutdated(ctx context.Context, appVersion string) (info OutdatedInfo) {
 
 	var (
 		currentRelease *GithubRelease
+		latest         *GithubRelease
 		minorsSince    = 1
 	)
 
-	latest := backendReleases[0]
+	// Backports are published after newer releases, so they must not be mistaken for the latest one.
+	for _, r := range backendReleases {
+		if !isBackport(r) {
+			latest = &r
+			break
+		}
+	}
+	if latest == nil {
+		return
+	}
+
 	latestSv, err := semver.NewVersion(latest.TagName)
 	if err != nil {
 		return
@@ -98,7 +110,7 @@ func checkOutdated(ctx context.Context, appVersion string) (info OutdatedInfo) {
 		}
 
 		// Let's only count real releases
-		if !r.Prerelease {
+		if !r.Prerelease && !isBackport(r) {
 			if sv, err := semver.NewVersion(r.TagName); err == nil {
 				// If this is a different minor version from the last one seen, let's bump the minor counter.
 				// Here, [1.2.0, 1.2.1, 1.3.1] counts for two versions (spread of `1`).
@@ -149,6 +161,10 @@ func checkOutdated(ctx context.Context, appVersion string) (info OutdatedInfo) {
 	}
 
 	return
+}
+
+func isBackport(release GithubRelease) bool {
+	return strings.HasSuffix(release.TagName, "+backport")
 }
 
 func fetchReleases(ctx context.Context, url string) ([]GithubRelease, error) {

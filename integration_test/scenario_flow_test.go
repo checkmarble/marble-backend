@@ -384,7 +384,7 @@ func setupScenarioAndPublish(
 
 	// Publish the iteration to make it live
 	scenarioPublicationUsecase := usecasesWithCreds.NewScenarioPublicationUsecase()
-	_, err = scenarioIterationUsecase.CommitScenarioIterationVersion(ctx, scenarioIterationId)
+	_, err = scenarioIterationUsecase.CommitScenarioIterationVersion(ctx, scenarioIterationId, nil)
 	if err != nil {
 		assert.FailNow(t, "Could not commit scenario iteration", err)
 	}

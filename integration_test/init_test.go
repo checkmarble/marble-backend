@@ -81,6 +81,9 @@ func TestMain(m *testing.M) {
 		// set AutoRemove to true so that stopped container goes away by itself
 		config.AutoRemove = true
 		config.RestartPolicy = docker.RestartPolicy{Name: "no"}
+		// The image declares /var/lib/postgresql as a volume, so Docker would back it with an anonymous volume that
+		// outlives the container. A tmpfs mount on that path avoids it, and the data goes away with the container.
+		config.Tmpfs = map[string]string{"/var/lib/postgresql": ""}
 	})
 	if err != nil {
 		log.Fatalf("Could not start resource: %s", err)

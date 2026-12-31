@@ -131,6 +131,7 @@ func TestListOrganizationFeatureFlags(t *testing.T) {
 	t.Setenv("ENABLE_CUSTOM_ROLES", orgId.String())
 	t.Setenv("ENABLE_ROLE_BINDING_CAVEATS", otherOrgId.String())
 	t.Setenv("ENABLE_MCP", "all")
+	t.Setenv("ENABLE_SAR_GENERATION", orgId.String())
 
 	uc, _ := newFeatureFlagUsecase(models.ForbiddenError)
 	uc.enforceSecurity = fakeFeatureFlagSecurity{err: models.ForbiddenError, orgId: orgId}
@@ -142,6 +143,7 @@ func TestListOrganizationFeatureFlags(t *testing.T) {
 		"CUSTOM_ROLES":           true,
 		"ROLE_BINDING_CAVEATS":   false,
 		"MCP":                    true,
+		"SAR_GENERATION":         true,
 	}, flags)
 }
 

@@ -10,9 +10,13 @@ import (
 	"github.com/cockroachdb/errors"
 )
 
+// StableScreeningConfigId identifies a config across iterations: drafts created from an iteration
+// keep it. StableId holds the same value under the key org export/import files use. Both are output
+// only: they are ignored when creating or updating a config.
 type ScreeningConfig struct {
 	Id                       string                               `json:"id"`
 	StableId                 string                               `json:"stable_id"`
+	StableScreeningConfigId  string                               `json:"stable_screening_config_id"`
 	Name                     *string                              `json:"name"`
 	Description              *string                              `json:"description"`
 	RuleGroup                *string                              `json:"rule_group,omitempty"`
@@ -30,18 +34,19 @@ type ScreeningConfig struct {
 
 func AdaptScreeningConfig(model models.ScreeningConfig) (ScreeningConfig, error) {
 	config := ScreeningConfig{
-		Id:            model.Id,
-		StableId:      model.StableId,
-		Name:          &model.Name,
-		Description:   &model.Description,
-		RuleGroup:     model.RuleGroup,
-		Provider:      model.Provider,
-		Datasets:      model.Datasets,
-		Filters:       model.Filters,
-		Threshold:     model.Threshold,
-		ForcedOutcome: utils.Ptr(model.ForcedOutcome.String()),
-		EntityType:    &model.EntityType,
-		Preprocessing: &model.Preprocessing,
+		Id:                      model.Id,
+		StableId:                model.StableId,
+		StableScreeningConfigId: model.StableId,
+		Name:                    &model.Name,
+		Description:             &model.Description,
+		RuleGroup:               model.RuleGroup,
+		Provider:                model.Provider,
+		Datasets:                model.Datasets,
+		Filters:                 model.Filters,
+		Threshold:               model.Threshold,
+		ForcedOutcome:           utils.Ptr(model.ForcedOutcome.String()),
+		EntityType:              &model.EntityType,
+		Preprocessing:           &model.Preprocessing,
 	}
 
 	if model.TriggerRule != nil {

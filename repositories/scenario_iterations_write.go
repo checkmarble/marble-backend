@@ -151,19 +151,36 @@ func (repo *MarbleDbRepository) UpdateScenarioIteration(ctx context.Context, exe
 	return updatedIteration, nil
 }
 
-func (repo *MarbleDbRepository) UpdateScenarioIterationVersion(ctx context.Context, exec Executor, scenarioIterationId string, newVersion int) error {
+// CommitScenarioIterationVersion turns a draft into a version, recording the commit time and author.
+// It only matches a draft, so that a concurrent commit of the same draft fails with
+// ErrScenarioIterationNotDraft instead of overwriting the first commit's note and author.
+func (repo *MarbleDbRepository) CommitScenarioIterationVersion(ctx context.Context, exec Executor,
+	scenarioIterationId string, input models.CommitScenarioIterationInput,
+) error {
 	if err := validateMarbleDbExecutor(exec); err != nil {
 		return err
 	}
 
-	err := ExecBuilder(
-		ctx,
-		exec,
-		NewQueryBuilder().Update(dbmodels.TABLE_SCENARIO_ITERATIONS).
-			Set("version", newVersion).
-			Where(squirrel.Eq{"id": scenarioIterationId}),
-	)
-	return err
+	sql, args, err := NewQueryBuilder().Update(dbmodels.TABLE_SCENARIO_ITERATIONS).
+		Set("version", input.Version).
+		Set("version_note", input.VersionNote).
+		Set("committed_at", squirrel.Expr("NOW()")).
+		Set("committed_by", input.CommittedBy).
+		Where(squirrel.Eq{"id": scenarioIterationId, "version": nil}).
+		ToSql()
+	if err != nil {
+		return errors.Wrap(err, "can't build sql query")
+	}
+
+	tag, err := exec.Exec(ctx, sql, args...)
+	if err != nil {
+		return errors.Wrap(err, "could not commit scenario iteration")
+	}
+	if tag.RowsAffected() == 0 {
+		return errors.Wrapf(models.ErrScenarioIterationNotDraft,
+			"scenario iteration %s is not a draft", scenarioIterationId)
+	}
+	return nil
 }
 
 func (repo *MarbleDbRepository) ArchiveScenarioIteration(ctx context.Context, exec Executor, scenarioIterationId string) error {

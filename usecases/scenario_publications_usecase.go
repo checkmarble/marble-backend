@@ -27,6 +27,7 @@ type ScenarioPublisher interface {
 		exec repositories.Transaction,
 		scenarioAndIteration models.ScenarioAndIteration,
 		publicationAction models.PublicationAction,
+		publishedBy *string,
 	) ([]models.ScenarioPublication, error)
 	SaveScenarioPreparationAction(ctx context.Context, exec repositories.Executor,
 		orgId uuid.UUID,
@@ -201,6 +202,7 @@ func (usecase *ScenarioPublicationUsecase) ExecuteScenarioPublicationAction(
 				tx,
 				scenarioAndIteration,
 				input.PublicationAction,
+				usecase.enforceSecurity.UserId(),
 			)
 		})
 }

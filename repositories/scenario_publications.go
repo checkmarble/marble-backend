@@ -22,8 +22,9 @@ type ScenarioPublicationRepositoryPostgresql struct{}
 
 func selectScenarioPublications() squirrel.SelectBuilder {
 	return NewQueryBuilder().
-		Select(dbmodels.SelectScenarioPublicationColumns...).
-		From(dbmodels.TABLE_SCENARIOS_PUBLICATIONS)
+		Select(columnsNames("sp", dbmodels.SelectScenarioPublicationColumns)...).
+		Column(selectUserRow("sp.published_by", "published_by")).
+		From(dbmodels.TABLE_SCENARIOS_PUBLICATIONS + " AS sp")
 }
 
 func (repo *ScenarioPublicationRepositoryPostgresql) GetScenarioPublicationById(ctx context.Context,
@@ -36,7 +37,7 @@ func (repo *ScenarioPublicationRepositoryPostgresql) GetScenarioPublicationById(
 	return SqlToModel(
 		ctx,
 		exec,
-		selectScenarioPublications().Where(squirrel.Eq{"id": scenarioPublicationID}),
+		selectScenarioPublications().Where(squirrel.Eq{"sp.id": scenarioPublicationID}),
 		dbmodels.AdaptScenarioPublication,
 	)
 }
@@ -49,14 +50,14 @@ func (repo *ScenarioPublicationRepositoryPostgresql) ListScenarioPublicationsOfO
 	}
 
 	query := selectScenarioPublications().
-		Where(squirrel.Eq{"org_id": organizationId}).
-		OrderBy("created_at ASC")
+		Where(squirrel.Eq{"sp.org_id": organizationId}).
+		OrderBy("sp.created_at ASC")
 
 	if filters.ScenarioId != nil {
-		query = query.Where(squirrel.Eq{"scenario_id": *filters.ScenarioId})
+		query = query.Where(squirrel.Eq{"sp.scenario_id": *filters.ScenarioId})
 	}
 	if filters.ScenarioIterationId != nil {
-		query = query.Where(squirrel.Eq{"scenario_iteration_id": *filters.ScenarioIterationId})
+		query = query.Where(squirrel.Eq{"sp.scenario_iteration_id": *filters.ScenarioIterationId})
 	}
 
 	return SqlToListOfModels(
@@ -84,6 +85,7 @@ func (repo *ScenarioPublicationRepositoryPostgresql) CreateScenarioPublication(c
 				"scenario_id",
 				"scenario_iteration_id",
 				"publication_action",
+				"published_by",
 			).
 			Values(
 				newScenarioPublicationId,
@@ -91,6 +93,7 @@ func (repo *ScenarioPublicationRepositoryPostgresql) CreateScenarioPublication(c
 				input.ScenarioId,
 				input.ScenarioIterationId,
 				input.PublicationAction.String(),
+				input.PublishedBy,
 			),
 	)
 	return err

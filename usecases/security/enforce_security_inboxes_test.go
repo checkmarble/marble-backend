@@ -7,6 +7,7 @@ import (
 	"github.com/checkmarble/marble-backend/usecases/security"
 	"github.com/checkmarble/marble-backend/utils"
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
 )
 
 func Test_ReadInbox(t *testing.T) {
@@ -74,6 +75,13 @@ func Test_ReadInbox(t *testing.T) {
 			if err != nil {
 				t.Errorf("Expected no error, got %v", err)
 			}
+		})
+		t.Run("User is member of the inbox, in another org", func(t *testing.T) {
+			err := sec.ReadInbox(models.Inbox{
+				OrganizationId: anotherOrgId,
+				InboxUsers:     []models.InboxUser{{UserId: actorParsedUUID}},
+			})
+			assert.ErrorIs(t, err, models.ForbiddenError)
 		})
 		t.Run("User is not member of the inbox", func(t *testing.T) {
 			err := sec.ReadInbox(models.Inbox{OrganizationId: orgId})
@@ -170,7 +178,7 @@ func Test_ReadInboxUser(t *testing.T) {
 		}
 
 		t.Run("Should be able to read an inbox user if the calling user is member of the inbox", func(t *testing.T) {
-			err := sec.ReadInboxUser(models.InboxUser{InboxId: inboxId1}, []models.InboxUser{
+			err := sec.ReadInboxUser(models.InboxUser{InboxId: inboxId1, OrganizationId: orgId}, []models.InboxUser{
 				{InboxId: inboxId1},
 			})
 			if err != nil {
@@ -178,7 +186,7 @@ func Test_ReadInboxUser(t *testing.T) {
 			}
 		})
 		t.Run("Should not be able to read an inbox user if the calling user is not a member of the inbox", func(t *testing.T) {
-			err := sec.ReadInboxUser(models.InboxUser{InboxId: inboxId1}, []models.InboxUser{
+			err := sec.ReadInboxUser(models.InboxUser{InboxId: inboxId1, OrganizationId: orgId}, []models.InboxUser{
 				{InboxId: inboxId2},
 			})
 			if err == nil {
@@ -347,4 +355,25 @@ func Test_CreateInboxUser(t *testing.T) {
 			}
 		})
 	})
+}
+
+// A user can be a member of inboxes in several organizations, but only has
+// access to those of the organization they are currently logged in to.
+func Test_InboxUser_member_of_inbox_in_another_org(t *testing.T) {
+	creds := models.Credentials{
+		RoleBindings:   models.NativeRoleBindings([]models.Role{models.BUILDER}),
+		OrganizationId: utils.TextToUUID("orgId"),
+	}
+	sec := security.EnforceSecurityInboxes{
+		EnforceSecurity: &security.EnforceSecurityImpl{Credentials: creds},
+		Credentials:     creds,
+	}
+	inboxUser := models.InboxUser{
+		InboxId:        uuid.New(),
+		OrganizationId: utils.TextToUUID("anotherOrgId"),
+		Role:           models.InboxUserRoleAdmin,
+	}
+
+	assert.ErrorIs(t, sec.ReadInboxUser(inboxUser, []models.InboxUser{inboxUser}), models.ForbiddenError)
+	assert.ErrorIs(t, sec.UpdateInboxUser(inboxUser, []models.InboxUser{inboxUser}), models.ForbiddenError)
 }

@@ -347,8 +347,15 @@ func handleCommitScenarioIterationVersion(uc usecases.Usecases) func(c *gin.Cont
 		ctx := c.Request.Context()
 		scenarioIterationID := c.Param("iteration_id")
 
+		// The body is optional: committing without a version note sends none.
+		var input dto.CommitScenarioIterationBody
+		if err := c.ShouldBindJSON(&input); err != nil && !errors.Is(err, io.EOF) {
+			presentError(ctx, c, errors.Wrap(models.BadParameterError, err.Error()))
+			return
+		}
+
 		usecase := usecasesWithCreds(ctx, uc).NewScenarioIterationUsecase()
-		iteration, err := usecase.CommitScenarioIterationVersion(ctx, scenarioIterationID)
+		iteration, err := usecase.CommitScenarioIterationVersion(ctx, scenarioIterationID, input.VersionNote)
 		if handleExpectedIterationError(c, err) || presentError(ctx, c, err) {
 			return
 		}

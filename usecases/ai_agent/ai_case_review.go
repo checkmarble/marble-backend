@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"slices"
 	"strings"
 	"text/template"
 
 	"github.com/checkmarble/llmberjack"
 	"github.com/checkmarble/marble-backend/dto/agent_dto"
+	"github.com/checkmarble/marble-backend/infra"
 	"github.com/checkmarble/marble-backend/models"
 	"github.com/checkmarble/marble-backend/models/ast"
 	"github.com/checkmarble/marble-backend/pure_utils"
@@ -1345,6 +1347,39 @@ func (uc *AiAgentUsecase) HasAiCaseReviewEnabled(ctx context.Context, orgId uuid
 		return false, err
 	}
 	return featureAccess.CaseAiAssist.IsAllowed(), nil
+}
+
+// CheckSarGenerationConfigured refuses (a SarError of kind ForbiddenError, code
+// SarCodeAiNotConfigured) when the AI configuration cannot run a SAR generation: no
+// usable provider, no model resolved for one of the two tiers, or a generation prompt
+// missing. It reads the server configuration only.
+func (uc *AiAgentUsecase) CheckSarGenerationConfigured() error {
+	switch uc.config.MainAgentProviderType {
+	case infra.AIAgentProviderTypeOpenAI, infra.AIAgentProviderTypeAIStudio:
+	default:
+		return sarNotConfigured("AI is not configured on this server: no model provider")
+	}
+	if uc.aiAgentModelConfig == nil ||
+		uc.aiAgentModelConfig.GetModel(models.AiFeatureSarGeneration, models.AiModelTierLight) == "" ||
+		uc.aiAgentModelConfig.GetModel(models.AiFeatureSarGeneration, models.AiModelTierHeavy) == "" {
+		return sarNotConfigured("AI is not configured on this server: no model for declaration generation")
+	}
+	for _, name := range models.AiAgentOptionalFiles {
+		if !strings.HasPrefix(name, "sar_generation/") {
+			continue
+		}
+		if uc.promptsFS == nil {
+			return errors.Wrap(sarNotConfigured("declaration generation prompts missing"), "no prompt files")
+		}
+		if _, err := fs.Stat(uc.promptsFS, name); err != nil {
+			return errors.Wrapf(sarNotConfigured("declaration generation prompts missing"), "prompt file %s missing", name)
+		}
+	}
+	return nil
+}
+
+func sarNotConfigured(message string) error {
+	return models.NewSarError(models.ForbiddenError, models.SarCodeAiNotConfigured, message)
 }
 
 var templateFuncMap = template.FuncMap{

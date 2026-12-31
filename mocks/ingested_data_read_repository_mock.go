@@ -136,3 +136,10 @@ func (m *IngestedDataReader) QueryIngestedObjectsByIds(ctx context.Context,
 	args := m.Called(ctx, exec, table, objectIds, metadataFields)
 	return args.Get(0).([]models.DataModelObject), args.Error(1)
 }
+
+func (m *IngestedDataReader) FindMatchingFieldValues(ctx context.Context,
+	exec repositories.Executor, table models.Table, probe models.IngestedFieldValuesProbe,
+) (models.IngestedFieldValuesMatch, error) {
+	args := m.Called(ctx, exec, table, probe)
+	return args.Get(0).(models.IngestedFieldValuesMatch), args.Error(1)
+}

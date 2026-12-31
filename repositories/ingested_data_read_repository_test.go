@@ -764,3 +764,121 @@ func TestQueryIngestedObjectsByUniqueFieldValues(t *testing.T) {
 		assert.Empty(t, exec.queries)
 	})
 }
+
+func TestFindMatchingFieldValues(t *testing.T) {
+	table := models.Table{
+		Name: "transactions",
+		Fields: map[string]models.Field{
+			"object_id":  {Name: "object_id", DataType: models.String},
+			"account_id": {Name: "account_id", DataType: models.String},
+			"ref_num":    {Name: "ref_num", DataType: models.Float},
+			"seq":        {Name: "seq", DataType: models.Int},
+		},
+	}
+
+	t.Run("probes string values with lateral limit 1 and no exclusion", func(t *testing.T) {
+		exec := newGraphQueryExecutor(t)
+		exec.pool.ExpectQuery(".*").
+			WithArgs([]string{"acc_1", "acc_2"}).
+			WillReturnRows(pgxmock.NewRows([]string{"val"}).AddRow("acc_1"))
+
+		got, err := (&IngestedDataReadRepositoryImpl{}).FindMatchingFieldValues(
+			context.Background(), exec, table, models.IngestedFieldValuesProbe{
+				TableName:    "transactions",
+				FieldName:    "account_id",
+				StringValues: []string{"acc_1", "acc_2"},
+			})
+		require.NoError(t, err)
+		require.NoError(t, exec.pool.ExpectationsWereMet())
+
+		require.Len(t, exec.queries, 1)
+		expected := `
+		SELECT v.val
+		FROM unnest($1::text[]) AS v(val)
+		CROSS JOIN LATERAL (
+			SELECT 1
+			FROM "org-test"."transactions" AS t
+			WHERE t."account_id" = v.val AND t.valid_until = 'Infinity'
+			LIMIT 1
+		) AS probe
+		`
+		assert.Equal(t, stripQuery(expected), stripQuery(exec.queries[0]))
+		assert.Equal(t, map[string]bool{"acc_1": true}, got.StringValues)
+	})
+
+	t.Run("excludes declared object_ids when provided", func(t *testing.T) {
+		exec := newGraphQueryExecutor(t)
+		exec.pool.ExpectQuery(".*").
+			WithArgs([]string{"acc_1", "acc_2"}, []string{"tx_1"}).
+			WillReturnRows(pgxmock.NewRows([]string{"val"}).AddRow("acc_2"))
+
+		got, err := (&IngestedDataReadRepositoryImpl{}).FindMatchingFieldValues(
+			context.Background(), exec, table, models.IngestedFieldValuesProbe{
+				TableName:        "transactions",
+				FieldName:        "account_id",
+				StringValues:     []string{"acc_1", "acc_2"},
+				ExcludeObjectIds: []string{"tx_1"},
+			})
+		require.NoError(t, err)
+		require.NoError(t, exec.pool.ExpectationsWereMet())
+
+		require.Len(t, exec.queries, 1)
+		expected := `
+		SELECT v.val
+		FROM unnest($1::text[]) AS v(val)
+		CROSS JOIN LATERAL (
+			SELECT 1
+			FROM "org-test"."transactions" AS t
+			WHERE t."account_id" = v.val AND t.valid_until = 'Infinity' AND NOT (t.object_id = ANY($2::text[]))
+			LIMIT 1
+		) AS probe
+		`
+		assert.Equal(t, stripQuery(expected), stripQuery(exec.queries[0]))
+		assert.Equal(t, map[string]bool{"acc_2": true}, got.StringValues)
+	})
+
+	t.Run("probes float and int values with matching pg array types", func(t *testing.T) {
+		exec := newGraphQueryExecutor(t)
+		exec.pool.ExpectQuery(".*").
+			WithArgs([]float64{42.5}).
+			WillReturnRows(pgxmock.NewRows([]string{"val"}).AddRow(42.5))
+		exec.pool.ExpectQuery(".*").
+			WithArgs([]int64{7}).
+			WillReturnRows(pgxmock.NewRows([]string{"val"}).AddRow(int64(7)))
+
+		floatGot, err := (&IngestedDataReadRepositoryImpl{}).FindMatchingFieldValues(
+			context.Background(), exec, table, models.IngestedFieldValuesProbe{
+				TableName:   "transactions",
+				FieldName:   "ref_num",
+				FloatValues: []float64{42.5},
+			})
+		require.NoError(t, err)
+		assert.Equal(t, map[float64]bool{42.5: true}, floatGot.FloatValues)
+
+		intGot, err := (&IngestedDataReadRepositoryImpl{}).FindMatchingFieldValues(
+			context.Background(), exec, table, models.IngestedFieldValuesProbe{
+				TableName: "transactions",
+				FieldName: "seq",
+				IntValues: []int64{7},
+			})
+		require.NoError(t, err)
+		assert.Equal(t, map[int64]bool{7: true}, intGot.IntValues)
+
+		require.NoError(t, exec.pool.ExpectationsWereMet())
+		assert.Contains(t, exec.queries[0], "unnest($1::double precision[])")
+		assert.Contains(t, exec.queries[1], "unnest($1::bigint[])")
+	})
+
+	t.Run("empty probe makes no query", func(t *testing.T) {
+		exec := newGraphQueryExecutor(t)
+
+		got, err := (&IngestedDataReadRepositoryImpl{}).FindMatchingFieldValues(
+			context.Background(), exec, table, models.IngestedFieldValuesProbe{
+				TableName: "transactions",
+				FieldName: "account_id",
+			})
+		require.NoError(t, err)
+		assert.Empty(t, got.StringValues)
+		assert.Empty(t, exec.queries)
+	})
+}

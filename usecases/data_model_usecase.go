@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"maps"
-	"regexp"
 	"slices"
 
 	"github.com/checkmarble/marble-backend/models"
@@ -67,9 +66,8 @@ type usecase struct {
 }
 
 var (
-	uniqTypes      = []models.DataType{models.String, models.Int, models.Float}
-	enumTypes      = []models.DataType{models.String, models.Int, models.Float}
-	validNameRegex = regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`)
+	uniqTypes = []models.DataType{models.String, models.Int, models.Float}
+	enumTypes = []models.DataType{models.String, models.Int, models.Float}
 )
 
 func (usecase usecase) getDataModelWithExec(
@@ -297,7 +295,7 @@ func (usecase *usecase) CreateDataModelTable(
 	}
 
 	// Validate table name
-	if !validNameRegex.MatchString(input.Name) {
+	if !models.IsValidDataModelName(input.Name) {
 		return "", errors.Wrap(models.BadParameterError,
 			"table name must only contain lower case alphanumeric characters and underscores, and start by a letter")
 	}
@@ -1131,7 +1129,7 @@ func (usecase *usecase) createDataModelFieldWithExec(ctx context.Context,
 ) (string, error) {
 	fieldId := pure_utils.NewId().String()
 
-	if !validNameRegex.MatchString(field.Name) {
+	if !models.IsValidDataModelName(field.Name) {
 		return "", errors.Wrapf(models.BadParameterError,
 			"field name %q must only contain lower case alphanumeric characters and underscores, and start by a letter", field.Name)
 	}
@@ -1408,7 +1406,7 @@ func (usecase *usecase) createDataModelLinkWithExec(ctx context.Context, exec re
 	allTables := dataModel.AllTablesAsMap()
 	allFields := dataModel.AllFieldsAsMap()
 
-	if !validNameRegex.MatchString(link.Name) {
+	if !models.IsValidDataModelName(link.Name) {
 		return "", nil, errors.Wrap(models.BadParameterError,
 			"link name must only contain lower case alphanumeric characters and underscores, and start by a letter")
 	}

@@ -918,10 +918,19 @@ func (uc *OrgImportUsecase) createScenarios(ctx context.Context, tx repositories
 	orgId uuid.UUID, ids map[string]string, scenarios []dto.ImportScenario,
 ) error {
 	for _, scenario := range scenarios {
+		exists, err := uc.dataModelRepository.DataModelTableExistsByName(ctx, tx, orgId, scenario.Scenario.TriggerObjectType)
+		if err != nil {
+			return err
+		}
+		if !exists {
+			return errors.Wrapf(models.BadParameterError,
+				"trigger object type %q does not exist in the data model", scenario.Scenario.TriggerObjectType)
+		}
+
 		scenarioId := pure_utils.NewId()
 		ids[scenario.Scenario.Id] = scenarioId.String()
 
-		err := uc.scenarioRepository.CreateScenario(ctx, tx, orgId, models.CreateScenarioInput{
+		err = uc.scenarioRepository.CreateScenario(ctx, tx, orgId, models.CreateScenarioInput{
 			OrganizationId:    orgId,
 			Name:              scenario.Scenario.Name,
 			Description:       scenario.Scenario.Description,
@@ -1071,7 +1080,8 @@ func (uc *OrgImportUsecase) createScenarios(ctx context.Context, tx repositories
 			}
 		}
 
-		if err = uc.iterationRepository.UpdateScenarioIterationVersion(ctx, tx, iteration.Id, 1); err != nil {
+		if err = uc.iterationRepository.CommitScenarioIterationVersion(ctx, tx, iteration.Id,
+			models.CommitScenarioIterationInput{Version: 1, CommittedBy: uc.security.UserId()}); err != nil {
 			return err
 		}
 		indexes, pending, err := uc.indexEditor.GetIndexesToCreate(ctx, orgId, iteration.Id)

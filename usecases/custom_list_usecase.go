@@ -81,18 +81,18 @@ func (usecase *CustomListUseCase) UpdateCustomList(ctx context.Context,
 	list, err := executor_factory.TransactionReturnValue(ctx, usecase.transactionFactory, func(
 		tx repositories.Transaction,
 	) (models.CustomList, error) {
-		if updateCustomList.Name != nil || updateCustomList.Description != nil {
-			customList, err := usecase.CustomListRepository.GetCustomListById(ctx, tx, updateCustomList.Id, false)
-			if err != nil {
-				return models.CustomList{}, err
-			}
-			if err := usecase.enforceSecurity.ModifyCustomList(customList); err != nil {
-				return models.CustomList{}, err
-			}
-			err = usecase.CustomListRepository.UpdateCustomList(ctx, tx, updateCustomList)
-			if err != nil {
-				return models.CustomList{}, err
-			}
+		customList, err := usecase.CustomListRepository.GetCustomListById(ctx, tx, updateCustomList.Id, false)
+		if err != nil {
+			return models.CustomList{}, err
+		}
+		if err := usecase.enforceSecurity.ModifyCustomList(customList); err != nil {
+			return models.CustomList{}, err
+		}
+		if updateCustomList.Name == nil && updateCustomList.Description == nil {
+			return customList, nil
+		}
+		if err := usecase.CustomListRepository.UpdateCustomList(ctx, tx, updateCustomList); err != nil {
+			return models.CustomList{}, err
 		}
 		return usecase.CustomListRepository.GetCustomListById(ctx, tx, updateCustomList.Id, false)
 	})

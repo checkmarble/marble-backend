@@ -304,7 +304,9 @@ func (suite *ScenarioPublicationUsecaseTestSuite) Test_ExecuteScenarioPublicatio
 	suite.scenarioFetcher.On("FetchScenarioAndIteration", suite.ctx, suite.transaction, suite.iterationId).
 		Return(suite.scenarioAndIteration, nil)
 	suite.enforceSecurity.On("PublishScenario", suite.scenario).Return(nil)
-	suite.scenarioPublisher.On("PublishOrUnpublishIteration", suite.ctx, suite.transaction, mock.Anything, models.Publish).
+	suite.enforceSecurity.On("UserId").Return(utils.Ptr("user_id"))
+	suite.scenarioPublisher.On("PublishOrUnpublishIteration", suite.ctx, suite.transaction, mock.Anything, models.Publish,
+		utils.Ptr("user_id")).
 		Return([]models.ScenarioPublication{suite.scenarioPublication}, nil)
 	suite.organizationRepository.On("GetOrganizationById", suite.ctx, suite.transaction, suite.organizationId).Return(models.Organization{
 		OpenSanctionsConfig: models.OrganizationOpenSanctionsConfig{Providers: map[models.ScreeningFeature]models.ScreeningProvider{}},

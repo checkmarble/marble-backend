@@ -35,6 +35,9 @@ var (
 	// server error without Sentry capture (the condition is known and
 	// outside our control).
 	LLMRateLimitedError = errors.New("llm provider rate limited")
+
+	// OfflineLicenseSigningUnavailableError is rendered with the http status code 501
+	OfflineLicenseSigningUnavailableError = errors.New("offline license signing is unavailable")
 )
 
 // Authentication related errors

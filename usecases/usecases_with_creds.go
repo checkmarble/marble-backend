@@ -14,6 +14,9 @@ import (
 	"github.com/checkmarble/marble-backend/usecases/feature_access"
 	"github.com/checkmarble/marble-backend/usecases/inboxes"
 	"github.com/checkmarble/marble-backend/usecases/indexes"
+	"github.com/checkmarble/marble-backend/usecases/sargen"
+	"github.com/checkmarble/marble-backend/usecases/sargen/engine"
+	"github.com/checkmarble/marble-backend/usecases/sargen/formats"
 	"github.com/checkmarble/marble-backend/usecases/scoring"
 	"github.com/checkmarble/marble-backend/usecases/scoring/scoring_jobs"
 	"github.com/checkmarble/marble-backend/usecases/security"
@@ -281,6 +284,7 @@ func (usecases *UsecasesWithCreds) NewScenarioUsecase() ScenarioUsecase {
 		enforceSecurity:           usecases.NewEnforceScenarioSecurity(),
 		repository:                usecases.Repositories.MarbleDbRepository,
 		orgRepository:             usecases.Repositories.MarbleDbRepository,
+		dataModelRepository:       usecases.Repositories.MarbleDbRepository,
 		workflowRepository:        usecases.Repositories.MarbleDbRepository,
 		iterationRepository:       usecases.Repositories.MarbleDbRepository,
 		screeningConfigRepository: usecases.Repositories.MarbleDbRepository,
@@ -572,6 +576,63 @@ func (usecases *UsecasesWithCreds) NewSuspiciousActivityReportUsecase() *Suspici
 	}
 }
 
+func (usecases *UsecasesWithCreds) NewSarGenerationUsecase() *sargen.Usecase {
+	repo := usecases.Repositories.MarbleDbRepository
+	return sargen.NewUsecase(sargen.Deps{
+		ExecutorFactory:     usecases.NewExecutorFactory(),
+		TransactionFactory:  usecases.NewTransactionFactory(),
+		EnforceCaseSecurity: usecases.NewEnforceCaseSecurity(),
+		Repository:          repo,
+		CaseEvents:          repo,
+		CaseReader:          repo,
+		InboxReader:         utils.Ptr(usecases.NewInboxReader()),
+		BlobRepository:      usecases.Repositories.BlobRepository,
+		BucketUrl:           usecases.caseManagerBucketUrl,
+		SelectionRepo:       repo,
+		DecisionReader:      repo,
+		CaseEntityLister:    repo,
+		CaseEntityObjects:   usecases.NewCaseEntityReader(),
+		IngestedReader:      usecases.NewIngestedDataReaderUsecase(),
+		DataModelReader:     utils.Ptr(usecases.NewDataModelUseCase()),
+		Generation:          repo,
+		Enqueuer:            usecases.Repositories.TaskQueueRepository,
+		AiAccess:            sargen.AiAccessFromCaseReview(utils.Ptr(usecases.NewAiAgentUsecase())),
+		JobTimeout:          utils.GetEnvDuration("SAR_GENERATION_TIMEOUT", engine.DefaultTimeout),
+	})
+}
+
+// NewSarGenerationWorker builds the River worker of SAR generation jobs. The
+// orchestrator reads with the declaration's organization, not the credentials.
+// timeout is SAR_GENERATION_TIMEOUT and parallelism SAR_GENERATION_PARALLELISM
+// (<= 0 -> engine defaults), traceBucketUrl SAR_GENERATION_TRACE_BUCKET_URL
+// (empty: no trace is stored), all parsed by the worker config.
+func (usecases *UsecasesWithCreds) NewSarGenerationWorker(timeout time.Duration, parallelism int,
+	traceBucketUrl string,
+) *engine.Worker {
+	repo := usecases.Repositories.MarbleDbRepository
+	var traces engine.TraceStore
+	if traceBucketUrl != "" {
+		traces = engine.BlobTraceStore{Blobs: usecases.Repositories.BlobRepository, BucketUrl: traceBucketUrl}
+	}
+	aiAgent := usecases.NewAiAgentUsecase()
+	prompts := engine.FSPrompts{FS: usecases.aiPromptsFS}
+	o := engine.NewOrchestrator(engine.Deps{
+		ExecutorFactory:    usecases.NewExecutorFactory(),
+		TransactionFactory: usecases.NewTransactionFactory(),
+		Declarations:       repo,
+		Selection:          repo,
+		Generation:         repo,
+		DataModels:         utils.Ptr(usecases.NewDataModelUseCase()),
+		CaseContext:        repo,
+		Runner:             engine.NewAgentRunner(engine.NewLlmberjackLLM(&aiAgent, usecases.aiAgentModelConfig), prompts, engine.AgentLimits{}),
+		Prompts:            prompts,
+		Traces:             traces,
+		FormatGetter:       formats.Get,
+		Parallelism:        parallelism,
+	})
+	return engine.NewWorker(o, repo, usecases.NewExecutorFactory(), timeout)
+}
+
 func (usecases *UsecasesWithCreds) NewInboxUsecase() InboxUsecase {
 	sec := security.EnforceSecurityInboxes{
 		EnforceSecurity: usecases.NewEnforceSecurity(),
@@ -633,10 +694,11 @@ func (usecases *UsecasesWithCreds) NewAnalyticsUseCase() AnalyticsUseCase {
 
 func (usecases *UsecasesWithCreds) NewLicenseUsecase() ProtectedLicenseUseCase {
 	return ProtectedLicenseUseCase{
-		enforceSecurity:    security.NewEnforceSecurity(usecases.Credentials),
-		transactionFactory: usecases.NewTransactionFactory(),
-		executorFactory:    usecases.NewExecutorFactory(),
-		licenseRepository:  usecases.Repositories.MarbleDbRepository,
+		enforceSecurity:      security.NewEnforceSecurity(usecases.Credentials),
+		transactionFactory:   usecases.NewTransactionFactory(),
+		executorFactory:      usecases.NewExecutorFactory(),
+		licenseRepository:    usecases.Repositories.MarbleDbRepository,
+		offlineLicenseSigner: usecases.offlineLicenseSigner,
 	}
 }
 

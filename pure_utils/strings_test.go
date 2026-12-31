@@ -9,6 +9,29 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
+// The expected values are the output of the Elasticsearch filters.
+func TestNormalizeKeyword(t *testing.T) {
+	examples := map[string]string{
+		"UN-SC-1267": "un-sc-1267",
+		"TJ - NBT":   "tj - nbt",
+		"Élargie":    "elargie",
+		"Großbank":   "grossbank",
+		"Øresund":    "oresund",
+		"Łódź":       "lodz",
+		"“Liste”–A":  "\"liste\"-a",
+		"ＯＦＡＣ":       "ofac",
+		// Only characters with an ASCII equivalent are folded
+		"Йод":     "йод",
+		"e\u0301": "e\u0301",
+	}
+
+	for input, expected := range examples {
+		t.Run(input, func(t *testing.T) {
+			assert.Equal(t, expected, NormalizeKeyword(input))
+		})
+	}
+}
+
 func TestBagOfWordsSimilarity(t *testing.T) {
 	examples := []struct {
 		s1       string

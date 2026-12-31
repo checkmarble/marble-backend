@@ -3,6 +3,8 @@ package usecases
 import (
 	"context"
 	"fmt"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/adhocore/gronx"
 	"github.com/cockroachdb/errors"
@@ -51,11 +53,11 @@ type IterationUsecaseRepository interface {
 		exec repositories.Executor,
 		scenarioIteration models.UpdateScenarioIterationInput,
 	) (models.ScenarioIteration, error)
-	UpdateScenarioIterationVersion(
+	CommitScenarioIterationVersion(
 		ctx context.Context,
 		exec repositories.Executor,
 		scenarioIterationId string,
-		newVersion int,
+		input models.CommitScenarioIterationInput,
 	) error
 	DeleteScenarioIteration(
 		ctx context.Context,
@@ -433,7 +435,13 @@ func (usecase *ScenarioIterationUsecase) ValidateScenarioIteration(ctx context.C
 func (usecase *ScenarioIterationUsecase) CommitScenarioIterationVersion(
 	ctx context.Context,
 	iterationId string,
+	versionNote *string,
 ) (iteration models.ScenarioIteration, err error) {
+	versionNote, err = normalizeVersionNote(versionNote)
+	if err != nil {
+		return iteration, err
+	}
+
 	return executor_factory.TransactionReturnValue(
 		ctx,
 		usecase.transactionFactory,
@@ -471,12 +479,33 @@ func (usecase *ScenarioIterationUsecase) CommitScenarioIterationVersion(
 			if err != nil {
 				return iteration, err
 			}
-			if err = usecase.repository.UpdateScenarioIterationVersion(ctx, tx, iterationId, version); err != nil {
+			if err = usecase.repository.CommitScenarioIterationVersion(ctx, tx, iterationId,
+				models.CommitScenarioIterationInput{
+					Version:     version,
+					VersionNote: versionNote,
+					CommittedBy: usecase.enforceSecurity.UserId(),
+				}); err != nil {
 				return iteration, err
 			}
 			return usecase.repository.GetScenarioIteration(ctx, tx, iterationId)
 		},
 	)
+}
+
+// normalizeVersionNote trims the note, drops it when blank and rejects it when it is too long.
+func normalizeVersionNote(versionNote *string) (*string, error) {
+	if versionNote == nil {
+		return nil, nil
+	}
+	note := strings.TrimSpace(*versionNote)
+	if note == "" {
+		return nil, nil
+	}
+	if utf8.RuneCountInString(note) > models.ScenarioIterationVersionNoteMaxLength {
+		return nil, errors.Wrapf(models.BadParameterError,
+			"version note must be at most %d characters", models.ScenarioIterationVersionNoteMaxLength)
+	}
+	return &note, nil
 }
 
 // enqueueRuleDescriptionJobs enqueues one background AI-description job per

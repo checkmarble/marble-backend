@@ -1,6 +1,7 @@
 package models
 
 import (
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -35,6 +36,20 @@ func (u User) FullName() string {
 		return ""
 	}
 	return u.FirstName + " " + u.LastName
+}
+
+// DisplayName is the user's full name, or their email if they have no name.
+func (u User) DisplayName() string {
+	if name := strings.TrimSpace(u.FullName()); name != "" {
+		return name
+	}
+	return u.Email
+}
+
+// UserRef identifies the user who performed an action, with the name to show for them.
+type UserRef struct {
+	UserId UserId
+	Name   string
 }
 
 type CreateUser struct {

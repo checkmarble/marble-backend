@@ -62,6 +62,13 @@ type TaskQueueRepository interface {
 		caseId uuid.UUID,
 		aiCaseReviewId uuid.UUID,
 	) error
+	EnqueueSarGenerationTask(
+		ctx context.Context,
+		tx Transaction,
+		organizationId uuid.UUID,
+		jobId, declarationId uuid.UUID,
+		maxAttempts int,
+	) error
 	EnqueueRuleDescriptionTask(
 		ctx context.Context,
 		tx Transaction,
@@ -424,6 +431,53 @@ func (r riverRepository) EnqueueCaseReviewTask(
 
 	logger := utils.LoggerFromContext(ctx)
 	logger.DebugContext(ctx, "Enqueued case review task", "job_id", res.Job.ID)
+	return nil
+}
+
+// EnqueueSarGenerationTask enqueues the River job running a persisted SAR
+// generation job. maxAttempts is fixed at insert time (River's default backoff
+// between attempts); the worker snoozes on LLM rate limit, and task-level
+// resumption is handled by the persisted tasks.
+//
+// The River job is unique per generation job while it waits or runs: a resume
+// whose River job is still queued (workers down, busy queue) reuses it instead
+// of adding a second one, so a generation job never has two runs at once.
+func (r riverRepository) EnqueueSarGenerationTask(
+	ctx context.Context,
+	tx Transaction,
+	organizationId uuid.UUID,
+	jobId, declarationId uuid.UUID,
+	maxAttempts int,
+) error {
+	res, err := r.client.InsertTx(
+		ctx,
+		tx.RawTx(),
+		models.SarGenerationArgs{
+			JobId:         jobId,
+			DeclarationId: declarationId,
+		},
+		&river.InsertOpts{
+			Queue:       organizationId.String(),
+			MaxAttempts: maxAttempts,
+			UniqueOpts: river.UniqueOpts{
+				ByArgs: true,
+				ByState: []rivertype.JobState{
+					rivertype.JobStateAvailable,
+					rivertype.JobStatePending,
+					rivertype.JobStateRetryable,
+					rivertype.JobStateRunning,
+					rivertype.JobStateScheduled,
+				},
+			},
+		},
+	)
+	if err != nil {
+		return err
+	}
+
+	logger := utils.LoggerFromContext(ctx)
+	logger.DebugContext(ctx, "Enqueued sar generation task", "job_id", res.Job.ID,
+		"duplicate", res.UniqueSkippedAsDuplicate)
 	return nil
 }
 

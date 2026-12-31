@@ -271,10 +271,13 @@ func (w AnalyticsExportWorker) exportDecisions(
 		logExportResult(ctx, "decisions", start, nRows, startWatermark, err)
 	}()
 
+	target, err := w.analyticsFactory.BuildTarget("decisions", req.OrgId, req.TriggerObject)
+	if err != nil {
+		return 0, err
+	}
+
 	var id uuid.UUID
-	id, startWatermark, err = repositories.AnalyticsGetLatestRow(ctx, exec,
-		req.OrgId, req.TriggerObject,
-		w.analyticsFactory.BuildTarget("decisions", req.OrgId, req.TriggerObject))
+	id, startWatermark, err = repositories.AnalyticsGetLatestRow(ctx, exec, req.OrgId, req.TriggerObject, target)
 	if err != nil {
 		return 0, errors.Wrap(err, "failed to get latest exported row")
 	}
@@ -300,15 +303,15 @@ func (w AnalyticsExportWorker) exportDecisionRules(
 		logExportResult(ctx, "decision rules", start, nRows, startWatermark, err)
 	}()
 
+	target, err := w.analyticsFactory.BuildTarget("decision_rules", req.OrgId, req.TriggerObject)
+	if err != nil {
+		return 0, err
+	}
+
 	var id uuid.UUID
 	// To export decision rules, we use the decision_id instead of the id field to paginate, because we export batches of decision rules based on a
 	// prefilter of decision rows.
-	id, startWatermark, err = repositories.AnalyticsGetLatestRow(
-		ctx,
-		exec,
-		req.OrgId, req.TriggerObject,
-		w.analyticsFactory.BuildTarget("decision_rules", req.OrgId, req.TriggerObject),
-		"decision_id")
+	id, startWatermark, err = repositories.AnalyticsGetLatestRow(ctx, exec, req.OrgId, req.TriggerObject, target, "decision_id")
 	if err != nil {
 		return 0, errors.Wrap(err, "failed to get latest exported row")
 	}
@@ -335,10 +338,13 @@ func (w AnalyticsExportWorker) exportScreenings(
 		logExportResult(ctx, "screenings", start, nRows, startWatermark, err)
 	}()
 
+	target, err := w.analyticsFactory.BuildTarget("screenings", req.OrgId, req.TriggerObject)
+	if err != nil {
+		return 0, err
+	}
+
 	var id uuid.UUID
-	id, startWatermark, err = repositories.AnalyticsGetLatestRow(ctx, exec,
-		req.OrgId, req.TriggerObject,
-		w.analyticsFactory.BuildTarget("screenings", req.OrgId, req.TriggerObject))
+	id, startWatermark, err = repositories.AnalyticsGetLatestRow(ctx, exec, req.OrgId, req.TriggerObject, target)
 	if err != nil {
 		return 0, errors.Wrap(err, "failed to get latest exported row")
 	}
@@ -364,10 +370,13 @@ func (w AnalyticsExportWorker) exportCaseEvents(
 		logExportResult(ctx, "rule_hit_outcomes", start, nRows, startWatermark, err)
 	}()
 
+	target, err := w.analyticsFactory.BuildTarget("rule_hit_outcomes", req.OrgId, req.TriggerObject)
+	if err != nil {
+		return 0, err
+	}
+
 	var id uuid.UUID
-	id, startWatermark, err = repositories.AnalyticsGetLatestRow(ctx, exec,
-		req.OrgId, req.TriggerObject,
-		w.analyticsFactory.BuildTarget("rule_hit_outcomes", req.OrgId, req.TriggerObject))
+	id, startWatermark, err = repositories.AnalyticsGetLatestRow(ctx, exec, req.OrgId, req.TriggerObject, target)
 	if err != nil {
 		return 0, errors.Wrap(err, "failed to get latest exported row")
 	}

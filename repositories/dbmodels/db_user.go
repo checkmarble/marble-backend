@@ -44,3 +44,16 @@ func AdaptUser(db DBUserResult) (models.User, error) {
 	}
 	return user, nil
 }
+
+// AdaptUserRef builds a reference to the user who performed an action. Returns nil when no user
+// performed it.
+func AdaptUserRef(db *DBUserResult) (*models.UserRef, error) {
+	if db == nil {
+		return nil, nil
+	}
+	user, err := AdaptUser(*db)
+	if err != nil {
+		return nil, err
+	}
+	return &models.UserRef{UserId: user.UserId, Name: user.DisplayName()}, nil
+}

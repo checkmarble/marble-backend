@@ -49,6 +49,9 @@ type WorkerConfig struct {
 	sentryDsn                    string
 	cloudRunProbePort            string
 	caseReviewTimeout            time.Duration
+	sarGenerationTimeout         time.Duration
+	sarGenerationParallelism     int
+	sarGenerationTraceBucket     string
 	caseManagerBucket            string
 	telemetryExporter            string
 	otelSamplingRates            string

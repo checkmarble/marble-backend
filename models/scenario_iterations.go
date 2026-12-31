@@ -26,6 +26,25 @@ type ScenarioIteration struct {
 	ScoreDeclineThreshold         *int
 	Schedule                      string
 	Archived                      bool
+	ScenarioIterationCommit
+}
+
+// ScenarioIterationCommit describes how an iteration was committed into a version. All its fields
+// are nil for drafts, and for versions committed before they were recorded.
+type ScenarioIterationCommit struct {
+	VersionNote *string
+	CommittedAt *time.Time
+	// Nil when the version was not committed by a user, e.g. with an API key.
+	CommittedBy *UserRef
+}
+
+// Maximum length of a version note, in characters.
+const ScenarioIterationVersionNoteMaxLength = 5000
+
+type CommitScenarioIterationInput struct {
+	Version     int
+	VersionNote *string
+	CommittedBy *string
 }
 
 // A shallow clone is enough since callers replace fields rather than mutating through the pointers they hold.
@@ -44,6 +63,8 @@ func (si ScenarioIteration) ToMetadata() ScenarioIterationMetadata {
 		CreatedAt:      si.CreatedAt,
 		UpdatedAt:      si.UpdatedAt,
 		Archived:       si.Archived,
+
+		ScenarioIterationCommit: si.ScenarioIterationCommit,
 	}
 }
 
@@ -55,6 +76,7 @@ type ScenarioIterationMetadata struct {
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
 	Archived       bool
+	ScenarioIterationCommit
 }
 
 type GetScenarioIterationFilters struct {
