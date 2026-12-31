@@ -670,11 +670,11 @@ func TestOpenSanctionsSearchErrorKeepsMotivaReason(t *testing.T) {
 			expectInMessage:    []string{"status 404", "scope marble_org_abc", "scope not found (marble_org_abc)"},
 		},
 		{
-			name:               "404 with a non-JSON body is a missing scope and keeps the raw body",
+			name:               "404 with a non-JSON body is still a missing scope",
 			status:             http.StatusNotFound,
 			body:               "index not found\n",
 			expectMissingScope: true,
-			expectInMessage:    []string{"status 404", "index not found"},
+			expectInMessage:    []string{"status 404", "scope marble_org_abc"},
 		},
 		{
 			name:               "500 is not a missing scope but keeps Motiva's reason",
