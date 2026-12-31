@@ -123,6 +123,10 @@ type DBWebhookDelivery struct {
 	LastResponseStatus pgtype.Int4        `db:"last_response_status"`
 	CreatedAt          time.Time          `db:"created_at"`
 	UpdatedAt          time.Time          `db:"updated_at"`
+	OrganizationId     pgtype.UUID        `db:"organization_id"`
+	EventType          pgtype.Text        `db:"event_type"`
+	Url                pgtype.Text        `db:"url"`
+	LastAttemptAt      pgtype.Timestamptz `db:"last_attempt_at"`
 }
 
 const TABLE_WEBHOOK_DELIVERIES = "webhook_deliveries"
@@ -148,6 +152,18 @@ func AdaptWebhookDelivery(db DBWebhookDelivery) (models.WebhookDelivery, error) 
 	}
 	if db.LastResponseStatus.Valid {
 		delivery.LastResponseStatus = utils.Ptr(int(db.LastResponseStatus.Int32))
+	}
+	if db.OrganizationId.Valid {
+		delivery.OrganizationId = utils.Ptr(uuid.UUID(db.OrganizationId.Bytes))
+	}
+	if db.EventType.Valid {
+		delivery.EventType = &db.EventType.String
+	}
+	if db.Url.Valid {
+		delivery.Url = &db.Url.String
+	}
+	if db.LastAttemptAt.Valid {
+		delivery.LastAttemptAt = &db.LastAttemptAt.Time
 	}
 
 	return delivery, nil
