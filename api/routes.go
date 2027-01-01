@@ -32,6 +32,18 @@ func timeoutMiddleware(duration time.Duration) gin.HandlerFunc {
 	)
 }
 
+func requirePermission(permission models.Permission) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		creds, found := utils.CredentialsFromCtx(c.Request.Context())
+		if !found || !creds.HasPermission(permission) {
+			c.AbortWithStatus(http.StatusForbidden)
+			return
+		}
+
+		c.Next()
+	}
+}
+
 func addDefaultRoutes(r *gin.Engine, conf Configuration, uc usecases.Usecases) {
 	tom := timeoutMiddleware(conf.DefaultTimeout)
 
@@ -97,10 +109,12 @@ func addRoutes(r *gin.Engine, conf Configuration, uc usecases.Usecases, auth uti
 	// so that API keys can be sent as a Bearer token, which is what MCP clients do.
 	// Authentication must stay on the parent group: the feature flag middleware needs the org from the credentials.
 	// The path is on the route, not the group: a group path would make the route "/mcp/" and redirect "/mcp".
+	// It is the only place accepting personal access tokens.
 	mcpGroup := r.Group("",
-		auth.AuthedBy(utils.PublicApiKey, utils.ApiKeyAsBearerToken),
+		auth.AuthedBy(utils.PublicApiKey, utils.ApiKeyAsBearerToken, utils.PersonalAccessToken),
 		allowedNetworksGuard.Guard(usecases.AllowedNetworksOther))
 	infra.RouteWithFeatureFlag(mcpGroup, infra.MCP_FEATURE_FLAG, func(sub gin.IRoutes) {
+		sub = sub.Use(requirePermission(models.MCP_ACCESS))
 		mcpHandler := gin.WrapH(mcp.NewHandler(uc))
 		sub.POST("/mcp", timeoutMiddleware(conf.AnalyticsTimeout), mcpHandler)
 		sub.GET("/mcp", mcpHandler)
@@ -310,6 +324,12 @@ func addRoutes(r *gin.Engine, conf Configuration, uc usecases.Usecases, auth uti
 	router.GET("/apikeys", tom, handleListApiKeys(uc))
 	router.POST("/apikeys", tom, handlePostApiKey(uc))
 	router.DELETE("/apikeys/:api_key_id", tom, handleRevokeApiKey(uc))
+	infra.RouteWithFeatureFlag(router, infra.MCP_FEATURE_FLAG, func(sub gin.IRoutes) {
+		sub.GET("/personal-access-tokens", tom, handleListPersonalAccessTokens(uc))
+		sub.POST("/personal-access-tokens", tom, handlePostPersonalAccessToken(uc))
+		sub.PATCH("/personal-access-tokens/:api_key_id", tom, handlePatchPersonalAccessToken(uc))
+		sub.DELETE("/personal-access-tokens/:api_key_id", tom, handleRevokePersonalAccessToken(uc))
+	})
 
 	router.GET("/custom-lists", tom, handleGetAllCustomLists(uc))
 	router.POST("/custom-lists", tom, handlePostCustomList(uc))

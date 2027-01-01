@@ -68,6 +68,7 @@ const (
 	TENANTS_UPDATE                    Permission = "TENANTS_UPDATE"
 	FEATURE_FLAGS_READ                Permission = "FEATURE_FLAGS_READ"
 	FEATURE_FLAGS_WRITE               Permission = "FEATURE_FLAGS_WRITE"
+	MCP_ACCESS                        Permission = "MCP_ACCESS"
 )
 
 // ValidPermissions are the permissions that can be granted through custom
@@ -124,6 +125,7 @@ var ValidPermissions = []Permission{
 	SCORING_OVERRIDE_SCORE,
 	SCREENING_SAVE_SEARCHES,
 	MANAGE_ROLES,
+	MCP_ACCESS,
 }
 
 // PLATFORM_PERMISSIONS act beyond a single organization. They are only held
@@ -141,6 +143,11 @@ var PLATFORM_PERMISSIONS = []Permission{
 	TENANTS_LIST,
 	TENANTS_UPDATE,
 }
+
+// PERSONAL_ACCESS_TOKEN_PERMISSIONS caps what personal access tokens can do,
+// whatever they store: the permissions checked by the MCP tools. Widen it when
+// a tool needs another one.
+var PERSONAL_ACCESS_TOKEN_PERMISSIONS = []Permission{MCP_ACCESS, SCENARIO_READ}
 
 func (p Permission) IsPlatform() bool {
 	return slices.Contains(PLATFORM_PERMISSIONS, p)

@@ -268,6 +268,114 @@ func (suite *ApiKeyUsecaseTestSuite) Test_CreateApiKey_rejects_conditions_withou
 	suite.AssertExpectations()
 }
 
+func (suite *ApiKeyUsecaseTestSuite) Test_CreatePersonalAccessToken_nominal() {
+	ctx := context.Background()
+	userId := models.UserId("user")
+	permissions := []models.Permission{models.MCP_ACCESS, models.SCENARIO_READ}
+	suite.transactionFactory.On("Transaction", ctx, mock.Anything).Return(nil)
+	suite.enforceSecurity.On("CreatePersonalAccessToken", suite.organizationId, permissions).Return(userId, nil)
+	suite.apiKeyRepository.
+		On("CreateApiKey", suite.tx, mock.MatchedBy(func(apiKey models.ApiKey) bool {
+			return apiKey.UserId != nil && *apiKey.UserId == userId &&
+				apiKey.OrganizationId == suite.organizationId &&
+				len(apiKey.RoleBindings) == 0 && suite.Equal(permissions, apiKey.Permissions)
+		})).
+		Return(nil)
+
+	created, err := suite.makeUsecase().CreatePersonalAccessToken(ctx, suite.organizationId, "my token", permissions)
+
+	suite.NoError(err)
+	suite.Equal(64, len(created.Key))
+	hash := sha256.Sum256([]byte(created.Key))
+	suite.Equal(created.Hash, hash[:])
+	suite.AssertExpectations()
+}
+
+func (suite *ApiKeyUsecaseTestSuite) Test_CreatePersonalAccessToken_security_error() {
+	permissions := []models.Permission{models.SCENARIO_READ}
+	suite.enforceSecurity.On("CreatePersonalAccessToken", suite.organizationId, permissions).
+		Return(models.UserId(""), suite.securityError)
+
+	_, err := suite.makeUsecase().CreatePersonalAccessToken(context.Background(), suite.organizationId, "my token", permissions)
+
+	suite.ErrorIs(err, suite.securityError)
+	suite.apiKeyRepository.AssertNotCalled(suite.T(), "CreateApiKey", mock.Anything, mock.Anything)
+	suite.AssertExpectations()
+}
+
+func (suite *ApiKeyUsecaseTestSuite) Test_CreatePersonalAccessToken_rejects_invalid_permissions() {
+	for name, permissions := range map[string][]models.Permission{
+		"none":             nil,
+		"unknown":          {"NOT_A_PERMISSION"},
+		"platform":         {models.ANY_ORGANIZATION_ID_IN_CONTEXT},
+		"duplicate":        {models.SCENARIO_READ, models.SCENARIO_READ},
+		"one is not valid": {models.SCENARIO_READ, models.LICENSE_CREATE},
+	} {
+		suite.Run(name, func() {
+			_, err := suite.makeUsecase().CreatePersonalAccessToken(context.Background(), suite.organizationId, "my token", permissions)
+
+			suite.ErrorIs(err, models.BadParameterError)
+		})
+	}
+	suite.AssertExpectations()
+}
+
+func (suite *ApiKeyUsecaseTestSuite) Test_UpdatePersonalAccessToken_only_checks_added_permissions() {
+	ctx := context.Background()
+	owner := models.UserId("owner")
+	token := models.ApiKey{
+		Id: "token", OrganizationId: suite.organizationId, UserId: &owner,
+		Permissions: []models.Permission{models.MCP_ACCESS, models.SCENARIO_READ},
+	}
+	updated := []models.Permission{models.SCENARIO_READ, models.CASE_READ_WRITE}
+
+	suite.executorFactory.On("NewExecutor").Return(suite.transaction)
+	suite.apiKeyRepository.On("GetApiKeyById", suite.transaction, "token").Return(token, nil)
+	suite.enforceSecurity.On("UpdatePersonalAccessToken", token, []models.Permission{models.CASE_READ_WRITE}).Return(nil)
+	suite.apiKeyRepository.On("UpdateApiKeyPermissions", suite.transaction, "token", updated).Return(nil)
+
+	result, err := suite.makeUsecase().UpdatePersonalAccessToken(ctx, "token", updated)
+
+	suite.NoError(err)
+	suite.Equal(updated, result.Permissions)
+	suite.AssertExpectations()
+}
+
+func (suite *ApiKeyUsecaseTestSuite) Test_UpdatePersonalAccessToken_security_error() {
+	owner := models.UserId("owner")
+	token := models.ApiKey{Id: "token", UserId: &owner}
+
+	suite.executorFactory.On("NewExecutor").Return(suite.transaction)
+	suite.apiKeyRepository.On("GetApiKeyById", suite.transaction, "token").Return(token, nil)
+	suite.enforceSecurity.On("UpdatePersonalAccessToken", token, []models.Permission{models.SCENARIO_READ}).
+		Return(suite.securityError)
+
+	_, err := suite.makeUsecase().UpdatePersonalAccessToken(context.Background(), "token", []models.Permission{models.SCENARIO_READ})
+
+	suite.ErrorIs(err, suite.securityError)
+	suite.apiKeyRepository.AssertNotCalled(suite.T(), "UpdateApiKeyPermissions", mock.Anything, mock.Anything, mock.Anything)
+	suite.AssertExpectations()
+}
+
+func (suite *ApiKeyUsecaseTestSuite) Test_ListPersonalAccessTokens_only_returns_own_tokens() {
+	ctx := context.Background()
+	owner, other := models.UserId("owner"), models.UserId("other")
+	own := models.ApiKey{Id: "own", UserId: &owner}
+	suite.enforceSecurity.On("ListPersonalAccessTokens", suite.organizationId).Return(owner, nil)
+	suite.executorFactory.On("NewExecutor").Return(suite.transaction)
+	suite.apiKeyRepository.On("ListApiKeys", suite.transaction, suite.organizationId).Return([]models.ApiKey{
+		{Id: "organization key"},
+		own,
+		{Id: "someone else's", UserId: &other},
+	}, nil)
+
+	tokens, err := suite.makeUsecase().ListPersonalAccessTokens(ctx, suite.organizationId)
+
+	suite.NoError(err)
+	suite.Equal([]models.ApiKey{own}, tokens)
+	suite.AssertExpectations()
+}
+
 func TestApiKeyUsecase(t *testing.T) {
 	suite.Run(t, new(ApiKeyUsecaseTestSuite))
 }

@@ -97,6 +97,12 @@ func (repo *MarbleDbRepository) CreateApiKey(ctx context.Context, tx Transaction
 		return err
 	}
 
+	// The column is not nullable, and a nil slice would be sent as NULL.
+	permissions := apiKey.Permissions
+	if permissions == nil {
+		permissions = []models.Permission{}
+	}
+
 	err := ExecBuilder(
 		ctx,
 		tx,
@@ -109,6 +115,8 @@ func (repo *MarbleDbRepository) CreateApiKey(ctx context.Context, tx Transaction
 				"key_hash",
 				"description",
 				"role",
+				"user_id",
+				"permissions",
 			).
 			Values(
 				apiKey.Id,
@@ -117,6 +125,8 @@ func (repo *MarbleDbRepository) CreateApiKey(ctx context.Context, tx Transaction
 				apiKey.Hash,
 				apiKey.Description,
 				models.LegacyRoleValue(apiKey.RoleBindings),
+				apiKey.UserId,
+				permissions,
 			),
 	)
 	if err != nil {
@@ -124,6 +134,35 @@ func (repo *MarbleDbRepository) CreateApiKey(ctx context.Context, tx Transaction
 	}
 
 	return repo.ReplaceApiKeyRoleBindings(ctx, tx, apiKey.OrganizationId, apiKey.Id, apiKey.RoleBindings)
+}
+
+func (repo *MarbleDbRepository) UpdateApiKeyPermissions(ctx context.Context, exec Executor, apiKeyId string, permissions []models.Permission) error {
+	if err := validateMarbleDbExecutor(exec); err != nil {
+		return err
+	}
+
+	// Only personal access tokens store their permissions on the key.
+	query, args, err := NewQueryBuilder().
+		Update(dbmodels.TABLE_APIKEYS).
+		Set("permissions", permissions).
+		Where(squirrel.Eq{"id": apiKeyId}).
+		Where("deleted_at IS NULL").
+		Where("user_id IS NOT NULL").
+		ToSql()
+	if err != nil {
+		return err
+	}
+
+	result, err := exec.Exec(ctx, query, args...)
+	if err != nil {
+		return err
+	}
+
+	if result.RowsAffected() == 0 {
+		return models.NotFoundError
+	}
+
+	return nil
 }
 
 func (repo *MarbleDbRepository) SoftDeleteApiKey(ctx context.Context, exec Executor, apiKeyId string) error {

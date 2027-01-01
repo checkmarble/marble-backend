@@ -5,6 +5,7 @@ import (
 
 	"github.com/checkmarble/marble-backend/models"
 	"github.com/checkmarble/marble-backend/pure_utils"
+	"github.com/checkmarble/marble-backend/utils"
 	"github.com/google/uuid"
 )
 
@@ -15,10 +16,20 @@ type ApiKey struct {
 	OrganizationId uuid.UUID     `json:"organization_id"`
 	Prefix         string        `json:"prefix"`
 	RoleBindings   []RoleBinding `json:"roles"` //nolint:tagliatelle
+	// UserId and Permissions are set for personal access tokens.
+	UserId      *string             `json:"user_id,omitempty"`
+	Permissions []models.Permission `json:"permissions,omitempty"`
 }
 
 func AdaptApiKeyDto(apiKey models.ApiKey) ApiKey {
+	var userId *string
+	if apiKey.UserId != nil {
+		userId = utils.Ptr(string(*apiKey.UserId))
+	}
+
 	return ApiKey{
+		UserId:         userId,
+		Permissions:    apiKey.Permissions,
 		Id:             apiKey.Id,
 		CreatedAt:      apiKey.CreatedAt,
 		Description:    apiKey.Description,
@@ -38,6 +49,15 @@ func AdaptCreatedApiKeyDto(apiKey models.CreatedApiKey) CreatedApiKey {
 		ApiKey: AdaptApiKeyDto(apiKey.ApiKey),
 		Key:    apiKey.Key,
 	}
+}
+
+type CreatePersonalAccessTokenBody struct {
+	Description string              `json:"description"`
+	Permissions []models.Permission `json:"permissions"`
+}
+
+type UpdatePersonalAccessTokenBody struct {
+	Permissions []models.Permission `json:"permissions"`
 }
 
 type CreateApiKeyBody struct {

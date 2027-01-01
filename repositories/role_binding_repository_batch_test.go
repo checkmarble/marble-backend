@@ -113,11 +113,11 @@ func TestListApiKeysLoadsRoleBindingsInOneQuery(t *testing.T) {
 	first, second := uuid.New(), uuid.New()
 
 	apiKeyRow := func(id uuid.UUID) []any {
-		return []any{id, time.Now(), pgtype.Timestamptz{}, "key", []byte("hash"), "abc", orgId, 0}
+		return []any{id, time.Now(), pgtype.Timestamptz{}, "key", []byte("hash"), "abc", orgId, 0, (*uuid.UUID)(nil), []string{}}
 	}
 	exec.pool.ExpectQuery(".*").WithArgs(pgxmock.AnyArg()).WillReturnRows(
 		pgxmock.NewRows([]string{
-			"id", "created_at", "deleted_at", "description", "key_hash", "prefix", "org_id", "role",
+			"id", "created_at", "deleted_at", "description", "key_hash", "prefix", "org_id", "role", "user_id", "permissions",
 		}).AddRow(apiKeyRow(first)...).AddRow(apiKeyRow(second)...))
 	// Every API key is queried at once, scoped to the organization.
 	exec.pool.ExpectQuery(".*").

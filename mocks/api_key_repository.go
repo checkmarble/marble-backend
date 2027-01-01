@@ -34,6 +34,11 @@ func (r *ApiKeyRepository) SoftDeleteApiKey(ctx context.Context, exec repositori
 	return args.Error(0)
 }
 
+func (r *ApiKeyRepository) UpdateApiKeyPermissions(ctx context.Context, exec repositories.Executor, apiKeyId string, permissions []models.Permission) error {
+	args := r.Called(exec, apiKeyId, permissions)
+	return args.Error(0)
+}
+
 func (r *ApiKeyRepository) GetRoleBySlug(ctx context.Context, exec repositories.Executor, orgId uuid.UUID, slug models.Role) (models.RbacRole, error) {
 	args := r.Called(ctx, exec, orgId, slug)
 	return args.Get(0).(models.RbacRole), args.Error(1)
