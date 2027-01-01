@@ -157,7 +157,7 @@ jobs:
           path: /tmp/openapis
 
       - name: Publish Marble API OpenAPI
-        uses: readmeio/rdme@v10
+        uses: readmeio/rdme@v12
         env:
           FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
           README_API_KEY: ${{ secrets.README_API_KEY }}
@@ -165,7 +165,7 @@ jobs:
           rdme: openapi upload --version=v1.0.0 --slug=marble-api /tmp/openapis/marble-api-v1.yml
 
       - name: Publish Marble API OpenAPI beta endpoints
-        uses: readmeio/rdme@v10
+        uses: readmeio/rdme@v12
         env:
           FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
           README_API_KEY: ${{ secrets.README_API_KEY }}

@@ -32,6 +32,7 @@ type doScreeningWorkerRepository interface {
 		objectId string,
 		objectType string,
 		orgId uuid.UUID,
+		configStableId uuid.UUID,
 		status *models.ScreeningStatus,
 		inCase bool,
 	) (*models.ContinuousScreeningWithMatches, error)
@@ -142,10 +143,10 @@ func (w *DoScreeningWorker) Timeout(job *river.Job[models.ContinuousScreeningDoS
 //  4. Fetch both the new and previous versions of the ingested object data from the database.
 //  5. For update triggers, compare the new data with the previous data for fields mapped to Follow The Money (FTM) properties.
 //     If unchanged, skip screening to avoid redundant processing.
-//  6. Fetch the latest screening result for the object and check if the existing screening is more recent than the ingested object's valid_from timestamp.
+//  6. Fetch the latest screening result for the object and this configuration and check if the existing screening is more recent than the ingested object's valid_from timestamp.
 //     If so, skip screening to avoid redundant screening on unchanged data.
 //  7. Perform the screening against the configured watchlist/rules.
-//  8. If the trigger is an object update, check if the screening results (matches) have changed compared to the latest in review and attached with a case screening result.
+//  8. If the trigger is an object update, check if the screening results (matches) have changed compared to the latest screening result of this configuration in review and attached with a case.
 //     If unchanged, case creation is skipped to avoid redundant case creation.
 //  9. Persist the screening results and, if applicable (and not skipped), handle case creation within a transaction.
 func (w *DoScreeningWorker) Work(ctx context.Context, job *river.Job[models.ContinuousScreeningDoScreeningArgs]) error {
@@ -234,13 +235,14 @@ func (w *DoScreeningWorker) Work(ctx context.Context, job *river.Job[models.Cont
 		}
 	}
 
-	// Fetch the latest screening result for the object
+	// Fetch the latest screening result for the object and this configuration
 	existingScreeningWithMatches, err := w.repo.GetContinuousScreeningByObjectId(
 		ctx,
 		exec,
 		monitoredObject.ObjectId,
 		job.Args.ObjectType,
 		config.OrgId,
+		config.StableId,
 		nil,
 		false,
 	)
@@ -282,7 +284,7 @@ func (w *DoScreeningWorker) Work(ctx context.Context, job *river.Job[models.Cont
 	skipCaseCreation := false
 	// Only in case of Object updated by the user, check if the screening result is the same as the existing one (if exists)
 	if job.Args.TriggerType == models.ContinuousScreeningTriggerTypeObjectUpdated {
-		// This time, we fetch the latest screening result in review and attached to a case to determine if we can skip case creation
+		// This time, we fetch the latest screening result of this configuration in review and attached to a case to determine if we can skip case creation
 		// In case of same matches, we don't need to create a new case for the same result
 		lastScreeningWithMatchesInReviewAndInCase, err := w.repo.GetContinuousScreeningByObjectId(
 			ctx,
@@ -290,6 +292,7 @@ func (w *DoScreeningWorker) Work(ctx context.Context, job *river.Job[models.Cont
 			monitoredObject.ObjectId,
 			job.Args.ObjectType,
 			config.OrgId,
+			config.StableId,
 			utils.Ptr(models.ScreeningStatusInReview),
 			true,
 		)

@@ -89,7 +89,7 @@ jobs:
 
       # Cold runs (Go bump, cache eviction) must compile all dependencies' export data, hence the generous timeout.
       - name: golangci-lint
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10
         env:
           FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
         with:
