@@ -157,6 +157,10 @@ func (usecase *InboxUsecase) updateSingleInbox(
 		return models.Inbox{}, err
 	}
 
+	if input.Sla.Valid && input.Sla.Value() < 1 {
+		return models.Inbox{}, errors.Wrap(models.BadParameterError, "sla must be at least 1")
+	}
+
 	if input.EscalationInboxId.Set && input.EscalationInboxId.Valid {
 		escalationInbox, err := usecase.inboxRepository.GetInboxById(ctx, exec, input.EscalationInboxId.Value())
 		if err != nil {
