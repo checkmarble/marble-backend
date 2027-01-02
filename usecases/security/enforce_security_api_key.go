@@ -1,9 +1,8 @@
 package security
 
 import (
-	"errors"
-
 	"github.com/checkmarble/marble-backend/models"
+	"github.com/cockroachdb/errors"
 	"github.com/google/uuid"
 )
 
@@ -33,4 +32,15 @@ func (e *EnforceSecurityApiKeyImpl) GrantRoleBindings(bindings []models.RoleBind
 func (e *EnforceSecurityApiKeyImpl) DeleteApiKey(apiKey models.ApiKey) error {
 	// For now, we don't have any specific permission for deleting an API key
 	return e.CreateApiKey(apiKey.OrganizationId)
+}
+
+// CheckApiKeyTenant guards the creation of tenant-scoped API keys.
+func (e *EnforceSecurityApiKeyImpl) CheckApiKeyTenant(tenantID uuid.UUID) error {
+	if err := e.Permission(models.TENANT_OIDC_CONFIG_UPDATE); err != nil {
+		return err
+	}
+	if !e.Credentials.HasRole(models.MARBLE_ADMIN) && (e.Credentials.TenantId == uuid.Nil || e.Credentials.TenantId != tenantID) {
+		return models.ForbiddenError
+	}
+	return nil
 }

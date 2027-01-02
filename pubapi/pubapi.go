@@ -18,8 +18,9 @@ import (
 var OPENAPI_SOURCES embed.FS
 
 type Config struct {
-	DefaultTimeout  time.Duration
-	DecisionTimeout time.Duration
+	DefaultTimeout    time.Duration
+	DecisionTimeout   time.Duration
+	TenantOIDCEnabled bool
 }
 
 func InitPublicApi() {

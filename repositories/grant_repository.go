@@ -22,6 +22,15 @@ type GrantRepository interface {
 	ReassignTenantGrants(ctx context.Context, tx Transaction, targetId uuid.UUID, sourceIds []uuid.UUID) error
 }
 
+func (repo *MarbleDbRepository) RevokeApiKeyGrants(ctx context.Context, tx Transaction, apiKeyID string) error {
+	if err := validateMarbleDbExecutor(tx); err != nil {
+		return err
+	}
+	return ExecBuilder(ctx, tx, NewQueryBuilder().Update(dbmodels.TABLE_GRANTS).
+		Set("revoked_at", squirrel.Expr("NOW()")).
+		Where(squirrel.Eq{"principal_type": "api_key", "principal_id": apiKeyID, "revoked_at": nil}))
+}
+
 func (repo *MarbleDbRepository) EnsureTenantAdminForOrganization(ctx context.Context, exec Executor, userID string, organizationID uuid.UUID) error {
 	if err := validateMarbleDbExecutor(exec); err != nil {
 		return err

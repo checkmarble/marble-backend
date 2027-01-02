@@ -27,6 +27,8 @@ tags:
     description: Routes for record (data ingested into Marble)
   - name: User scoring
     description: Routes for user scoring
+  - name: OIDC configuration
+    description: Routes for the tenant's OIDC configuration
 paths:
   /ingest/{objectType}/uploads:
     get:
@@ -1451,6 +1453,103 @@ paths:
         "404":
           $ref: "#/components/responses/404"
 
+  /oidc-configuration:
+    get:
+      operationId: getOidcConfiguration
+      tags:
+        - OIDC configuration
+      security:
+        - BearerTokenAuth: []
+        - ApiKeyAuth: []
+      summary: Retrieve the tenant's OIDC configuration
+      description: Requires an API key with the `OIDC_CONFIG_EDITOR` role. The client secret is never returned.
+      responses:
+        "200":
+          description: The tenant's OIDC configuration
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/BaseResponse"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/OidcConfiguration"
+        "403":
+          $ref: "#/components/responses/403"
+        "501":
+          $ref: "#/components/responses/501"
+        "404":
+          $ref: "#/components/responses/404"
+
+    put:
+      operationId: putOidcConfiguration
+      tags:
+        - OIDC configuration
+      security:
+        - BearerTokenAuth: []
+        - ApiKeyAuth: []
+      summary: Create or replace the tenant's OIDC configuration
+      description: |
+        Requires an API key with the `OIDC_CONFIG_EDITOR` role. `client_secret` is required
+        for a new configuration, or when `issuer` or `client_id` changes; otherwise the
+        existing secret is kept when it is omitted.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [issuer, client_id]
+              properties:
+                issuer:
+                  type: string
+                  format: uri
+                client_id:
+                  type: string
+                client_secret:
+                  type: string
+                scopes:
+                  type: array
+                  items:
+                    type: string
+                  description: Defaults to `openid`, `profile`, `email`
+                extra_params:
+                  type: object
+                  additionalProperties:
+                    type: string
+                email_claim:
+                  type: string
+                sso_enabled:
+                  type: boolean
+                  default: true
+      responses:
+        "204":
+          description: Configuration saved
+        "400":
+          $ref: "#/components/responses/400"
+        "403":
+          $ref: "#/components/responses/403"
+        "501":
+          $ref: "#/components/responses/501"
+
+    delete:
+      operationId: deleteOidcConfiguration
+      tags:
+        - OIDC configuration
+      security:
+        - BearerTokenAuth: []
+        - ApiKeyAuth: []
+      summary: Delete the tenant's OIDC configuration
+      description: Requires an API key with the `OIDC_CONFIG_EDITOR` role.
+      responses:
+        "204":
+          description: Configuration deleted
+        "403":
+          $ref: "#/components/responses/403"
+        "501":
+          $ref: "#/components/responses/501"
+
 components:
   securitySchemes:
     BearerTokenAuth:
@@ -1498,6 +1597,12 @@ components:
         the requested action
     "404":
       description: The requested resource does not exist
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    "501":
+      description: The requested feature is not configured on this deployment
       content:
         application/json:
           schema:
@@ -2223,3 +2328,34 @@ components:
         stale_at:
           type: string
           format: date-time
+
+    OidcConfiguration:
+      title: OIDC configuration
+      type: object
+      required:
+        - issuer
+        - client_id
+        - client_secret_set
+        - scopes
+        - extra_params
+        - email_claim
+        - sso_enabled
+      properties:
+        issuer:
+          type: string
+        client_id:
+          type: string
+        client_secret_set:
+          type: boolean
+        scopes:
+          type: array
+          items:
+            type: string
+        extra_params:
+          type: object
+          additionalProperties:
+            type: string
+        email_claim:
+          type: string
+        sso_enabled:
+          type: boolean

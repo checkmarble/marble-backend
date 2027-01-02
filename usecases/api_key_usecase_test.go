@@ -271,3 +271,53 @@ func (suite *ApiKeyUsecaseTestSuite) Test_CreateApiKey_rejects_conditions_withou
 func TestApiKeyUsecase(t *testing.T) {
 	suite.Run(t, new(ApiKeyUsecaseTestSuite))
 }
+
+func TestCreateOIDCRecoveryKeyBindsTenantInTransaction(t *testing.T) {
+	org := uuid.New()
+	tenant := uuid.New()
+	guard := new(mocks.EnforceSecurity)
+	guard.On("CreateApiKey", org).Return(nil)
+	guard.On("GrantRoleBindings", mock.Anything).Return(nil)
+	guard.On("CheckApiKeyTenant", tenant).Return(nil)
+	tx := &mocks.Transaction{}
+	factory := &mocks.TransactionFactory{TxMock: tx}
+	factory.On("Transaction", mock.Anything, mock.Anything).Return(nil)
+	repo := new(mocks.ApiKeyRepository)
+	orgRepo := new(mocks.OrganizationRepository)
+	orgRepo.On("LockOrganizationTenant", mock.Anything, tx, org).Return(tenant, nil)
+	repo.On("CreateApiKey", tx, mock.MatchedBy(func(key models.ApiKey) bool {
+		return key.OrganizationId == org && len(key.RoleBindings) == 1 &&
+			key.RoleBindings[0].Role == models.OIDC_CONFIG_EDITOR && key.RoleBindings[0].TenantId == tenant
+	})).Return(nil)
+	usecase := ApiKeyUseCase{transactionFactory: factory, enforceSecurity: guard, apiKeyRepository: repo, organizationRepository: orgRepo}
+
+	created, err := usecase.CreateApiKey(t.Context(), models.CreateApiKeyInput{
+		OrganizationId: org,
+		RoleBindings:   models.NativeRoleBindings([]models.Role{models.OIDC_CONFIG_EDITOR}),
+	})
+
+	assert := suite.Suite{}
+	assert.SetT(t)
+	assert.NoError(err)
+	assert.NotEmpty(created.Key)
+	guard.AssertExpectations(t)
+	repo.AssertExpectations(t)
+	orgRepo.AssertExpectations(t)
+	factory.AssertExpectations(t)
+}
+
+func TestCreateOIDCRecoveryKeyRejectsOtherRoles(t *testing.T) {
+	org := uuid.New()
+	guard := new(mocks.EnforceSecurity)
+	guard.On("CreateApiKey", org).Return(nil)
+	usecase := ApiKeyUseCase{enforceSecurity: guard, featureAccessReader: newRolesFeatureAccessReader(models.Allowed)}
+
+	_, err := usecase.CreateApiKey(t.Context(), models.CreateApiKeyInput{
+		OrganizationId: org,
+		RoleBindings:   models.NativeRoleBindings([]models.Role{models.OIDC_CONFIG_EDITOR, models.API_CLIENT}),
+	})
+
+	if !errors.Is(err, models.BadParameterError) {
+		t.Fatalf("expected bad parameter, got %v", err)
+	}
+}
