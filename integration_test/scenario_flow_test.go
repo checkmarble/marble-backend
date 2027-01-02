@@ -337,6 +337,13 @@ func setupScenarioAndPublish(
 								{Function: ast.FUNC_PAYLOAD, Children: []ast.Node{{Constant: "updated_at"}}},
 							},
 						},
+						// A non-text field: the batch pre-filter must not compare it with an empty string
+						{
+							Function: ast.FUNC_IS_NOT_EMPTY,
+							Children: []ast.Node{
+								{Function: ast.FUNC_PAYLOAD, Children: []ast.Node{{Constant: "updated_at"}}},
+							},
+						},
 					},
 				},
 				ScoreReviewThreshold:         &threshold,
