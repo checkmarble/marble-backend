@@ -293,20 +293,9 @@ func createIndexSQL(ctx context.Context, exec Executor, index models.ConcreteInd
 		concurrently = ""
 	}
 
-	indexType := "btree"
-	if index.Type == models.IndexTypeIngestedObjectsSearch {
-		indexType = "gin"
-	}
-
 	cols := make([]string, len(indexedColumns))
-
 	for idx, col := range indexedColumns {
-		switch index.Type {
-		case models.IndexTypeIngestedObjectsSearch:
-			cols[idx] = withTrgmOpsClass(col)
-		default:
-			cols[idx] = withDesc(col)
-		}
+		cols[idx] = keyColumnSQL(col, index)
 	}
 
 	sql := fmt.Sprintf(
@@ -314,7 +303,7 @@ func createIndexSQL(ctx context.Context, exec Executor, index models.ConcreteInd
 		concurrently,
 		pgx.Identifier.Sanitize([]string{index.Name()}),
 		qualifiedTableName,
-		indexType,
+		index.AccessMethod(),
 		strings.Join(cols, ","),
 	)
 	if len(includedColumns) > 0 {
@@ -323,11 +312,7 @@ func createIndexSQL(ctx context.Context, exec Executor, index models.ConcreteInd
 			strings.Join(includedColumns, ","),
 		)
 	}
-	if index.Type == models.IndexTypeLifecycleStale {
-		sql += " WHERE valid_until!='infinity'"
-	} else {
-		sql += " WHERE valid_until='infinity'"
-	}
+	sql += " WHERE " + index.Predicate()
 
 	if _, err := exec.Exec(ctx, sql); err != nil {
 		errMessage := fmt.Sprintf(
@@ -352,8 +337,16 @@ func withDesc(s string) string {
 	return fmt.Sprintf("%s DESC", s)
 }
 
-func withTrgmOpsClass(s string) string {
-	return fmt.Sprintf("%s gin_trgm_ops", s)
+// keyColumnSQL renders one key column with the operator class and direction the index type requires.
+func keyColumnSQL(column string, index models.ConcreteIndex) string {
+	parts := []string{column}
+	if opClass := index.KeyOperatorClass(); opClass != "" {
+		parts = append(parts, opClass)
+	}
+	if direction := index.KeyDirection(); direction != "" {
+		parts = append(parts, direction)
+	}
+	return strings.Join(parts, " ")
 }
 
 func toUniqIndexName(fields []string, table string) string {
