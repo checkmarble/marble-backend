@@ -3,6 +3,7 @@ package continuous_screening
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"slices"
 	"sort"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"github.com/checkmarble/marble-backend/mocks"
 	"github.com/checkmarble/marble-backend/models"
 	"github.com/checkmarble/marble-backend/pure_utils"
+	"github.com/checkmarble/marble-backend/repositories/screening"
 	"github.com/checkmarble/marble-backend/usecases/executor_factory"
 	"github.com/checkmarble/marble-backend/utils"
 	"github.com/cockroachdb/errors"
@@ -1815,6 +1817,32 @@ func TestBuildDataModelMapping(t *testing.T) {
 				assert.Equal(t, tt.expectedMapping.Entity, result.Entity)
 				assert.Equal(t, tt.expectedMapping.Properties, result.Properties)
 			}
+		})
+	}
+}
+
+func (suite *ContinuousScreeningUsecaseTestSuite) TestExecuteScreeningWithRetry_StopsOnMissingScope() {
+	query := models.OpenSanctionsQuery{Scope: "marble_org_abc"}
+
+	tcs := []struct {
+		name          string
+		err           error
+		expectedCalls int
+	}{
+		{"missing index is not retried", &screening.HTTPError{StatusCode: http.StatusNotFound, Scope: query.Scope}, 1},
+		{"transient error is retried", &screening.HTTPError{StatusCode: http.StatusServiceUnavailable, Scope: query.Scope}, 3},
+	}
+
+	for _, tc := range tcs {
+		suite.Run(tc.name, func() {
+			suite.SetupTest()
+			suite.screeningProvider.On("Search", mock.Anything, models.ScreeningProviderOpenSanctions, query).
+				Return(models.ScreeningRawSearchResponseWithMatches{}, tc.err)
+
+			_, err := suite.makeUsecase().executeScreeningWithRetry(suite.ctx, models.ScreeningProviderOpenSanctions, query)
+
+			suite.ErrorIs(err, tc.err)
+			suite.screeningProvider.AssertNumberOfCalls(suite.T(), "Search", tc.expectedCalls)
 		})
 	}
 }

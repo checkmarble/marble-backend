@@ -33,6 +33,14 @@ const (
 	ApplyDeltaJobTimeout        = 10 * time.Minute
 	ApplyDeltaFileTimeoutMargin = 1 * time.Minute
 	ApplyDeltaFileSnoozeDelay   = 5 * time.Second
+
+	// Wait before trying again when the screening API is temporarily unavailable.
+	TransientErrorSnoozeDelay = 5 * time.Minute
+
+	// An organization's index can be late or temporarily missing: the job checks again every
+	// MissingIndexSnoozeDelay, and fails once it is older than MissingIndexMaxWait.
+	MissingIndexSnoozeDelay = 1 * time.Hour
+	MissingIndexMaxWait     = 72 * time.Hour
 )
 
 var AllowedRecordOperations = []models.OpenSanctionsDeltaFileRecordOp{
@@ -86,6 +94,12 @@ type applyDeltaFileWorkerRepository interface {
 		exec repositories.Executor,
 		input models.CreateContinuousScreeningJobError,
 	) error
+	GetContinuousScreeningLatestDatasetFileByOrgId(
+		ctx context.Context,
+		exec repositories.Executor,
+		orgId uuid.UUID,
+		fileType models.ContinuousScreeningDatasetFileType,
+	) (*models.ContinuousScreeningDatasetFile, error)
 
 	SearchScreeningMatchWhitelistByIds(
 		ctx context.Context,
@@ -111,6 +125,7 @@ type applyDeltaFileWorkerTaskQueueRepository interface {
 }
 
 type applyDeltaFileWorkerScreeningProvider interface {
+	GetRawCatalog(ctx context.Context, provider models.ScreeningProvider) (models.OpenSanctionsRawCatalog, error)
 	Search(
 		ctx context.Context,
 		providerName models.ScreeningProvider,
@@ -235,6 +250,24 @@ func (w *ApplyDeltaFileWorker) Work(ctx context.Context, job *river.Job[models.C
 	if updateJob.Status == models.ContinuousScreeningUpdateJobStatusCompleted {
 		logger.DebugContext(ctx, "Continuous screening update job already completed, skip processing")
 		return nil
+	}
+
+	// Searching an organization that Motiva knows but has not indexed yet returns an empty result, not an error:
+	// without this check, the job would complete without having screened anything.
+	catalog, err := w.screeningProvider.GetRawCatalog(ctx, models.ScreeningProviderOpenSanctions)
+	if isTransientScreeningError(err) {
+		logger.WarnContext(ctx, "Screening API transient error on the catalog, rescheduling job", "error", err.Error())
+		return river.JobSnooze(TransientErrorSnoozeDelay)
+	}
+	if err != nil {
+		if hErr := w.handleError(ctx, exec, job, err, true); hErr != nil {
+			return hErr
+		}
+		return err
+	}
+	if !isOrgIndexed(catalog, job.Args.OrgId) {
+		return w.handleMissingIndex(ctx, exec, job,
+			errors.Newf("%s is not indexed in the screening provider", orgCustomDatasetName(job.Args.OrgId)))
 	}
 
 	org, err := w.repository.GetOrganizationById(ctx, exec, job.Args.OrgId)
@@ -404,36 +437,19 @@ func (w *ApplyDeltaFileWorker) Work(ctx context.Context, job *river.Job[models.C
 			retry.Delay(100*time.Millisecond),
 			retry.DelayType(retry.BackOffDelay),
 			retry.Context(iterCtx),
+			noRetryOnMissingScope,
 		)
 		if err != nil {
 			switch {
-			// Handle missing scope error.
-			// This can happen when the organization's index does not exist, either because its first indexing did not
-			// happen yet, or there are no entities to index.
-			// We immediately mark the job as skipped and kill it, to prevent hundreds of requests to be sent that have
-			// no chance if succeeding.
+			// Handle missing scope error (404 on the organization's /match/{scope} call): stop at the first one, to
+			// prevent hundreds of requests to be sent that have no chance of succeeding.
 			case isMissingScopeError(err):
-				iterLogger.WarnContext(iterCtx, "organization index did not exist, motiva returned a missing scope error, skipping",
-					"error", err.Error())
-
-				err = w.repository.UpdateContinuousScreeningUpdateJob(
-					ctx,
-					exec,
-					updateJob.Id,
-					models.ContinuousScreeningUpdateJobStatusSkipped,
-				)
-				if err != nil {
-					if hErr := w.handleError(ctx, exec, job, err, true); hErr != nil {
-						return hErr
-					}
-					return err
-				}
-				return nil
+				return w.handleMissingIndex(iterCtx, exec, job, err)
 
 			// Handle transient screening API errors (408 timeout, 502 bad gateway) gracefully
 			case isTransientScreeningError(err):
 				iterLogger.WarnContext(iterCtx, "Screening API transient error, rescheduling job", "error", err.Error())
-				return river.JobSnooze(5 * time.Minute)
+				return river.JobSnooze(TransientErrorSnoozeDelay)
 
 			default:
 				if hErr := w.handleError(ctx, exec, job, err, true); hErr != nil {
@@ -678,6 +694,59 @@ func (w *ApplyDeltaFileWorker) handleError(
 	return nil
 }
 
+// handleMissingIndex decides what to do with a job whose organization has no index in the screening provider.
+// Without a full dataset file, the organization has nothing to screen and the job is skipped. With one, the index
+// should exist: the job waits for it, otherwise the dataset update would be lost for this organization.
+func (w *ApplyDeltaFileWorker) handleMissingIndex(
+	ctx context.Context,
+	exec repositories.Executor,
+	job *river.Job[models.ContinuousScreeningApplyDeltaFileArgs],
+	cause error,
+) error {
+	logger := utils.LoggerFromContext(ctx)
+
+	fullFile, err := w.repository.GetContinuousScreeningLatestDatasetFileByOrgId(
+		ctx, exec, job.Args.OrgId, models.ContinuousScreeningDatasetFileTypeFull)
+	if err != nil {
+		if hErr := w.handleError(ctx, exec, job, err, true); hErr != nil {
+			return hErr
+		}
+		return err
+	}
+
+	if fullFile == nil {
+		logger.WarnContext(ctx, "organization has no index and no dataset file, skipping update job",
+			"error", cause.Error())
+
+		if err := w.repository.UpdateContinuousScreeningUpdateJob(
+			ctx,
+			exec,
+			job.Args.UpdateId,
+			models.ContinuousScreeningUpdateJobStatusSkipped,
+		); err != nil {
+			if hErr := w.handleError(ctx, exec, job, err, true); hErr != nil {
+				return hErr
+			}
+			return err
+		}
+		return nil
+	}
+
+	if time.Since(job.CreatedAt) < MissingIndexMaxWait {
+		logger.WarnContext(ctx, "organization has a dataset file but no index, rescheduling job until it is indexed",
+			"dataset_file_version", fullFile.Version, "error", cause.Error())
+		return river.JobSnooze(MissingIndexSnoozeDelay)
+	}
+
+	err = errors.Wrapf(cause, "organization index still missing after %s, giving up on update job", MissingIndexMaxWait)
+	if hErr := w.handleError(ctx, exec, job, err, false); hErr != nil {
+		return hErr
+	}
+	utils.LogAndReportSentryError(ctx, err)
+	// The job is marked as failed: retrying now would not make the index appear.
+	return nil
+}
+
 // isTransientScreeningError checks if an error is a transient screening API error
 // (408, 429, 502, 503, 504) that should trigger a job snooze rather than a permanent failure
 func isTransientScreeningError(err error) bool {
@@ -687,6 +756,10 @@ func isTransientScreeningError(err error) bool {
 	}
 	return false
 }
+
+// noRetryOnMissingScope stops retrying a search whose index does not exist: it will not appear within the
+// retry window, so retrying only sends more requests bound to fail.
+var noRetryOnMissingScope = retry.RetryIf(func(err error) bool { return !isMissingScopeError(err) })
 
 // isMissingScopeError returns true when motiva returns a specific error on an request targetting
 // an unknown scope. This can happen for continuous screening when the current organization has

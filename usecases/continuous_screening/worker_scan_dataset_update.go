@@ -47,6 +47,10 @@ type scanDatasetUpdatesWorkerRepository interface {
 		ctx context.Context,
 		exec repositories.Executor,
 	) ([]models.ContinuousScreeningConfig, error)
+	ListContinuousScreeningLatestFullFiles(
+		ctx context.Context,
+		exec repositories.Executor,
+	) ([]models.ContinuousScreeningDatasetFile, error)
 }
 
 type scanDatasetUpdatesWorkerScreeningProvider interface {
@@ -150,11 +154,26 @@ func (w *ScanDatasetUpdatesWorker) Work(
 		return nil
 	}
 
+	// Organization indexes always live in the OpenSanctions (Motiva) provider: the delta jobs search them with
+	// ScreeningProviderOpenSanctions whatever the config's provider.
+	openSanctionsCatalog, err := w.screeningProvider.GetRawCatalog(ctx, models.ScreeningProviderOpenSanctions)
+	if err != nil {
+		return err
+	}
+	orgFullFiles, err := w.repo.ListContinuousScreeningLatestFullFiles(ctx, exec)
+	if err != nil {
+		return err
+	}
+	orgsWithNothingToScreen := orgsWithoutIndexNorFile(ctx, openSanctionsCatalog, orgFullFiles, activeConfigs)
+
 	for _, provider := range models.ValidScreeningProviders {
 		// Get datasets from screening provider and get only outdated datasets
-		catalogs, err := w.screeningProvider.GetRawCatalog(ctx, provider)
-		if err != nil {
-			return err
+		catalogs := openSanctionsCatalog
+		if provider != models.ScreeningProviderOpenSanctions {
+			catalogs, err = w.screeningProvider.GetRawCatalog(ctx, provider)
+			if err != nil {
+				return err
+			}
 		}
 		loadedDatasets := getLoadedDataset(ctx, catalogs, provider)
 		logger.DebugContext(ctx, "loaded dataset result", "provider", provider, "datasets", loadedDatasets)
@@ -200,6 +219,9 @@ func (w *ScanDatasetUpdatesWorker) Work(
 				isCustomList := strings.HasPrefix(blobInfo.datasetName, models.CustomCatalogPrefix)
 				for _, config := range activeConfigs {
 					if !isCustomList && config.Provider != provider {
+						continue
+					}
+					if _, skip := orgsWithNothingToScreen[config.OrgId]; skip {
 						continue
 					}
 					ctx := utils.WithOrganizationInContext(ctx, config.OrgId)
@@ -312,6 +334,52 @@ func (w *ScanDatasetUpdatesWorker) getOutdatedDatasets(
 	}
 
 	return datasetsWithVersionRange, nil
+}
+
+// orgsWithoutIndexNorFile returns the organizations of the configs that have nothing to screen yet: no index
+// loaded in the screening provider, and no full dataset file waiting to be indexed. Searching their index
+// would fail with a 404 for every record of a delta file.
+//
+// An organization with a file but no index is not returned: it has entities to screen, and its index is late or
+// temporarily missing. A dataset update is only scanned once, so skipping the organization here would lose the
+// update for good. Its job is created and waits for the index instead.
+func orgsWithoutIndexNorFile(
+	ctx context.Context,
+	catalog models.OpenSanctionsRawCatalog,
+	fullFiles []models.ContinuousScreeningDatasetFile,
+	configs []models.ContinuousScreeningConfig,
+) map[uuid.UUID]struct{} {
+	logger := utils.LoggerFromContext(ctx)
+
+	orgsWithFile := make(map[uuid.UUID]struct{}, len(fullFiles))
+	for _, file := range fullFiles {
+		orgsWithFile[file.OrgId] = struct{}{}
+	}
+
+	orgs := make(map[uuid.UUID]struct{})
+	for _, config := range configs {
+		if isOrgIndexed(catalog, config.OrgId) {
+			continue
+		}
+		if _, hasFile := orgsWithFile[config.OrgId]; hasFile {
+			continue
+		}
+		if _, seen := orgs[config.OrgId]; seen {
+			continue
+		}
+		orgs[config.OrgId] = struct{}{}
+		logger.DebugContext(ctx, "Organization has no index and no dataset file yet, skipping its dataset update jobs",
+			"org_id", config.OrgId, "dataset", orgCustomDatasetName(config.OrgId))
+	}
+
+	return orgs
+}
+
+// isOrgIndexed returns true when the organization's index is loaded in the screening provider. An organization can
+// be listed in the catalog before it is indexed: only the index version tells.
+func isOrgIndexed(catalog models.OpenSanctionsRawCatalog, orgId uuid.UUID) bool {
+	dataset, found := catalog.Datasets[orgCustomDatasetName(orgId)]
+	return found && dataset.IndexVersion != nil
 }
 
 // Helper to get detailed datasets info from catalog

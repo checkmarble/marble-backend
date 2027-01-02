@@ -1,6 +1,7 @@
 package screening
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -42,6 +43,8 @@ type HTTPError struct {
 	StatusCode  int
 	Message     string
 	MotivaError MotivaError
+	// Scope is set when the failing search targeted a scope chosen by the caller.
+	Scope string
 }
 
 type ScreeningProvider interface {
@@ -51,7 +54,16 @@ type ScreeningProvider interface {
 }
 
 func (e *HTTPError) Error() string {
-	return fmt.Sprintf("screening API returned status %d: %s", e.StatusCode, e.Message)
+	msg := fmt.Sprintf("screening API returned status %d", e.StatusCode)
+	if e.Scope != "" {
+		msg += " on " + e.Scope
+	}
+	// Motiva's reason is more precise than our generic message.
+	msg += ": " + cmp.Or(e.MotivaError.Message, e.Message)
+	if len(e.MotivaError.Details) > 0 {
+		msg += " (" + strings.Join(e.MotivaError.Details, "; ") + ")"
+	}
+	return msg
 }
 
 // IsTransient returns true if this is a transient error that should trigger a retry
@@ -63,9 +75,11 @@ func (e *HTTPError) IsTransient() bool {
 		e.StatusCode == http.StatusGatewayTimeout // 504
 }
 
-// IsTransient returns true if this is a transient error that should trigger a retry
+// IsMissingScope returns true when a search on a caller-chosen scope returned 404, which Motiva does
+// when the index for that scope does not exist (e.g. an organization with no indexed entities yet).
+// The decision does not rely on the error message, which Motiva does not guarantee.
 func (e *HTTPError) IsMissingScope() bool {
-	return e.StatusCode == http.StatusNotFound && e.MotivaError.Message == "missing scope" // 404
+	return e.StatusCode == http.StatusNotFound && e.Scope != ""
 }
 
 type OpenSanctionsRepository struct {
@@ -161,7 +175,7 @@ func (repo OpenSanctionsRepository) GetRawCatalog(ctx context.Context, provider 
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		return models.OpenSanctionsRawCatalog{},
-			errors.Errorf("failed to get raw catalog: %d", resp.StatusCode)
+			&HTTPError{StatusCode: resp.StatusCode, Message: "failed to get raw catalog"}
 	}
 
 	var httpCatalog httpmodels.HTTPOpenSanctionCatalogResponse
@@ -387,6 +401,7 @@ func (repo OpenSanctionsRepository) Search(ctx context.Context, providerName mod
 			StatusCode:  resp.StatusCode,
 			Message:     "screening API error",
 			MotivaError: motivaErr,
+			Scope:       query.Scope,
 		}
 	}
 

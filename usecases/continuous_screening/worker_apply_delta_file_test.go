@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net/http"
 	"strings"
 	"testing"
 	"testing/iotest"
+	"time"
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/checkmarble/marble-backend/infra"
@@ -15,7 +17,10 @@ import (
 	"github.com/checkmarble/marble-backend/models"
 	"github.com/checkmarble/marble-backend/repositories"
 	"github.com/checkmarble/marble-backend/repositories/httpmodels"
+	"github.com/checkmarble/marble-backend/repositories/screening"
 	"github.com/checkmarble/marble-backend/usecases/executor_factory"
+	"github.com/checkmarble/marble-backend/utils"
+	"github.com/cockroachdb/errors"
 	"github.com/google/uuid"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
@@ -326,7 +331,13 @@ type deltaFileReader struct{ *bytes.Reader }
 
 func (deltaFileReader) Close() error { return nil }
 
-type noHitScreeningProvider struct{}
+type noHitScreeningProvider struct{ indexedOrgId uuid.UUID }
+
+func (p noHitScreeningProvider) GetRawCatalog(context.Context, models.ScreeningProvider) (
+	models.OpenSanctionsRawCatalog, error,
+) {
+	return withOrgIndexes(models.OpenSanctionsRawCatalog{}, p.indexedOrgId), nil
+}
 
 func (noHitScreeningProvider) Search(context.Context, models.ScreeningProvider, models.OpenSanctionsQuery) (
 	models.ScreeningRawSearchResponseWithMatches, error,
@@ -393,7 +404,7 @@ func TestWork_SkipsAlreadyProcessedEntriesPerConfig(t *testing.T) {
 
 		executorFactory := executor_factory.NewExecutorFactoryStub()
 		worker := NewApplyDeltaFileWorker(executorFactory, executor_factory.NewTransactionFactoryStub(executorFactory),
-			redisClient, repo, new(mocks.TaskQueueRepository), blobRepo, noHitScreeningProvider{}, "",
+			redisClient, repo, new(mocks.TaskQueueRepository), blobRepo, noHitScreeningProvider{orgId}, "",
 			deltaFileUsecaseStub{}, repositories.OffloadedReadWriter{}, DeltaSearchRates{Production: 1000, NonProduction: 1000})
 
 		require.NoError(t, worker.Work(context.Background(), &river.Job[models.ContinuousScreeningApplyDeltaFileArgs]{
@@ -413,4 +424,116 @@ func TestWork_SkipsAlreadyProcessedEntriesPerConfig(t *testing.T) {
 	// Editing a config creates a new row: new ID, same stable ID.
 	sanctions.Id = uuid.New()
 	assert.Equal(t, 0, runJob(sanctions), "the entry was already processed before the config was edited")
+}
+
+// isMissingScopeError must see through wrapping, since the search error is wrapped before it reaches the switch.
+func TestIsMissingScopeError(t *testing.T) {
+	scoped404 := &screening.HTTPError{StatusCode: http.StatusNotFound, Scope: "marble_org_abc"}
+	assert.True(t, isMissingScopeError(errors.Wrap(scoped404, "could not search")))
+
+	scoped503 := &screening.HTTPError{StatusCode: http.StatusServiceUnavailable, Scope: "marble_org_abc"}
+	assert.False(t, isMissingScopeError(errors.Wrap(scoped503, "could not search")))
+}
+
+func TestHandleMissingIndex(t *testing.T) {
+	missingIndex := &screening.HTTPError{StatusCode: http.StatusNotFound, Scope: "marble_org_abc"}
+	fullFile := &models.ContinuousScreeningDatasetFile{Version: "20260101000000-001"}
+
+	tcs := []struct {
+		name           string
+		fullFile       *models.ContinuousScreeningDatasetFile
+		jobAge         time.Duration
+		expectedStatus *models.ContinuousScreeningUpdateJobStatus // nil when the job must be left as is
+		expectedErr    error
+	}{
+		{"no file: nothing to screen, skipped", nil, time.Minute,
+			utils.Ptr(models.ContinuousScreeningUpdateJobStatusSkipped), nil},
+		{"file without index: waits for the index", fullFile, time.Minute,
+			nil, river.JobSnooze(MissingIndexSnoozeDelay)},
+		{"index missing for too long: failed", fullFile, MissingIndexMaxWait + time.Minute,
+			utils.Ptr(models.ContinuousScreeningUpdateJobStatusFailed), nil},
+	}
+
+	for _, tc := range tcs {
+		t.Run(tc.name, func(t *testing.T) {
+			job := &river.Job[models.ContinuousScreeningApplyDeltaFileArgs]{
+				JobRow: &rivertype.JobRow{Attempt: 1, MaxAttempts: 10, CreatedAt: time.Now().Add(-tc.jobAge)},
+				Args:   models.ContinuousScreeningApplyDeltaFileArgs{OrgId: uuid.New(), UpdateId: uuid.New()},
+			}
+			repo := new(mocks.ContinuousScreeningRepository)
+			repo.On("GetContinuousScreeningLatestDatasetFileByOrgId", mock.Anything, mock.Anything,
+				job.Args.OrgId, models.ContinuousScreeningDatasetFileTypeFull).Return(tc.fullFile, nil)
+			if tc.expectedStatus != nil {
+				repo.On("UpdateContinuousScreeningUpdateJob", mock.Anything, mock.Anything,
+					job.Args.UpdateId, *tc.expectedStatus).Return(nil)
+			}
+			if tc.expectedStatus != nil && *tc.expectedStatus == models.ContinuousScreeningUpdateJobStatusFailed {
+				repo.On("CreateContinuousScreeningJobError", mock.Anything, mock.Anything, mock.Anything).Return(nil)
+			}
+
+			worker := &ApplyDeltaFileWorker{repository: repo}
+			err := worker.handleMissingIndex(context.Background(), nil, job, missingIndex)
+
+			assert.Equal(t, tc.expectedErr, err)
+			repo.AssertExpectations(t)
+		})
+	}
+}
+
+// Motiva answers a search on an organization it knows but has not indexed yet with an empty result, not a 404:
+// the job must wait for the index instead of completing without having screened anything.
+func TestWork_KnownOrgWithoutIndex_WaitsWithoutSearching(t *testing.T) {
+	ctx := context.Background()
+	job := &river.Job[models.ContinuousScreeningApplyDeltaFileArgs]{
+		JobRow: &rivertype.JobRow{Attempt: 1, MaxAttempts: 10, CreatedAt: time.Now()},
+		Args:   models.ContinuousScreeningApplyDeltaFileArgs{OrgId: uuid.New(), UpdateId: uuid.New()},
+	}
+	datasetName := orgCustomDatasetName(job.Args.OrgId)
+
+	repo := new(mocks.ContinuousScreeningRepository)
+	repo.On("GetEnrichedContinuousScreeningUpdateJob", mock.Anything, mock.Anything, job.Args.UpdateId).
+		Return(models.EnrichedContinuousScreeningUpdateJob{}, nil)
+	repo.On("GetContinuousScreeningLatestDatasetFileByOrgId", mock.Anything, mock.Anything,
+		job.Args.OrgId, models.ContinuousScreeningDatasetFileTypeFull).
+		Return(&models.ContinuousScreeningDatasetFile{Version: "20260101000000-001"}, nil)
+	// Listed in the catalog, but without an index version. Search is not mocked: calling it would panic.
+	provider := new(mocks.OpenSanctionsRepository)
+	provider.On("GetRawCatalog", mock.Anything, models.ScreeningProviderOpenSanctions).
+		Return(models.OpenSanctionsRawCatalog{Datasets: map[string]models.OpenSanctionsRawDataset{
+			datasetName: {Name: datasetName, Version: "20260101000000-001"},
+		}}, nil)
+
+	worker := &ApplyDeltaFileWorker{
+		executorFactory:   executor_factory.NewExecutorFactoryStub(),
+		repository:        repo,
+		screeningProvider: provider,
+		usecase:           deltaFileUsecaseStub{},
+	}
+
+	assert.Equal(t, river.JobSnooze(MissingIndexSnoozeDelay), worker.Work(ctx, job))
+	provider.AssertExpectations(t)
+	repo.AssertExpectations(t)
+}
+
+func TestWork_CatalogUnavailable_WaitsWithoutFailing(t *testing.T) {
+	job := &river.Job[models.ContinuousScreeningApplyDeltaFileArgs]{
+		JobRow: &rivertype.JobRow{Attempt: 1, MaxAttempts: 10, CreatedAt: time.Now()},
+		Args:   models.ContinuousScreeningApplyDeltaFileArgs{OrgId: uuid.New(), UpdateId: uuid.New()},
+	}
+
+	repo := new(mocks.ContinuousScreeningRepository)
+	repo.On("GetEnrichedContinuousScreeningUpdateJob", mock.Anything, mock.Anything, job.Args.UpdateId).
+		Return(models.EnrichedContinuousScreeningUpdateJob{}, nil)
+	provider := new(mocks.OpenSanctionsRepository)
+	provider.On("GetRawCatalog", mock.Anything, models.ScreeningProviderOpenSanctions).
+		Return(models.OpenSanctionsRawCatalog{}, &screening.HTTPError{StatusCode: http.StatusServiceUnavailable})
+
+	worker := &ApplyDeltaFileWorker{
+		executorFactory:   executor_factory.NewExecutorFactoryStub(),
+		repository:        repo,
+		screeningProvider: provider,
+		usecase:           deltaFileUsecaseStub{},
+	}
+
+	assert.Equal(t, river.JobSnooze(TransientErrorSnoozeDelay), worker.Work(context.Background(), job))
 }

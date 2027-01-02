@@ -653,3 +653,92 @@ func TestSearch_RequireAllExcludedEntityIds(t *testing.T) {
 		})
 	}
 }
+
+func TestOpenSanctionsSearchErrorKeepsMotivaReason(t *testing.T) {
+	tcs := []struct {
+		name               string
+		status             int
+		body               string
+		expectMissingScope bool
+		expectedMessage    string
+	}{
+		{
+			name:               "404 from Motiva v0.11 is a missing scope and keeps its reason",
+			status:             http.StatusNotFound,
+			body:               `{"message":"missing resource"}`,
+			expectMissingScope: true,
+			expectedMessage:    "screening API returned status 404 on marble_org_abc: missing resource",
+		},
+		{
+			name:               "404 from Motiva v0.13 is a missing scope and keeps its reason",
+			status:             http.StatusNotFound,
+			body:               `{"message":"missing scope","details":["scope marble_org_abc not found in the index"]}`,
+			expectMissingScope: true,
+			expectedMessage: "screening API returned status 404 on marble_org_abc: " +
+				"missing scope (scope marble_org_abc not found in the index)",
+		},
+		{
+			name:               "404 with a non-JSON body is still a missing scope",
+			status:             http.StatusNotFound,
+			body:               "index not found\n",
+			expectMissingScope: true,
+			expectedMessage:    "screening API returned status 404 on marble_org_abc: screening API error",
+		},
+		{
+			name:               "500 is not a missing scope but keeps Motiva's reason",
+			status:             http.StatusInternalServerError,
+			body:               `{"message":"internal failure"}`,
+			expectMissingScope: false,
+			expectedMessage:    "screening API returned status 500 on marble_org_abc: internal failure",
+		},
+	}
+
+	for _, tc := range tcs {
+		t.Run(tc.name, func(t *testing.T) {
+			defer gock.Off()
+
+			repo := getMockedOpenSanctionsRepository("https://yente.local", "", "")
+			query := models.OpenSanctionsQuery{
+				Queries: []models.OpenSanctionsCheckQuery{
+					{Type: "Thing", Filters: models.OpenSanctionsFilter{"name": []string{"bob"}}},
+				},
+				Scope: "marble_org_abc",
+			}
+
+			gock.New("https://yente.local").
+				Post("/match/marble_org_abc").
+				Reply(tc.status).
+				BodyString(tc.body)
+
+			_, err := repo.Search(context.TODO(), models.ScreeningProviderOpenSanctions, query)
+			require.Error(t, err)
+			assert.False(t, gock.HasUnmatchedRequest())
+
+			var httpErr *HTTPError
+			require.True(t, errors.As(err, &httpErr))
+			assert.Equal(t, tc.status, httpErr.StatusCode)
+			assert.Equal(t, tc.expectMissingScope, httpErr.IsMissingScope())
+			assert.Equal(t, tc.expectedMessage, httpErr.Error())
+		})
+	}
+}
+
+func TestHTTPErrorIsMissingScopeRequiresCallerScope(t *testing.T) {
+	// A 404 without a caller-chosen scope (subquery, default scope) must not be taken for a missing scope.
+	err := &HTTPError{StatusCode: http.StatusNotFound, Message: "subquery q1 failed"}
+	assert.False(t, err.IsMissingScope())
+	assert.Equal(t, "screening API returned status 404: subquery q1 failed", err.Error())
+}
+
+func TestGetRawCatalogUnavailableIsTransient(t *testing.T) {
+	defer gock.Off()
+
+	gock.New("https://yente.local").Get("/catalog").Reply(http.StatusServiceUnavailable)
+
+	_, err := getMockedOpenSanctionsRepository("https://yente.local", "", "").
+		GetRawCatalog(context.TODO(), models.ScreeningProviderOpenSanctions)
+
+	var httpErr *HTTPError
+	require.True(t, errors.As(err, &httpErr))
+	assert.True(t, httpErr.IsTransient())
+}

@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/h2non/gock"
 	"github.com/riverqueue/river"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/suite"
 )
@@ -258,6 +259,7 @@ func (suite *ScanDatasetUpdatesWorkerTestSuite) TestWork_NewDataset_OnlyProcesse
 	configs := []models.ContinuousScreeningConfig{
 		{Id: configId, OrgId: orgId, Enabled: true, Provider: models.ScreeningProviderOpenSanctions},
 	}
+	catalog = withOrgIndexes(catalog, orgId)
 
 	blobKey := fmt.Sprintf("%s/%s/%s.ndjson", ProviderUpdatesFolderName, datasetName, latestDeltaVersion)
 	expectedDatasetUpdate := models.ContinuousScreeningDatasetUpdate{
@@ -279,6 +281,8 @@ func (suite *ScanDatasetUpdatesWorkerTestSuite) TestWork_NewDataset_OnlyProcesse
 	suite.screeningProvider.On("GetRawCatalog", suite.ctx, models.ScreeningProviderOpenSanctions).Return(catalog, nil)
 	suite.screeningProvider.On("GetRawCatalog", suite.ctx, models.ScreeningProviderLexisNexis).Return(catalog, nil)
 	suite.repository.On("ListContinuousScreeningConfigs", mock.Anything, mock.Anything).Return(configs, nil)
+	suite.repository.On("ListContinuousScreeningLatestFullFiles", mock.Anything, mock.Anything).Return(
+		[]models.ContinuousScreeningDatasetFile{}, nil)
 	suite.repository.On("GetLastProcessedVersion", suite.ctx, mock.Anything, datasetName).Return(
 		models.ContinuousScreeningDatasetUpdate{}, models.NotFoundError)
 
@@ -362,6 +366,8 @@ func (suite *ScanDatasetUpdatesWorkerTestSuite) TestWork_DatasetWithoutDeltaUrl_
 	suite.repository.On("ListContinuousScreeningConfigs", mock.Anything, mock.Anything).Return([]models.ContinuousScreeningConfig{
 		{Id: pure_utils.NewId(), OrgId: pure_utils.NewId(), Enabled: true},
 	}, nil)
+	suite.repository.On("ListContinuousScreeningLatestFullFiles", mock.Anything, mock.Anything).Return(
+		[]models.ContinuousScreeningDatasetFile{}, nil)
 
 	// Dataset1: DB has newer version than catalog - should be ignored
 	suite.repository.On("GetLastProcessedVersion", suite.ctx, mock.Anything, dataset1Name).Return(
@@ -414,6 +420,8 @@ func (suite *ScanDatasetUpdatesWorkerTestSuite) TestWork_NoNewVersions_NoProcess
 	suite.repository.On("ListContinuousScreeningConfigs", mock.Anything, mock.Anything).Return([]models.ContinuousScreeningConfig{
 		{Id: pure_utils.NewId(), OrgId: pure_utils.NewId(), Enabled: true},
 	}, nil)
+	suite.repository.On("ListContinuousScreeningLatestFullFiles", mock.Anything, mock.Anything).Return(
+		[]models.ContinuousScreeningDatasetFile{}, nil)
 
 	// Both datasets have the same version as in DB - no updates
 	suite.repository.On("GetLastProcessedVersion", suite.ctx, mock.Anything, dataset1Name).Return(
@@ -499,6 +507,13 @@ func (suite *ScanDatasetUpdatesWorkerTestSuite) runHappyPathProcessDatasetUpdate
 		{Id: matchingConfigId, OrgId: matchingOrgId, Enabled: true, Provider: tc.provider},
 		{Id: otherProviderConfigId, OrgId: otherProviderOrgId, Enabled: true, Provider: tc.otherProvider},
 	}
+	// Organization indexes live in the OpenSanctions catalog whatever the config's provider:
+	// for the LexisNexis case, the index is only present in the other (OpenSanctions) catalog.
+	if tc.provider == models.ScreeningProviderOpenSanctions {
+		catalog = withOrgIndexes(catalog, matchingOrgId)
+	} else {
+		emptyCatalog = withOrgIndexes(emptyCatalog, matchingOrgId)
+	}
 
 	expectedDatasetUpdates := make([]models.ContinuousScreeningDatasetUpdate, len(versionsToProcess))
 	expectedUpdateJobs := make([]models.ContinuousScreeningUpdateJob, len(versionsToProcess))
@@ -561,6 +576,8 @@ func (suite *ScanDatasetUpdatesWorkerTestSuite) runHappyPathProcessDatasetUpdate
 
 	// Mock database operations in transaction
 	suite.repository.On("ListContinuousScreeningConfigs", mock.Anything, mock.Anything).Return(configs, nil)
+	suite.repository.On("ListContinuousScreeningLatestFullFiles", mock.Anything, mock.Anything).Return(
+		[]models.ContinuousScreeningDatasetFile{}, nil)
 
 	// Mock dataset update creation for each version
 	for i, version := range versionsToProcess {
@@ -625,9 +642,13 @@ func (suite *ScanDatasetUpdatesWorkerTestSuite) TestWork_CustomList_CreatesJobsF
 		{Id: pure_utils.NewId(), OrgId: pure_utils.NewId(), Enabled: true, Provider: models.ScreeningProviderLexisNexis},
 	}
 
+	catalog = withOrgIndexes(catalog, configs[0].OrgId, configs[1].OrgId)
+
 	suite.screeningProvider.On("GetRawCatalog", suite.ctx, models.ScreeningProviderOpenSanctions).Return(catalog, nil)
 	suite.screeningProvider.On("GetRawCatalog", suite.ctx, models.ScreeningProviderLexisNexis).Return(catalog, nil)
 	suite.repository.On("ListContinuousScreeningConfigs", mock.Anything, mock.Anything).Return(configs, nil)
+	suite.repository.On("ListContinuousScreeningLatestFullFiles", mock.Anything, mock.Anything).Return(
+		[]models.ContinuousScreeningDatasetFile{}, nil)
 	suite.featureAccessReader.On("GetOrganizationFeatureAccess", mock.Anything, mock.Anything, mock.Anything).Return(
 		models.OrganizationFeatureAccess{ContinuousScreening: models.Allowed}, nil)
 
@@ -725,7 +746,11 @@ func (suite *ScanDatasetUpdatesWorkerTestSuite) TestWork_OrgMissingFeature_Skips
 	configs := []models.ContinuousScreeningConfig{
 		{Id: config1Id, OrgId: org1Id, Enabled: true, Provider: models.ScreeningProviderOpenSanctions},
 		{Id: config2Id, OrgId: org2Id, Enabled: true, Provider: models.ScreeningProviderOpenSanctions},
+		// This org has no index and no file: it is skipped before any feature check, so no mock is set for it.
+		{Id: pure_utils.NewId(), OrgId: pure_utils.NewId(), Enabled: true, Provider: models.ScreeningProviderOpenSanctions},
 	}
+	// org1 has a dataset file but no index: its job must still be created, or the update would be lost.
+	catalog = withOrgIndexes(catalog, org2Id)
 
 	// Expected dataset update
 	blobKey := fmt.Sprintf("%s/%s/%s.ndjson", ProviderUpdatesFolderName, datasetName, newVersion)
@@ -775,6 +800,8 @@ func (suite *ScanDatasetUpdatesWorkerTestSuite) TestWork_OrgMissingFeature_Skips
 
 	// Mock database operations in transaction
 	suite.repository.On("ListContinuousScreeningConfigs", mock.Anything, mock.Anything).Return(configs, nil)
+	suite.repository.On("ListContinuousScreeningLatestFullFiles", mock.Anything, mock.Anything).Return(
+		[]models.ContinuousScreeningDatasetFile{{OrgId: org1Id}}, nil)
 
 	// Mock dataset update creation
 	suite.repository.On("CreateContinuousScreeningDatasetUpdate", mock.Anything, mock.Anything,
@@ -831,6 +858,53 @@ func (suite *ScanDatasetUpdatesWorkerTestSuite) TestWork_OrgMissingFeature_Skips
 	suite.AssertExpectations()
 	creds, _ := utils.CredentialsFromCtx(suite.ctx)
 	suite.Equal(uuid.Nil, creds.OrganizationId)
+}
+
+// withOrgIndexes returns a copy of the catalog where the given organizations have a loaded index.
+func withOrgIndexes(catalog models.OpenSanctionsRawCatalog, orgIds ...uuid.UUID) models.OpenSanctionsRawCatalog {
+	datasets := make(map[string]models.OpenSanctionsRawDataset, len(catalog.Datasets)+len(orgIds))
+	for name, dataset := range catalog.Datasets {
+		datasets[name] = dataset
+	}
+	indexVersion := "20260101000000-001"
+	for _, orgId := range orgIds {
+		name := orgCustomDatasetName(orgId)
+		datasets[name] = models.OpenSanctionsRawDataset{
+			Name:         name,
+			Version:      indexVersion,
+			IndexVersion: &indexVersion,
+			Tags:         []string{MarbleContinuousScreeningTag},
+		}
+	}
+	catalog.Datasets = datasets
+	return catalog
+}
+
+func TestOrgsWithoutIndexNorFile(t *testing.T) {
+	indexedOrgId := pure_utils.NewId()
+	absentOrgId := pure_utils.NewId()
+	notIndexedOrgId := pure_utils.NewId()
+	fileWithoutIndexOrgId := pure_utils.NewId()
+
+	catalog := withOrgIndexes(models.OpenSanctionsRawCatalog{
+		Datasets: map[string]models.OpenSanctionsRawDataset{
+			// Listed in the catalog but not indexed yet.
+			orgCustomDatasetName(notIndexedOrgId): {Name: orgCustomDatasetName(notIndexedOrgId)},
+		},
+	}, indexedOrgId)
+
+	configs := []models.ContinuousScreeningConfig{
+		{OrgId: indexedOrgId, Provider: models.ScreeningProviderOpenSanctions},
+		{OrgId: absentOrgId, Provider: models.ScreeningProviderOpenSanctions},
+		{OrgId: absentOrgId, Provider: models.ScreeningProviderLexisNexis},
+		{OrgId: notIndexedOrgId, Provider: models.ScreeningProviderLexisNexis},
+		{OrgId: fileWithoutIndexOrgId, Provider: models.ScreeningProviderOpenSanctions},
+	}
+	fullFiles := []models.ContinuousScreeningDatasetFile{{OrgId: indexedOrgId}, {OrgId: fileWithoutIndexOrgId}}
+
+	got := orgsWithoutIndexNorFile(context.Background(), catalog, fullFiles, configs)
+
+	assert.Equal(t, map[uuid.UUID]struct{}{absentOrgId: {}, notIndexedOrgId: {}}, got)
 }
 
 // mockBlobWriter implements io.WriteCloser for testing
