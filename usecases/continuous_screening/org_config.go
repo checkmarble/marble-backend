@@ -258,7 +258,17 @@ func (uc *ContinuousScreeningUsecase) UpdateContinuousScreeningConfig(
 				return models.ContinuousScreeningConfig{}, err
 			}
 
-			if !isUpdateDifferent(config, input) {
+			// Compare with the filters returned by the GET endpoints, which are computed for legacy configs
+			comparedConfig, err := uc.AdaptLegacyDatasets(ctx, config)
+			if err != nil {
+				return models.ContinuousScreeningConfig{}, err
+			}
+
+			if !isUpdateDifferent(comparedConfig, input) {
+				// The mapping is saved in the data model, not in the config: it does not need a new version
+				if err := uc.applyMappingConfiguration(ctx, tx, config.OrgId, input.MappingConfigs); err != nil {
+					return models.ContinuousScreeningConfig{}, err
+				}
 				return config, nil
 			}
 
@@ -360,15 +370,12 @@ func (uc *ContinuousScreeningUsecase) checkDataModelConfiguration(ctx context.Co
 
 func isUpdateDifferent(currentConfig models.ContinuousScreeningConfig, updateInput models.UpdateContinuousScreeningConfig) bool {
 	if updateInput.Name == nil && updateInput.Description == nil && updateInput.Algorithm == nil &&
-		updateInput.Datasets == nil && updateInput.MatchThreshold == nil &&
+		updateInput.Datasets == nil && updateInput.Filters == nil && updateInput.MatchThreshold == nil &&
 		updateInput.MatchLimit == nil && updateInput.ObjectTypes == nil &&
-		updateInput.InboxId == nil && len(updateInput.MappingConfigs) == 0 {
+		updateInput.InboxId == nil {
 		return false
 	}
 
-	if len(updateInput.MappingConfigs) > 0 {
-		return true
-	}
 	if updateInput.Name != nil && *updateInput.Name != currentConfig.Name {
 		return true
 	}
@@ -379,6 +386,9 @@ func isUpdateDifferent(currentConfig models.ContinuousScreeningConfig, updateInp
 		return true
 	}
 	if updateInput.Datasets != nil && !pure_utils.ContainsSameElements(currentConfig.Datasets, *updateInput.Datasets) {
+		return true
+	}
+	if updateInput.Filters != nil && !currentConfig.Filters.Resolve().Equal(updateInput.Filters.Resolve()) {
 		return true
 	}
 	if updateInput.MatchThreshold != nil && *updateInput.MatchThreshold != currentConfig.MatchThreshold {
