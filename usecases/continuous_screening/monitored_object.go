@@ -435,12 +435,12 @@ func (uc *ContinuousScreeningUsecase) GetIngestedObject(ctx context.Context,
 	return ingestedObject, ingestedObjectInternalId, nil
 }
 
-// executeScreeningWithRetry performs the screening query with retry logic
-func (uc *ContinuousScreeningUsecase) executeScreeningWithRetry(
+// searchWithRetry performs the screening query with retry logic
+func (uc *ContinuousScreeningUsecase) searchWithRetry(
 	ctx context.Context,
 	providerName models.ScreeningProvider,
 	query models.OpenSanctionsQuery,
-) (models.ScreeningWithMatches, error) {
+) (models.ScreeningRawSearchResponseWithMatches, error) {
 	var screeningResponse models.ScreeningRawSearchResponseWithMatches
 	var err error
 	err = retry.Do(
@@ -454,11 +454,7 @@ func (uc *ContinuousScreeningUsecase) executeScreeningWithRetry(
 		retry.DelayType(retry.BackOffDelay),
 		retry.Context(ctx),
 	)
-	if err != nil {
-		return models.ScreeningWithMatches{}, err
-	}
-
-	return screeningResponse.AdaptScreeningFromSearchResponse(query), nil
+	return screeningResponse, err
 }
 
 // DoScreening performs screening for Marble objects against OpenSanction entities (Marble → OpenSanction direction)
@@ -513,12 +509,17 @@ func (uc *ContinuousScreeningUsecase) doScreening(
 	}
 	query.RequireAllExcludedEntityIds = requireAllExcluded
 
-	return uc.executeScreeningWithRetry(ctx, config.Provider, query)
+	screeningResponse, err := uc.searchWithRetry(ctx, config.Provider, query)
+	if err != nil {
+		return models.ScreeningWithMatches{}, err
+	}
+	return screeningResponse.AdaptScreeningFromSearchResponse(query), nil
 }
 
 // doScreeningForEntity performs screening for OpenSanction entities against Marble data (OpenSanction → Marble direction).
 // Used for dataset-triggered screenings (OpenSanction entity added/modified).
-// It excludes the whitelisted entities plus extraExcludedIds. With requireAllExcluded, the search fails instead of sending a truncated exclude list.
+// It only returns customers monitored by the config, and excludes the whitelisted entities plus extraExcludedIds.
+// With requireAllExcluded, the search fails instead of sending a truncated exclude list.
 func (uc *ContinuousScreeningUsecase) doScreeningForEntity(
 	ctx context.Context,
 	exec repositories.Executor,
@@ -571,8 +572,20 @@ func (uc *ContinuousScreeningUsecase) doScreeningForEntity(
 		query.WhitelistedEntityIds = uniqueEntityIds(whitelistedEntityIds, extraExcludedIds)
 	}
 
-	// The organization's own dataset is always searched with OpenSanctions, whatever the organization's provider.
-	return uc.executeScreeningWithRetry(ctx, models.ScreeningProviderOpenSanctions, query)
+	clientDbExec, err := uc.executorFactory.NewClientDbExecutor(ctx, orgId)
+	if err != nil {
+		return models.ScreeningWithMatches{}, err
+	}
+
+	screeningResponse, err := searchCustomersOfConfig(ctx, clientDbExec, uc.clientDbRepository, config.StableId, query,
+		func(query models.OpenSanctionsQuery) (models.ScreeningRawSearchResponseWithMatches, error) {
+			// The organization's own dataset is always searched with OpenSanctions, whatever the organization's provider.
+			return uc.searchWithRetry(ctx, models.ScreeningProviderOpenSanctions, query)
+		})
+	if err != nil {
+		return models.ScreeningWithMatches{}, err
+	}
+	return screeningResponse.AdaptScreeningFromSearchResponse(query), nil
 }
 
 func (uc *ContinuousScreeningUsecase) HandleCaseCreation(

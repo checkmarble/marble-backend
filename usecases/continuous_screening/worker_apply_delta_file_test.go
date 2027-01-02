@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -13,6 +15,7 @@ import (
 	"github.com/checkmarble/marble-backend/infra"
 	"github.com/checkmarble/marble-backend/mocks"
 	"github.com/checkmarble/marble-backend/models"
+	"github.com/checkmarble/marble-backend/pure_utils"
 	"github.com/checkmarble/marble-backend/repositories"
 	"github.com/checkmarble/marble-backend/repositories/httpmodels"
 	"github.com/checkmarble/marble-backend/usecases/executor_factory"
@@ -393,7 +396,7 @@ func TestWork_SkipsAlreadyProcessedEntriesPerConfig(t *testing.T) {
 
 		executorFactory := executor_factory.NewExecutorFactoryStub()
 		worker := NewApplyDeltaFileWorker(executorFactory, executor_factory.NewTransactionFactoryStub(executorFactory),
-			redisClient, repo, new(mocks.TaskQueueRepository), blobRepo, noHitScreeningProvider{}, "",
+			redisClient, repo, nil, new(mocks.TaskQueueRepository), blobRepo, noHitScreeningProvider{}, "",
 			deltaFileUsecaseStub{}, repositories.OffloadedReadWriter{}, DeltaSearchRates{Production: 1000, NonProduction: 1000})
 
 		require.NoError(t, worker.Work(context.Background(), &river.Job[models.ContinuousScreeningApplyDeltaFileArgs]{
@@ -413,4 +416,351 @@ func TestWork_SkipsAlreadyProcessedEntriesPerConfig(t *testing.T) {
 	// Editing a config creates a new row: new ID, same stable ID.
 	sanctions.Id = uuid.New()
 	assert.Equal(t, 0, runJob(sanctions), "the entry was already processed before the config was edited")
+}
+
+// indexedCustomers is the organization's index, from the best to the worst match. Like the screening API, it
+// removes the excluded entities before it applies the limit, and is partial when the limit leaves matches out.
+type indexedCustomers []models.ScreeningMatch
+
+func (customers indexedCustomers) Search(
+	_ context.Context, _ models.ScreeningProvider, query models.OpenSanctionsQuery,
+) (models.ScreeningRawSearchResponseWithMatches, error) {
+	var found []models.ScreeningMatch
+	for _, customer := range customers {
+		if !slices.Contains(query.WhitelistedEntityIds, customer.EntityId) {
+			found = append(found, customer)
+		}
+	}
+	matches := found[:min(len(found), query.OrgConfig.MatchLimit)]
+
+	return models.ScreeningRawSearchResponseWithMatches{
+		Matches: matches,
+		Count:   len(matches),
+		Partial: len(found) > len(matches),
+	}, nil
+}
+
+func indexedCustomer(objectType, objectId string, score float64) models.ScreeningMatch {
+	metadata, _ := json.Marshal(models.EntityNoteMetadata{ObjectType: objectType, ObjectId: objectId})
+	// The customer's own notes come before the metadata and may be JSON, even with the same keys.
+	payload, _ := json.Marshal(map[string]any{
+		"properties": map[string][]string{"notes": {
+			`{"vip": true}`, `{"object_type": "person", "object_id": "someone_else"}`, string(metadata),
+		}},
+	})
+
+	return models.ScreeningMatch{
+		EntityId: pure_utils.MarbleEntityIdBuilder(objectType, objectId),
+		Score:    score,
+		Payload:  payload,
+	}
+}
+
+type deltaFile struct {
+	*strings.Reader
+}
+
+func (deltaFile) Close() error { return nil }
+
+type deltaWorkerUsecase struct {
+	*mocks.ContinuousScreeningUsecase
+}
+
+func (deltaWorkerUsecase) AdaptLegacyDatasets(
+	_ context.Context, config models.ContinuousScreeningConfig,
+) (models.ContinuousScreeningConfig, error) {
+	return config, nil
+}
+
+// Two configs use the same list. When a record is added to it, each config must only open a case for the
+// customers it monitors, although all customers are in the same index.
+func TestWork_OnlyMatchesCustomersMonitoredByTheConfig(t *testing.T) {
+	configA, configB := uuid.New(), uuid.New()
+
+	type expectation struct {
+		entityIds []string
+		partial   bool
+	}
+
+	tests := []struct {
+		name       string
+		matchLimit int
+		index      indexedCustomers
+		monitored  []models.ContinuousScreeningMonitoredObject
+		expected   map[uuid.UUID]expectation
+	}{
+		{
+			name:       "customer monitored by one config",
+			matchLimit: 10,
+			index:      indexedCustomers{indexedCustomer("person", "paul", 0.9)},
+			monitored: []models.ContinuousScreeningMonitoredObject{
+				{ObjectType: "person", ObjectId: "paul", ConfigStableId: configA},
+			},
+			expected: map[uuid.UUID]expectation{
+				configA: {entityIds: []string{"marble_person_paul"}},
+				configB: {},
+			},
+		},
+		{
+			name:       "customer monitored by both configs",
+			matchLimit: 10,
+			index:      indexedCustomers{indexedCustomer("person", "paul", 0.9)},
+			monitored: []models.ContinuousScreeningMonitoredObject{
+				{ObjectType: "person", ObjectId: "paul", ConfigStableId: configA},
+				{ObjectType: "person", ObjectId: "paul", ConfigStableId: configB},
+			},
+			expected: map[uuid.UUID]expectation{
+				configA: {entityIds: []string{"marble_person_paul"}},
+				configB: {entityIds: []string{"marble_person_paul"}},
+			},
+		},
+		{
+			name:       "same object id in two object types",
+			matchLimit: 10,
+			index: indexedCustomers{
+				indexedCustomer("person", "1", 0.9),
+				indexedCustomer("company", "1", 0.8),
+			},
+			monitored: []models.ContinuousScreeningMonitoredObject{
+				{ObjectType: "person", ObjectId: "1", ConfigStableId: configA},
+				{ObjectType: "company", ObjectId: "1", ConfigStableId: configB},
+			},
+			expected: map[uuid.UUID]expectation{
+				configA: {entityIds: []string{"marble_person_1"}},
+				configB: {entityIds: []string{"marble_company_1"}},
+			},
+		},
+		{
+			// The customers of config A fill the match limit several times before the one of config B.
+			name:       "customers of another config do not take the places of the config's own",
+			matchLimit: 2,
+			index: indexedCustomers{
+				indexedCustomer("person", "a1", 0.95),
+				indexedCustomer("person", "a2", 0.94),
+				indexedCustomer("person", "a3", 0.93),
+				indexedCustomer("person", "a4", 0.92),
+				indexedCustomer("person", "b1", 0.91),
+			},
+			monitored: []models.ContinuousScreeningMonitoredObject{
+				{ObjectType: "person", ObjectId: "a1", ConfigStableId: configA},
+				{ObjectType: "person", ObjectId: "a2", ConfigStableId: configA},
+				{ObjectType: "person", ObjectId: "a3", ConfigStableId: configA},
+				{ObjectType: "person", ObjectId: "a4", ConfigStableId: configA},
+				{ObjectType: "person", ObjectId: "b1", ConfigStableId: configB},
+			},
+			expected: map[uuid.UUID]expectation{
+				configA: {entityIds: []string{"marble_person_a1", "marble_person_a2"}, partial: true},
+				configB: {entityIds: []string{"marble_person_b1"}},
+			},
+		},
+		{
+			// The second search returns more matches than there are places left.
+			name:       "the match limit applies to the config's own customers",
+			matchLimit: 2,
+			index: indexedCustomers{
+				indexedCustomer("person", "a1", 0.95),
+				indexedCustomer("person", "b1", 0.94),
+				indexedCustomer("person", "b2", 0.93),
+				indexedCustomer("person", "b3", 0.92),
+			},
+			monitored: []models.ContinuousScreeningMonitoredObject{
+				{ObjectType: "person", ObjectId: "a1", ConfigStableId: configA},
+				{ObjectType: "person", ObjectId: "b1", ConfigStableId: configB},
+				{ObjectType: "person", ObjectId: "b2", ConfigStableId: configB},
+				{ObjectType: "person", ObjectId: "b3", ConfigStableId: configB},
+			},
+			expected: map[uuid.UUID]expectation{
+				configB: {entityIds: []string{"marble_person_b1", "marble_person_b2"}, partial: true},
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		for configStableId, expected := range tt.expected {
+			configName := map[uuid.UUID]string{configA: "config A", configB: "config B"}[configStableId]
+
+			t.Run(fmt.Sprintf("%s/%s", tt.name, configName), func(t *testing.T) {
+				screening, cases := runDeltaFileJob(t, configStableId, tt.matchLimit, tt.index, tt.monitored)
+
+				assert.Equal(t, expected.entityIds, entityIdsOf(screening.Matches))
+				assert.Equal(t, len(expected.entityIds), screening.NumberOfMatches)
+				assert.Equal(t, expected.partial, screening.Partial)
+				if len(expected.entityIds) == 0 {
+					assert.Equal(t, models.ScreeningStatusNoHit, screening.Status)
+					assert.Zero(t, cases)
+				} else {
+					assert.Equal(t, models.ScreeningStatusInReview, screening.Status)
+					assert.Equal(t, 1, cases)
+				}
+			})
+		}
+	}
+}
+
+// Searching again is useless when the first search already returned every match.
+func TestSearchCustomersOfConfig_StopsWhenAllMatchesWereReturned(t *testing.T) {
+	index := indexedCustomers{indexedCustomer("person", "paul", 0.9)}
+	clientDbRepo := new(mocks.ContinuousScreeningClientDbRepository)
+	clientDbRepo.On("ListMonitoredObjectsByObjectIds", mock.Anything, mock.Anything, "person", []string{"paul"}).
+		Return([]models.ContinuousScreeningMonitoredObject{
+			{ObjectType: "person", ObjectId: "paul", ConfigStableId: uuid.New()},
+		}, nil)
+	searches := 0
+
+	result, err := searchCustomersOfConfig(context.Background(), nil, clientDbRepo, uuid.New(),
+		models.OpenSanctionsQuery{OrgConfig: models.OrganizationOpenSanctionsConfig{MatchLimit: 10}},
+		func(query models.OpenSanctionsQuery) (models.ScreeningRawSearchResponseWithMatches, error) {
+			searches++
+			return index.Search(context.Background(), models.ScreeningProviderOpenSanctions, query)
+		})
+
+	require.NoError(t, err)
+	assert.Empty(t, result.Matches)
+	assert.False(t, result.Partial)
+	assert.Equal(t, 1, searches)
+}
+
+type failingClientDbFactory struct {
+	executor_factory.ExecutorFactoryStub
+}
+
+func (failingClientDbFactory) NewClientDbExecutor(context.Context, uuid.UUID) (repositories.Executor, error) {
+	return nil, assert.AnError
+}
+
+func TestWork_RecordsFailureWhenClientDbIsUnavailable(t *testing.T) {
+	orgId, updateId := uuid.New(), uuid.New()
+	repo := new(mocks.ContinuousScreeningRepository)
+	repo.On("GetOrganizationById", mock.Anything, mock.Anything, orgId).Return(models.Organization{}, nil)
+	repo.On("GetEnrichedContinuousScreeningUpdateJob", mock.Anything, mock.Anything, updateId).
+		Return(models.EnrichedContinuousScreeningUpdateJob{
+			ContinuousScreeningUpdateJob: models.ContinuousScreeningUpdateJob{Id: updateId, OrgId: orgId},
+		}, nil)
+	repo.On("GetContinuousScreeningJobOffset", mock.Anything, mock.Anything, updateId).
+		Return((*models.ContinuousScreeningJobOffset)(nil), nil)
+	repo.On("UpdateContinuousScreeningUpdateJob", mock.Anything, mock.Anything, updateId,
+		models.ContinuousScreeningUpdateJobStatusProcessing).Return(nil).Once()
+	repo.On("CreateContinuousScreeningJobError", mock.Anything, mock.Anything, mock.Anything).Return(nil).Once()
+	repo.On("UpdateContinuousScreeningUpdateJob", mock.Anything, mock.Anything, updateId,
+		models.ContinuousScreeningUpdateJobStatusFailed).Return(nil).Once()
+	blobRepo := new(mocks.MockBlobRepository)
+	blobRepo.On("GetBlob", mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+		Return(models.Blob{ReadCloser: deltaFile{strings.NewReader("")}}, nil)
+	usecase := new(mocks.ContinuousScreeningUsecase)
+	usecase.On("CheckFeatureAccess", mock.Anything, orgId).Return(nil)
+
+	executorFactory := executor_factory.NewExecutorFactoryStub()
+	worker := NewApplyDeltaFileWorker(failingClientDbFactory{executorFactory},
+		executor_factory.NewTransactionFactoryStub(executorFactory), nil, repo, nil, nil, blobRepo, nil, "",
+		deltaWorkerUsecase{usecase}, repositories.OffloadedReadWriter{}, DeltaSearchRates{Production: 1, NonProduction: 1})
+
+	err := worker.Work(context.Background(), &river.Job[models.ContinuousScreeningApplyDeltaFileArgs]{
+		JobRow: &rivertype.JobRow{Attempt: 1, MaxAttempts: 1},
+		Args:   models.ContinuousScreeningApplyDeltaFileArgs{OrgId: orgId, UpdateId: updateId},
+	})
+
+	require.ErrorIs(t, err, assert.AnError)
+	repo.AssertExpectations(t)
+}
+
+func entityIdsOf(matches []models.ScreeningMatch) (ids []string) {
+	for _, match := range matches {
+		ids = append(ids, match.EntityId)
+	}
+	return ids
+}
+
+// runDeltaFileJob applies a delta file that adds one record to the list used by the config, and returns the
+// stored screening and the number of cases opened.
+func runDeltaFileJob(
+	t *testing.T,
+	configStableId uuid.UUID,
+	matchLimit int,
+	index indexedCustomers,
+	monitored []models.ContinuousScreeningMonitoredObject,
+) (models.ScreeningWithMatches, int) {
+	t.Helper()
+	orgId := uuid.New()
+	updateJob := models.EnrichedContinuousScreeningUpdateJob{
+		ContinuousScreeningUpdateJob: models.ContinuousScreeningUpdateJob{Id: uuid.New(), OrgId: orgId},
+		Config: models.ContinuousScreeningConfig{
+			Id:          uuid.New(),
+			StableId:    configStableId,
+			OrgId:       orgId,
+			Provider:    models.ScreeningProviderOpenSanctions,
+			ObjectTypes: []string{"person", "company"},
+			MatchLimit:  matchLimit,
+			Filters: models.ScreeningConfigFilters{
+				Sanctions: &models.ScreeningConfigFilter{Enabled: true, Datasets: []string{"list"}},
+			},
+		},
+	}
+
+	repo := new(mocks.ContinuousScreeningRepository)
+	repo.On("GetOrganizationById", mock.Anything, mock.Anything, orgId).Return(models.Organization{}, nil)
+	repo.On("GetEnrichedContinuousScreeningUpdateJob", mock.Anything, mock.Anything, updateJob.Id).Return(updateJob, nil)
+	repo.On("UpdateContinuousScreeningUpdateJob", mock.Anything, mock.Anything, updateJob.Id, mock.Anything).Return(nil)
+	repo.On("GetContinuousScreeningJobOffset", mock.Anything, mock.Anything, updateJob.Id).
+		Return((*models.ContinuousScreeningJobOffset)(nil), nil)
+	repo.On("SearchScreeningMatchWhitelistByIds", mock.Anything, mock.Anything, orgId, mock.Anything, mock.Anything).
+		Return([]models.ScreeningWhitelist{}, nil)
+	var stored []models.CreateContinuousScreening
+	repo.On("InsertContinuousScreening", mock.Anything, mock.Anything, mock.Anything).
+		Run(func(args mock.Arguments) {
+			stored = append(stored, args.Get(2).(models.CreateContinuousScreening))
+		}).
+		Return(models.ContinuousScreeningWithMatches{}, nil)
+
+	clientDbRepo := new(mocks.ContinuousScreeningClientDbRepository)
+	for _, objectType := range updateJob.Config.ObjectTypes {
+		clientDbRepo.On("ListMonitoredObjectsByObjectIds", mock.Anything, mock.Anything, objectType, mock.Anything).
+			Return(slices.DeleteFunc(slices.Clone(monitored), func(o models.ContinuousScreeningMonitoredObject) bool {
+				return o.ObjectType != objectType
+			}), nil)
+	}
+
+	blobRepo := new(mocks.MockBlobRepository)
+	blobRepo.On("GetBlob", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(models.Blob{
+		ReadCloser: deltaFile{strings.NewReader(
+			`{"op": "ADD", "entity": {"id": "paul", "caption": "Paul", "schema": "Person", "datasets": ["list"], "properties": {"name": ["Paul"]}}}`)},
+	}, nil)
+
+	usecase := new(mocks.ContinuousScreeningUsecase)
+	usecase.On("CheckFeatureAccess", mock.Anything, orgId).Return(nil)
+	usecase.On("HandleCaseCreation", mock.Anything, mock.Anything, mock.Anything, "Paul", mock.Anything).
+		Return(models.Case{}, nil)
+
+	taskQueueRepo := new(mocks.TaskQueueRepository)
+	taskQueueRepo.On("EnqueueContinuousScreeningMatchEnrichmentTask", mock.Anything, mock.Anything, orgId, mock.Anything).
+		Return(nil)
+
+	executorFactory := executor_factory.NewExecutorFactoryStub()
+	worker := NewApplyDeltaFileWorker(
+		executorFactory,
+		executor_factory.NewTransactionFactoryStub(executorFactory),
+		nil,
+		repo,
+		clientDbRepo,
+		taskQueueRepo,
+		blobRepo,
+		index,
+		"",
+		deltaWorkerUsecase{usecase},
+		repositories.OffloadedReadWriter{},
+		DeltaSearchRates{Production: 1000, NonProduction: 1000},
+	)
+
+	require.NoError(t, worker.Work(context.Background(), &river.Job[models.ContinuousScreeningApplyDeltaFileArgs]{
+		JobRow: &rivertype.JobRow{Attempt: 1, MaxAttempts: 1},
+		Args:   models.ContinuousScreeningApplyDeltaFileArgs{OrgId: orgId, UpdateId: updateJob.Id},
+	}))
+	require.Len(t, stored, 1)
+
+	cases := 0
+	for _, call := range usecase.Calls {
+		if call.Method == "HandleCaseCreation" {
+			cases++
+		}
+	}
+	return stored[0].Screening, cases
 }

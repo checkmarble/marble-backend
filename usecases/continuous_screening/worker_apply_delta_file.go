@@ -137,6 +137,7 @@ type ApplyDeltaFileWorker struct {
 	transactionFactory executor_factory.TransactionFactory
 	redisClient        *repositories.RedisClient
 	repository         applyDeltaFileWorkerRepository
+	clientDbRepository monitoredObjectsReader
 	taskQueueRepo      applyDeltaFileWorkerTaskQueueRepository
 	blobRepository     repositories.BlobRepository
 	screeningProvider  applyDeltaFileWorkerScreeningProvider
@@ -151,6 +152,7 @@ func NewApplyDeltaFileWorker(
 	transactionFactory executor_factory.TransactionFactory,
 	redisClient *repositories.RedisClient,
 	repository applyDeltaFileWorkerRepository,
+	clientDbRepository monitoredObjectsReader,
 	taskQueueRepo applyDeltaFileWorkerTaskQueueRepository,
 	blobRepository repositories.BlobRepository,
 	screeningProvider applyDeltaFileWorkerScreeningProvider,
@@ -164,6 +166,7 @@ func NewApplyDeltaFileWorker(
 		transactionFactory: transactionFactory,
 		redisClient:        redisClient,
 		repository:         repository,
+		clientDbRepository: clientDbRepository,
 		taskQueueRepo:      taskQueueRepo,
 		blobRepository:     blobRepository,
 		screeningProvider:  screeningProvider,
@@ -290,6 +293,15 @@ func (w *ApplyDeltaFileWorker) Work(ctx context.Context, job *river.Job[models.C
 	defer blob.ReadCloser.Close()
 	jsonReader := json.NewDecoder(blob.ReadCloser)
 
+	clientDbExec, err := w.executorFactory.NewClientDbExecutor(ctx, job.Args.OrgId)
+	if err != nil {
+		err = errors.Wrap(err, "failed to get client database executor")
+		if hErr := w.handleError(ctx, exec, job, err, true); hErr != nil {
+			return hErr
+		}
+		return err
+	}
+
 	// Several configs can use the same list, and each one must screen its entries.
 	redisExec := w.redisClient.NewExecutor(job.Args.OrgId, "deltas", updateJob.Config.StableId.String())
 
@@ -391,19 +403,28 @@ func (w *ApplyDeltaFileWorker) Work(ctx context.Context, job *river.Job[models.C
 			return err
 		}
 
-		var screeningResponse models.ScreeningRawSearchResponseWithMatches
 		iterLogger.DebugContext(iterCtx, "Performing screening for record")
-		err = retry.Do(
-			func() error {
-				// Searches in this direction should use the Open Sanctions schema (no complex topics filters).
-				screeningResponse, err = screeningProvider.Search(iterCtx, models.ScreeningProviderOpenSanctions, query)
-				return err
+		screeningResponse, err := searchCustomersOfConfig(
+			iterCtx,
+			clientDbExec,
+			w.clientDbRepository,
+			updateJob.Config.StableId,
+			query,
+			func(query models.OpenSanctionsQuery) (response models.ScreeningRawSearchResponseWithMatches, err error) {
+				err = retry.Do(
+					func() error {
+						// Searches in this direction should use the Open Sanctions schema (no complex topics filters).
+						response, err = screeningProvider.Search(iterCtx, models.ScreeningProviderOpenSanctions, query)
+						return err
+					},
+					retry.Attempts(3),
+					retry.LastErrorOnly(true),
+					retry.Delay(100*time.Millisecond),
+					retry.DelayType(retry.BackOffDelay),
+					retry.Context(iterCtx),
+				)
+				return response, err
 			},
-			retry.Attempts(3),
-			retry.LastErrorOnly(true),
-			retry.Delay(100*time.Millisecond),
-			retry.DelayType(retry.BackOffDelay),
-			retry.Context(iterCtx),
 		)
 		if err != nil {
 			switch {

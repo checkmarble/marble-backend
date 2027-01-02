@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/checkmarble/marble-backend/pure_utils"
 	"github.com/google/uuid"
 )
 
@@ -486,6 +487,37 @@ type ContinuousScreeningDeltaTrack struct {
 type EntityNoteMetadata struct {
 	ObjectId   string `json:"object_id"`
 	ObjectType string `json:"object_type"`
+}
+
+// EntityNoteMetadataFromPayload reads which customer an entity of the organization's index stands for, from the
+// metadata stored in its notes. It returns nil if the payload holds none.
+//
+// The customer's own notes are in the same list and may be JSON with the same keys: only our metadata gives back
+// the id of the entity. If no note does, the last one that looks like metadata is returned.
+func EntityNoteMetadataFromPayload(entityId string, payload []byte) *EntityNoteMetadata {
+	// Optimization: Use a specific struct to ignore all other properties and avoid map allocations
+	var entity struct {
+		Properties struct {
+			Notes []string `json:"notes"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(payload, &entity); err != nil {
+		return nil
+	}
+
+	var found *EntityNoteMetadata
+	for _, note := range entity.Properties.Notes {
+		var metadata EntityNoteMetadata
+		if err := json.Unmarshal([]byte(note), &metadata); err != nil ||
+			metadata.ObjectType == "" || metadata.ObjectId == "" {
+			continue
+		}
+		found = &metadata
+		if pure_utils.MarbleEntityIdBuilder(metadata.ObjectType, metadata.ObjectId) == entityId {
+			break
+		}
+	}
+	return found
 }
 
 type CreateContinuousScreeningDeltaTrack struct {
