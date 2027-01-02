@@ -96,7 +96,7 @@ func TestFilterToSql(t *testing.T) {
 				LeftSql:  "left",
 				Operator: ast.FUNC_IS_EMPTY,
 			},
-			expected: "(left IS NULL OR left = '')",
+			expected: "(left IS NULL OR (left)::text = '')",
 			args:     nil,
 		},
 	}

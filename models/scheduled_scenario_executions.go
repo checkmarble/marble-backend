@@ -250,9 +250,9 @@ func (f Filter) ToSql() (sql string, args []any) {
 	} else if f.Operator == ast.FUNC_IS_NOT_IN_LIST {
 		sql = fmt.Sprintf("NOT (%s = ANY(%s))", left, right)
 	} else if f.Operator == ast.FUNC_IS_EMPTY {
-		sql = fmt.Sprintf("(%s IS NULL OR %s = '')", left, left)
+		sql = fmt.Sprintf("(%s IS NULL OR (%s)::text = '')", left, left)
 	} else if f.Operator == ast.FUNC_IS_NOT_EMPTY {
-		sql = fmt.Sprintf("(%s IS NOT NULL AND %s != '')", left, left)
+		sql = fmt.Sprintf("(%s IS NOT NULL AND (%s)::text != '')", left, left)
 	}
 
 	return sql, args
