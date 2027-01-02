@@ -201,15 +201,8 @@ func (input CreateTableInput) AdaptToModel() (models.CreateTableInput, error) {
 		return models.CreateTableInput{}, errors.Wrap(models.BadParameterError, "table alias cannot be empty")
 	}
 
-	for _, p := range []*duration.Duration{input.Lifecycle.DeleteStaleRowsAfter, input.Lifecycle.DeleteActiveRowsAfter} {
-		if p != nil {
-			if p.Negative {
-				return models.CreateTableInput{}, errors.Wrap(models.BadParameterError, "invalid negative lifecycle duration")
-			}
-			if p.ToTimeDuration() < 30*24*time.Hour {
-				return models.CreateTableInput{}, errors.Wrap(models.BadParameterError, "invalid lifecycle duration, should be at least one month")
-			}
-		}
+	if err := ValidateTableLifecycle(input.Lifecycle); err != nil {
+		return models.CreateTableInput{}, err
 	}
 
 	return models.CreateTableInput{
@@ -224,6 +217,22 @@ func (input CreateTableInput) AdaptToModel() (models.CreateTableInput, error) {
 		PrimaryOrderingField: input.PrimaryOrderingField,
 		Lifecycle:            input.Lifecycle,
 	}, nil
+}
+
+// ValidateTableLifecycle rejects retention durations which would purge data too early.
+func ValidateTableLifecycle(lifecycle models.TableLifecycle) error {
+	for _, p := range []*duration.Duration{lifecycle.DeleteStaleRowsAfter, lifecycle.DeleteActiveRowsAfter} {
+		if p == nil {
+			continue
+		}
+		if p.Negative {
+			return errors.Wrap(models.BadParameterError, "invalid negative lifecycle duration")
+		}
+		if p.ToTimeDuration() < 30*24*time.Hour {
+			return errors.Wrap(models.BadParameterError, "invalid lifecycle duration, should be at least one month")
+		}
+	}
+	return nil
 }
 
 // Different than CreateLinkInput because we only have the name of the child field since the field is not created when
@@ -263,15 +272,8 @@ type UpdateTableInput struct {
 
 func (input UpdateTableInput) AdaptToUpdateTableCompositeInput() (models.UpdateTableCompositeInput, error) {
 	if input.Lifecycle != nil {
-		for _, p := range []*duration.Duration{input.Lifecycle.DeleteStaleRowsAfter, input.Lifecycle.DeleteActiveRowsAfter} {
-			if p != nil {
-				if p.Negative {
-					return models.UpdateTableCompositeInput{}, errors.Wrap(models.BadParameterError, "invalid negative lifecycle duration")
-				}
-				if p.ToTimeDuration() < 30*24*time.Hour {
-					return models.UpdateTableCompositeInput{}, errors.Wrap(models.BadParameterError, "invalid lifecycle duration, should be at least one month")
-				}
-			}
+		if err := ValidateTableLifecycle(*input.Lifecycle); err != nil {
+			return models.UpdateTableCompositeInput{}, err
 		}
 	}
 

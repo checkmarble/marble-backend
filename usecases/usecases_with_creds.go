@@ -1368,6 +1368,10 @@ func (usecases *UsecasesWithCreds) NewOrgImportUsecase() OrgImportUsecase {
 		usecases.Repositories.MarbleDbRepository,
 		usecases.NewIngestionUseCase(),
 		usecases.NewDecisionUsecase(),
+		usecases.NewContinuousScreeningUsecase(),
+		usecases.NewScoringSettingsUsecase(),
+		usecases.NewScoringRulesetsUsecase(),
+		usecases.Repositories.MarbleDbRepository,
 	)
 }
 
@@ -1387,6 +1391,10 @@ func (usecases *UsecasesWithCreds) NewOrgExportUsecase() OrgExportUsecase {
 		usecases.Repositories.MarbleDbRepository,
 		usecases.Repositories.MarbleDbRepository,
 		usecases.Repositories.MarbleDbRepository,
+		usecases.Repositories.MarbleDbRepository,
+		usecases.Repositories.MarbleDbRepository,
+		usecases.NewContinuousScreeningUsecase(),
+		usecases.NewFeatureAccessReader(),
 		usecases.Repositories.MarbleDbRepository,
 		usecases.Repositories.MarbleDbRepository,
 	)

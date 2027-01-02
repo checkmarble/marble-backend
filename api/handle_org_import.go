@@ -45,14 +45,12 @@ func handleOrgImport(uc usecases.Usecases) gin.HandlerFunc {
 		// If this endpoint is called by marble admin, the organizationId is Nil
 		// and a new organization is created. Otherwise the organizationId corresponds
 		// to the organization the admin is currently in, which will be filled.
-		orgId, err := orgImportUsecase.Import(ctx, uc.Credentials.OrganizationId, spec, c.Query("seed") == "true")
+		result, err := orgImportUsecase.Import(ctx, uc.Credentials.OrganizationId, spec, c.Query("seed") == "true")
 		if presentError(ctx, c, err) {
 			return
 		}
 
-		c.JSON(http.StatusOK, gin.H{
-			"org_id": orgId,
-		})
+		c.JSON(http.StatusOK, dto.AdaptOrgImportResultDto(result))
 	}
 }
 
@@ -89,14 +87,12 @@ func handleOrgImportFromFile(uc usecases.Usecases) gin.HandlerFunc {
 		// If this endpoint is called by marble admin, the organizationId is Nil
 		// and a new organization is created. Otherwise the organizationId corresponds
 		// to the organization the admin is currently in, which will be filled.
-		orgId, err := orgImportUsecase.Import(ctx, uc.Credentials.OrganizationId, spec, c.Query("seed") == "true")
+		result, err := orgImportUsecase.Import(ctx, uc.Credentials.OrganizationId, spec, c.Query("seed") == "true")
 		if presentError(ctx, c, err) {
 			return
 		}
 
-		c.JSON(http.StatusOK, gin.H{
-			"org_id": orgId,
-		})
+		c.JSON(http.StatusOK, dto.AdaptOrgImportResultDto(result))
 	}
 }
 
@@ -117,7 +113,7 @@ func handleOrgImportFromArchetype(uc usecases.Usecases) gin.HandlerFunc {
 
 		// If this endpoint is called by marble admin, the organizationId is Nil
 		// Otherwise the organizationId is equal to the organization admin is currently in.
-		orgId, err := orgImportUsecase.ImportFromArchetype(
+		result, err := orgImportUsecase.ImportFromArchetype(
 			ctx,
 			uc.Credentials.OrganizationId,
 			apply,
@@ -127,9 +123,7 @@ func handleOrgImportFromArchetype(uc usecases.Usecases) gin.HandlerFunc {
 			return
 		}
 
-		c.JSON(http.StatusOK, gin.H{
-			"org_id": orgId,
-		})
+		c.JSON(http.StatusOK, dto.AdaptOrgImportResultDto(result))
 	}
 }
 

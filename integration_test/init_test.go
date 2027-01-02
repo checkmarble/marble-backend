@@ -36,7 +36,7 @@ import (
 )
 
 const (
-	testDbLifetime   = 180     // seconds
+	testDbLifetime   = 300     // seconds
 	testUser         = "admin" // Nb: not using the default "postgres" on purpose, to verify the migrations run even with a different user
 	testPassword     = "pwd"
 	testDbName       = "marble_db" // Nb: not using the default "marble" on purpose, to verify the migrations run even with a different db name
@@ -77,6 +77,8 @@ func TestMain(m *testing.M) {
 			fmt.Sprintf("POSTGRES_DB=%s", testDbName),
 			"listen_addresses = '*'",
 		},
+		// the database is thrown away: waiting for the disk at each commit only slows the suite down, a lot in CI
+		Cmd: []string{"postgres", "-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off"},
 	}, func(config *docker.HostConfig) {
 		// set AutoRemove to true so that stopped container goes away by itself
 		config.AutoRemove = true

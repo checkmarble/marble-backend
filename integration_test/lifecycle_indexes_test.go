@@ -7,8 +7,13 @@ import (
 	"time"
 
 	"github.com/checkmarble/marble-backend/models"
+	"github.com/checkmarble/marble-backend/repositories"
+	"github.com/checkmarble/marble-backend/usecases/worker_jobs"
 	"github.com/checkmarble/marble-backend/utils"
+	"github.com/cockroachdb/errors"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/riverqueue/river"
 	"github.com/stretchr/testify/require"
 )
 
@@ -84,4 +89,35 @@ func TestLifecycleIndexesAndPurge(t *testing.T) {
 	var total int
 	require.NoError(t, exec.QueryRow(ctx, "SELECT count(*) FROM "+table).Scan(&total))
 	require.Equal(t, 10002, total)
+}
+
+type failingIndexCreation struct {
+	*repositories.ClientDbRepository
+	err error
+}
+
+func (r failingIndexCreation) CreateIndexesConcurrently(context.Context, repositories.Executor, []models.ConcreteIndex) error {
+	return r.err
+}
+
+// A job which hides its error is completed instead of retried: the indexes are never created, and the purge is cancelled.
+func TestLifecycleIndexProvisionReportsFailedCreation(t *testing.T) {
+	ctx := utils.StoreLoggerInContext(context.Background(), utils.NewLogger("text"))
+	creds, _, _ := setupOrgAndCreds(ctx, t, "lifecycle index failure")
+	admin := generateUsecaseWithCredForMarbleAdmin(testUsecases)
+	tableId := uuid.NewString()
+	_, err := pgPool.Exec(ctx, `insert into data_model_tables (id, organization_id, name, description, lifecycle)
+		values ($1, $2, 'purged', '', '{"enabled": true, "delete_stale_rows_after": "P1Y"}')`,
+		tableId, creds.OrganizationId)
+	require.NoError(t, err)
+
+	deadlock := errors.New("deadlock detected")
+	worker := worker_jobs.NewLifecycleIndexProvisionWorker(admin.NewExecutorFactory(),
+		admin.Repositories.MarbleDbRepository,
+		failingIndexCreation{ClientDbRepository: &admin.Repositories.ClientDbRepository, err: deadlock})
+
+	err = worker.Work(ctx, &river.Job[models.LifecycleIndexProvisionArgs]{
+		Args: models.LifecycleIndexProvisionArgs{OrgId: creds.OrganizationId, TableID: tableId},
+	})
+	require.ErrorIs(t, err, deadlock)
 }

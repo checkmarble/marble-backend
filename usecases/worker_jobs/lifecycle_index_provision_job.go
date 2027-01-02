@@ -48,8 +48,11 @@ func (w *LifecycleIndexProvisionWorker) Work(ctx context.Context, job *river.Job
 		return river.JobSnooze(time.Second * 10)
 	}
 	defer func() {
-		outErr = unlock()
-    }()
+		// the error of the job comes first: hidden, a failed index creation would never be retried
+		if err := unlock(); outErr == nil {
+			outErr = err
+		}
+	}()
 	table, err := w.dataModelRepository.GetDataModelTable(ctx, w.executorFactory.NewExecutor(), job.Args.TableID)
 	if err != nil {
 		return errors.Wrap(err, "load lifecycle table")
