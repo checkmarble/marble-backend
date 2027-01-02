@@ -96,10 +96,15 @@ func (repo MarbleDbRepository) GetDataModel(
 	fetchEnumValues bool,
 	useCache bool,
 ) (models.DataModel, error) {
-	cacheKey := exec.Cache(ctx).Key("data-model", strconv.FormatBool(fetchEnumValues))
+	// The cache entries are scoped by the organization given as argument, never by the credentials in the context.
+	redisCache := exec.Cache(ctx).WithOrg(organizationID)
+	generation, cacheable := dataModelCacheGeneration(ctx, exec)
+	cacheKey := redisCache.Key("data-model", generation, strconv.FormatBool(fetchEnumValues))
 
-	if dataModel, err := RedisLoadModel[models.DataModel](ctx, exec.Cache(ctx), cacheKey); err == nil {
-		return dataModel, nil
+	if useCache && cacheable {
+		if dataModel, err := RedisLoadModel[models.DataModel](ctx, redisCache, cacheKey); err == nil {
+			return dataModel, nil
+		}
 	}
 
 	var cache *expirable.LRU[string, models.DataModel]
@@ -213,11 +218,44 @@ func (repo MarbleDbRepository) GetDataModel(
 		cache.Add(organizationID.String(), dataModel)
 	}
 
-	if err := exec.Cache(ctx).SaveModel(ctx, exec, cacheKey, dataModel, time.Minute); err != nil {
+	if !cacheable {
+		return dataModel, nil
+	}
+	if err := redisCache.SaveModel(ctx, exec, cacheKey, dataModel, time.Minute); err != nil {
 		return dataModel, err
 	}
 
 	return dataModel, nil
+}
+
+// dataModelCacheGeneration returns the global generation embedded in the data model cache keys. DeleteDataModelCache
+// bumps it, which invalidates the entries of every organization at once, whatever the instance or executor that
+// made the change. It returns false when the generation cannot be read: the data model must then not be cached.
+func dataModelCacheGeneration(ctx context.Context, exec Executor) (string, bool) {
+	global := exec.Cache(ctx).WithOrg(uuid.Nil)
+	if global == nil {
+		return "", false
+	}
+
+	generation := "0"
+	err := global.Exec(func(c *redis.Client) error {
+		value, err := c.Get(ctx, global.Key("data-model", "generation")).Result()
+		if errors.Is(err, redis.Nil) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		generation = value
+		return nil
+	})
+	if err != nil {
+		utils.LoggerFromContext(ctx).WarnContext(ctx, "data model cache generation unavailable, data model not cached",
+			"error", err)
+		return "", false
+	}
+
+	return generation, true
 }
 
 func (repo MarbleDbRepository) CreateDataModelTable(
@@ -1039,14 +1077,16 @@ func (repo MarbleDbRepository) RestorePivot(ctx context.Context, exec Executor, 
 	return repo.DeleteDataModelCache(ctx, exec)
 }
 
+// DeleteDataModelCache bumps the generation shared by all organizations, which makes every cached data model
+// unreachable. Known limitation: the bump happens before the transaction of the change commits, so a read made
+// in between can cache the pre-commit model under the new generation, until its one-minute TTL expires.
 func (repo MarbleDbRepository) DeleteDataModelCache(ctx context.Context, exec Executor) error {
-	return exec.Cache(ctx).Exec(func(c *redis.Client) error {
-		if err := c.Del(ctx, exec.Cache(ctx).Key("data-model", "true")).Err(); err != nil {
-			return err
-		}
-		if err := c.Del(ctx, exec.Cache(ctx).Key("data-model", "false")).Err(); err != nil {
-			return err
-		}
+	global := exec.Cache(ctx).WithOrg(uuid.Nil)
+	if global == nil {
 		return nil
+	}
+
+	return global.Exec(func(c *redis.Client) error {
+		return c.Incr(ctx, global.Key("data-model", "generation")).Err()
 	})
 }
